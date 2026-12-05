@@ -11,6 +11,7 @@ import jwt
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import MetaData, Table, create_engine, select
+from sqlalchemy.exc import IntegrityError
 
 app = FastAPI(title="Ayodhya Finance LOS")
 
@@ -83,9 +84,14 @@ def login(data: Login, response: Response):
     token = jwt.encode({"sub": str(user["id"]), "exp": expires}, secret(), algorithm="HS256")
     response.set_cookie("ay_session", token, httponly=True, samesite="strict", max_age=7200,
                         secure=os.environ.get("SESSION_COOKIE_SECURE") == "1")
-    return {"employee_code": user["employee_code"], "branches": sorted({
-        row["branch_id"] for row in identify(user["id"])
-    })}
+    access = identify(user["id"])
+    return {
+        "employee_code": user["employee_code"],
+        "branches": sorted({row["branch_id"] for row in access}),
+        "access_admin": any(row["code"] == "SUPER_ADMIN" for row in access),
+        "entry_branches": sorted({row["branch_id"] for row in access if row["code"] in {"SM", "BM"}}),
+        "preops_branches": sorted({row["branch_id"] for row in access if row["code"] == "PREOPS"}),
+    }
 
 
 def actor(ay_session: Annotated[str | None, Cookie()] = None):
@@ -116,6 +122,73 @@ def branch_access(user, branch, allowed=None):
     raise HTTPException(403, "Branch or action access denied")
 
 
+def require_access_admin(user, branch):
+    branch_access(user, branch, {"SUPER_ADMIN"})
+
+
+@app.get("/api/branches/{branch}/employee-access")
+def employee_access(branch: int, user: Actor):
+    require_access_admin(user, branch)
+    users, roles, assignments, audit = (table("identity", name) for name in (
+        "users", "roles", "user_branch_roles", "access_audit"
+    ))
+    with database("identity").connect() as connection:
+        employees = connection.execute(
+            select(users.c.id, users.c.employee_code, users.c.status).order_by(users.c.employee_code)
+        ).mappings().all()
+        role_options = connection.execute(select(roles.c.id, roles.c.code).order_by(roles.c.code)).mappings().all()
+        mappings = connection.execute(select(assignments).where(
+            assignments.c.branch_id == branch
+        )).mappings().all()
+        changes = connection.execute(select(audit).where(
+            audit.c.branch_id == branch
+        ).order_by(audit.c.id.desc()).limit(50)).mappings().all()
+    return {"employees": employees, "roles": role_options, "assignments": mappings, "audit": changes}
+
+
+class RoleAssignment(BaseModel):
+    employee_id: int = Field(gt=0)
+    role_id: int = Field(gt=0)
+    grant: bool
+
+
+@app.post("/api/branches/{branch}/employee-access")
+def change_employee_access(branch: int, data: RoleAssignment, user: Actor):
+    require_access_admin(user, branch)
+    users, roles, assignments, audit = (table("identity", name) for name in (
+        "users", "roles", "user_branch_roles", "access_audit"
+    ))
+    values = {"user_id": data.employee_id, "branch_id": branch, "role_id": data.role_id}
+    try:
+        with database("identity").begin() as connection:
+            role = connection.scalar(select(roles.c.code).where(roles.c.id == data.role_id))
+            if not role or not connection.scalar(select(users.c.id).where(users.c.id == data.employee_id)):
+                raise HTTPException(404, "Employee or role unavailable")
+            if role == "SUPER_ADMIN" or data.employee_id == user:
+                raise HTTPException(403, "This assignment is managed separately")
+            lookup = select(assignments).filter_by(**values)
+            if data.grant:
+                if connection.execute(lookup).first():
+                    return {"changed": False}
+                connection.execute(assignments.insert().values(**values))
+            else:
+                removed = connection.execute(assignments.delete().where(
+                    assignments.c.user_id == data.employee_id,
+                    assignments.c.role_id == data.role_id,
+                    assignments.c.branch_id == branch,
+                ))
+                if removed.rowcount == 0:
+                    return {"changed": False}
+            connection.execute(audit.insert().values(
+                actor_id=user, employee_id=data.employee_id, branch_id=branch, role_id=data.role_id,
+                action="Granted" if data.grant else "Revoked",
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            ))
+    except IntegrityError as failure:
+        raise HTTPException(409, "Access changed concurrently. Reload and try again.") from failure
+    return {"changed": True}
+
+
 def case_query():
     cases, requirements, summary = (table("los", name) for name in (
         "application_details", "loan_requirement", "los_summary"
@@ -126,7 +199,7 @@ def case_query():
     ).join(products, requirements.c.product_version_id == products.c.id)
     return select(cases, requirements.c.requested_amount, requirements.c.tenure_months,
                   products.c.product_code, products.c.sub_product_code, summary.c.stage,
-                  summary.c.status, summary.c.sub_stage).select_from(source), cases
+                  summary.c.status, summary.c.sub_stage, summary.c.stage_entered_at).select_from(source), cases
 
 
 @app.get("/api/branches/{branch}/cases")
@@ -216,12 +289,49 @@ def submit_case(branch: int, number: str, user: Actor):
     record = case_detail(branch, number, user)
     if record["user_id"] != user and not any(row["code"] == "BM" for row in identify(user, branch)):
         raise HTTPException(403, "Case belongs to another officer")
-    summary = table("los", "los_summary")
-    with database("los").begin() as connection:
-        updated = connection.execute(summary.update().where(
-            summary.c.application_id == record["id"], summary.c.stage == "Sales", summary.c.status == "Draft"
-        ).values(stage="Pre-Ops", sub_stage="Document Scrutiny", status="Submitted",
-                 stage_entered_at=datetime.now(timezone.utc).replace(tzinfo=None), assignee_user_id=None))
-        if updated.rowcount != 1:
-            raise HTTPException(409, "Case has already moved")
+    move_case(record, user, "Sales", "Draft", "Pre-Ops", "Document Scrutiny", "Submitted", "")
     return {"stage": "Pre-Ops"}
+
+
+def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status, remarks):
+    summary, history = (table("los", name) for name in ("los_summary", "stage_history"))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    entered = record["stage_entered_at"]
+    with database("los").begin() as connection:
+        result = connection.execute(summary.update().where(
+            summary.c.application_id == record["id"], summary.c.stage == from_stage,
+            summary.c.status == from_status, summary.c.stage_entered_at == entered,
+        ).values(stage=to_stage, sub_stage=sub_stage, status=status,
+                 stage_entered_at=now, assignee_user_id=None))
+        if result.rowcount != 1:
+            raise HTTPException(409, "Case has already moved")
+        connection.execute(history.insert().values(
+            application_id=record["id"], actor_id=user, from_stage=from_stage, to_stage=to_stage,
+            remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds())),
+            created_at=now,
+        ))
+
+
+class ReviewInput(BaseModel):
+    remarks: str = Field(max_length=500)
+
+
+@app.post("/api/branches/{branch}/cases/{number}/preops-complete")
+def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
+    branch_access(user, branch, {"PREOPS"})
+    remarks = data.remarks.strip()
+    if not remarks:
+        raise HTTPException(422, "Enter review remarks")
+    record = case_detail(branch, number, user)
+    move_case(record, user, "Pre-Ops", "Submitted", "Credit", "Credit Appraisal", "Pending Review", remarks)
+    return {"stage": "Credit"}
+
+
+@app.get("/api/branches/{branch}/cases/{number}/history")
+def case_history(branch: int, number: str, user: Actor):
+    record = case_detail(branch, number, user)
+    history = table("los", "stage_history")
+    with database("los").connect() as connection:
+        return connection.execute(select(history).where(
+            history.c.application_id == record["id"]
+        ).order_by(history.c.id.desc())).mappings().all()

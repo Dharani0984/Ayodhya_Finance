@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import logo from './assets/ayodhya-finance.webp';
+import EmployeeAccess from './EmployeeAccess';
 import './style.css';
 
 async function request(path, payload) {
@@ -20,16 +21,23 @@ function App() {
   const [cases, setCases] = useState([]);
   const [options, setOptions] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [history, setHistory] = useState([]);
   const [error, setError] = useState('');
   const [stage, setStage] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState('dashboard');
   const number = new URLSearchParams(location.search).get('case');
   const base = '/branches/' + branch;
   async function load() {
     if (!session || !branch) return;
     try {
-      if (number) setDetail(await request(base + '/cases/' + encodeURIComponent(number)));
+      if (number) {
+        const path = base + '/cases/' + encodeURIComponent(number);
+        const [record, movements] = await Promise.all([request(path), request(path + '/history')]);
+        setDetail(record);
+        setHistory(movements);
+      }
       else setCases(await request(base + '/cases'));
     } catch (failure) {setError(failure.message);}
   }
@@ -43,6 +51,7 @@ function App() {
     try {
       const data = await request('/login', Object.fromEntries(new FormData(event.currentTarget)));
       localStorage.setItem('employee', JSON.stringify(data));
+      setPage(data.access_admin ? 'access' : 'dashboard');
       setBranch(data.branches.includes(branch) ? branch : data.branches[0]); setSession(data);
     } catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -59,7 +68,7 @@ function App() {
     catch (failure) {setError(failure.message);}
   }
   const money = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 2});
-  const stages = ['Sales', 'Pre-Ops'];
+  const stages = ['Sales', 'Pre-Ops', 'Credit'];
   const visible = cases.filter(row => (!stage || row.stage === stage) &&
     [row.application_number, row.product_code, row.stage].some(value => value.toLowerCase().includes(search.trim().toLowerCase())));
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
@@ -83,7 +92,7 @@ function App() {
   if (!session) return <main className="login-layout">
     <aside className="login-brand">
       <img src={logo} className="auth-logo" alt="Ayodhya Finance" />
-      <div className="brand-copy"><span className="brand-line" /><h1>Ayodhya Finance<br />Employee Workspace</h1></div>
+      <div className="brand-copy"><span className="brand-line" /><h1>Employee<br />Workspace</h1></div>
     </aside>
     <section className="login-content">
       <form className="login-form" onSubmit={signIn}>
@@ -106,6 +115,10 @@ function App() {
         </details>
       </div>
     </header>
+    {!number && session.access_admin && <nav className="workspace-nav" aria-label="Workspace">
+      <button aria-pressed={page === 'dashboard'} onClick={() => setPage('dashboard')}>Dashboard</button>
+      <button aria-pressed={page === 'access'} onClick={() => setPage('access')}>Employee access</button>
+    </nav>}
     <main className="workspace">
       {alert}
       {!branch ? <p>No branch assigned.</p> : number ? detail && <>
@@ -117,11 +130,32 @@ function App() {
           <h2>Application workflow</h2>
           <div className="stage-strip">{stages.map(label => <span className={detail.stage === label ? 'active-step' : ''} key={label}>{label}</span>)}</div>
           <div className="substage-strip">{detail.sub_stage}</div>
-          {detail.stage === 'Sales' && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
+          {detail.stage === 'Sales' && (session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
         </section>
-      </> : <>
-        <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Loan origination</h1></div><button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button></div>
-        <div className="metrics">{[['', 'Total applications'], ['Sales', 'Sales queue'], ['Pre-Ops', 'Pre-Ops queue']].map(([value, label]) => <button key={label} className="metric" aria-pressed={stage === value} onClick={() => {setStage(value);setSearch('');}}><span>{label}</span><strong>{value ? cases.filter(row => row.stage === value).length : cases.length}</strong></button>)}</div>
+        {detail.stage === 'Pre-Ops' && session.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
+          event.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            await request(base + '/cases/' + encodeURIComponent(number) + '/preops-complete',
+              Object.fromEntries(new FormData(event.currentTarget)));
+            await load();
+          } catch (failure) {setError(failure.message);}
+          finally {setBusy(false);}
+        }}>
+          <label>Pre-Ops review remarks<input name="remarks" required maxLength={500} /></label>
+          <button className="accent" disabled={busy}>Complete review and send to Credit</button>
+        </form>}
+        <section className="panel register">
+          <div className="register-head"><h2>Stage history</h2></div>
+          {history.length ? <div className="table-scroll"><table>
+            <thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
+            <tbody>{history.map(item => <tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
+          </table></div> : <p className="empty">No stage movements recorded yet.</p>}
+        </section>
+      </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
+        <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Loan origination</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
+        <div className="metrics">{[['', 'Total applications'], ['Sales', 'Sales queue'], ['Pre-Ops', 'Pre-Ops queue'], ['Credit', 'Credit queue']].map(([value, label]) => <button key={label} className="metric" aria-pressed={stage === value} onClick={() => {setStage(value);setSearch('');}}><span>{label}</span><strong>{value ? cases.filter(row => row.stage === value).length : cases.length}</strong></button>)}</div>
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><h2>New application</h2><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <div className="form-grid">
             <label>Customer<select name="customer_id" required>{options.customers.map(item => <option value={item.id} key={item.id}>{item.full_name}</option>)}</select></label>

@@ -32,6 +32,7 @@ def seed():
             ("BM001", "BM", (1, 2), "bm@example.test", "+910000000002"),
             ("PREOPS001", "PREOPS", (1, 2), "preops@example.test", "+910000000003"),
             ("SM002", "SM", (2,), "sm2@example.test", "+910000000004"),
+            ("SUPER01", "SUPER_ADMIN", (1, 2), "super@example.test", "+910000000005"),
         ):
             role_row = find_or_add(db, roles, ("code",), code=role)
             employee = find_or_add(

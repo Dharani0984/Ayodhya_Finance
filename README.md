@@ -70,9 +70,18 @@ New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
 | Employee code | Role | Branch IDs |
 | --- | --- | --- |
 | SM001 | Sales Manager | 1 |
+| SUPER01 | Super Admin | 1, 2 |
 | BM001 | Branch Manager | 1, 2 |
 | PREOPS001 | Pre-Ops | 1, 2 |
 | SM002 | Sales Manager | 2 |
 
 The seed adds three customers, two LAP sub-products and five sample cases.
 Run it against local development databases.
+
+Open Employee access as SUPER01 to assign or revoke existing employees' branch
+roles and view the audit log. Sign in again as the employee to reload their
+assigned branches. APIs enforce branch access separately on every request.
+
+Sign in as PREOPS001 and open a submitted case. Enter review remarks and send
+it to Credit. The application records the transition and elapsed stage time.
+Provider checks and sanction approval remain separate stages of implementation.
