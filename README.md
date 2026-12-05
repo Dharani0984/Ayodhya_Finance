@@ -47,12 +47,12 @@ python -m ayodhya.seed
 python -m uvicorn ayodhya.api:app --reload
 ```
 
-Run the seed once on empty local databases. In a separate terminal:
+The seed can be rerun on the same local databases to fill missing sample rows. Existing records and employee passwords are preserved. In a separate terminal:
 
 ```sh
 cd frontend
-npm ci
-npm run dev
+npm.cmd ci
+npm.cmd run dev
 ```
 
 Open the Vite URL and sign in with employee code `SM001`, email
@@ -62,3 +62,17 @@ Refresh the register to see the application in the Pre-Ops count.
 
 The initial API runs in one FastAPI process and uses separate Identity,
 Customer and LOS databases. The sample user and product are local-only.
+
+### Sample employees
+
+New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
+
+| Employee code | Role | Branch IDs |
+| --- | --- | --- |
+| SM001 | Sales Manager | 1 |
+| BM001 | Branch Manager | 1, 2 |
+| PREOPS001 | Pre-Ops | 1, 2 |
+| SM002 | Sales Manager | 2 |
+
+The seed adds three customers, two LAP sub-products and five sample cases.
+Run it against local development databases.
