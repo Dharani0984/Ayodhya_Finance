@@ -42,6 +42,10 @@ def seed():
                 db, users, ("employee_code",), employee_code=code, email=email, mobile=mobile,
                 password_hash=password_hash(password), status="active",
             )
+            if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
+                db.execute(users.update().where(users.c.id == employee["id"]).values(
+                    password_hash=password_hash(password), status="active"
+                ))
             employees[code] = (employee["id"], role_row["id"])
             for branch in branches:
                 find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
