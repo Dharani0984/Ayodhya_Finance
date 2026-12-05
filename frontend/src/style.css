@@ -106,3 +106,74 @@ td button { padding: 4px 8px; font-size: 12px }
   .distribution { grid-template-columns: 1fr }
 }
 @media (prefers-reduced-motion:reduce) { * { transition: none !important } }
+
+/* Login and analytics composition */
+.login-layout {
+  position: relative; display: block; min-height: 100dvh; max-width: none; margin: 0;
+  overflow: hidden; border: 0; border-radius: 0; background: #f7f8f7; box-shadow: none;
+  padding-bottom: 42px;
+}
+.login-masthead {
+  position: relative; isolation: isolate; overflow: hidden; min-height: clamp(238px, 39vh, 335px);
+  margin: 14px; padding: 21px clamp(17px, 5vw, 68px); border-radius: 19px;
+  color: #fff; background: radial-gradient(ellipse at 73% 0%, #ce5e19, transparent 70%),
+    linear-gradient(119deg,#5f2a12,#a83d0c 62%,#c55919);
+}
+.login-masthead::before, .login-masthead::after {
+  content: ""; position: absolute; z-index: -1; inset: -65% -17% auto auto; width: 74%; height: 350%;
+  border: 1px solid #ffdb9f66; border-radius: 48%; transform: rotate(30deg);
+  box-shadow: 0 0 0 28px #ffd7a51e, 0 0 0 62px #ffd7a515, 0 0 0 92px #ffd7a516;
+}
+.login-masthead::after { inset: -83% -25% auto auto; transform: rotate(51deg) }
+.login-masthead h1 { margin: clamp(22px, 5vh, 55px) auto 0; text-align: center; font-size: clamp(28px,4.2vw,48px) }
+.auth-logo { width: clamp(96px,10vw,131px); border-radius: 8px }
+.login-content {
+  position: relative; z-index: 1; width: min(calc(100% - 44px), 440px); margin: -80px auto 0;
+  padding: 28px; border: 1px solid var(--line); border-radius: 17px;
+  background: white; box-shadow: 0 16px 48px #452a1819;
+}
+.login-form h2 { font-size: 22px; margin: 0; text-align: center }
+.login-form { gap: 13px }
+.workspace { max-width: 1460px }
+.page-heading h1 { font-size: clamp(25px,3vw,33px) }
+.metric {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 12px;
+  min-height: 88px; padding: 12px 15px; align-items: center;
+}
+.metric > span:first-child { grid-column: 1; color: var(--muted); line-height: 1.2; font-size: 12px }
+.metric strong { grid-column: 1; min-height: auto; min-width: 0; justify-self: start; display: block; background: none; color: #2a2824; padding: 0; font-size: 28px }
+.metric .metric-mark { grid-column: 2; grid-row: 1 / span 2; display: flex; justify-content: center; align-items: end; gap: 3px; width: 40px; height: 40px; padding: 10px; border-radius: 10px; background: linear-gradient(145deg,#9f3406,#bc4a15) }
+.metric-mark i { width: 4px; height: 8px; border-radius: 2px; background: #ffe2b8 }
+.metric-mark i:nth-child(2) { height: 13px }
+.metric-mark i:nth-child(3) { height: 19px; background: #fff }
+.insights { display: grid; grid-template-columns: 1.55fr 1fr; gap: 12px }
+.activity, .distribution { min-width: 0; padding: 13px 16px }
+.widget-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.widget-heading > strong { font-size: 23px; color: var(--accent) }
+.activity-chart {
+  height: 120px; display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 9px;
+  margin-top: 12px; padding: 8px 8px 2px; border-radius: 9px;
+  background: repeating-linear-gradient(to top,#f8f5f0 0,#f8f5f0 1px,transparent 1px,transparent 24px);
+}
+.activity-day { display: grid; grid-template-rows: 1fr auto; gap: 3px; text-align: center; min-height: 0 }
+.activity-bar-area { display: flex; align-items: end; justify-content: center; min-height: 0 }
+.activity-bar { position: relative; width: min(48%, 32px); border-radius: 5px 5px 0 0; background: linear-gradient(0deg,#b54712,#e99442) }
+.activity-bar span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-weight: 650; font-size: 11px; line-height: 1.2 }
+.activity-day small { white-space: nowrap; font-size: 11px }
+.distribution { display: block; color: #fff; background: linear-gradient(142deg,#46251a,#6a341c 74%,#9d4a1b); border-color: #693519 }
+.distribution small { color: #ffe3c9 }
+.pipeline-charts { display: grid; grid-template-columns: 1fr; gap: 5px; margin-top: 9px }
+.pipeline-item { padding: 4px 8px; gap: 3px 5px; color: white; border-color: #facb9e52; background: #ffffff0c }
+.pipeline-item:hover { color: #49200f; background: #fff4e7 }
+.pipeline-item strong { color: #ffdcaa }
+.pipeline-item:hover strong { color: var(--accent) }
+.pipeline-track { background: #ffd6ad39 }
+.register-head .search { min-width: min(240px,100%); background: #f8f9f8 }
+tbody tr:nth-child(even) { background: #fbfcfb }
+tbody tr:hover { background: #fff5e9 }
+@media (max-width:760px) {
+  .insights { grid-template-columns: 1fr; gap: 0 }
+  .metric { min-height: 74px; padding: 8px 10px }
+  .metric .metric-mark { width: 34px; height: 34px; padding: 7px }
+  .login-content { margin-top: -70px; padding: 20px }
+}

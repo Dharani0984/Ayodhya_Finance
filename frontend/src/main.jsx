@@ -21,6 +21,35 @@ async function request(path, payload) {
   return data;
 }
 
+const businessDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'});
+const dayLabel = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', weekday: 'short'});
+
+function Activity({cases}) {
+  const today = Date.now();
+  const counts = new Map();
+  for (const record of cases) {
+    if (!record.created_at) continue;
+    const date = new Date(record.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(record.created_at) ? '' : 'Z'));
+    if (Number.isNaN(date.getTime())) continue;
+    const key = businessDate.format(date);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const days = Array.from({length: 7}, (_, index) => {
+    const date = new Date(today - (6 - index) * 86400000);
+    return {label: dayLabel.format(date), count: counts.get(businessDate.format(date)) || 0};
+  });
+  const peak = Math.max(1, ...days.map(day => day.count));
+  return <section className="panel activity">
+    <div className="widget-heading"><div><h2>Application activity</h2><small>Applications created · last 7 days (IST)</small></div><strong>{days.reduce((total, day) => total + day.count, 0)}</strong></div>
+    <div className="activity-chart" aria-label="Applications created by day">
+      {days.map(day => <div className="activity-day" key={day.label}>
+        <div className="activity-bar-area"><div className="activity-bar" style={{height: day.count ? (day.count / peak * 80 + 12) + '%' : '3px'}}><span>{day.count}</span></div></div>
+        <small>{day.label}</small>
+      </div>)}
+    </div>
+  </section>;
+}
+
 function App() {
   const [session, setSession] = useState(() => JSON.parse(localStorage.getItem('employee') || 'null'));
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches[0]);
@@ -96,10 +125,10 @@ function App() {
   }
 
   if (!session) return <main className="login-layout">
-    <aside className="login-brand">
+    <div className="login-masthead">
       <img src={logo} className="auth-logo" alt="Ayodhya Finance" />
-      <div className="brand-copy"><h1>Employee workspace</h1></div>
-    </aside>
+      <h1>Employee workspace</h1>
+    </div>
     <section className="login-content">
       <form className="login-form" onSubmit={signIn}>
         <h2>Employee sign in</h2>
@@ -161,8 +190,8 @@ function App() {
         </section>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
         <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Loan origination</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        <div className="metrics">{[['', 'Total applications'], ['Sales', 'Sales queue'], ['Pre-Ops', 'Pre-Ops queue'], ['Credit', 'Credit queue']].map(([value, label]) => <button key={label} className="metric" aria-pressed={stage === value} onClick={() => {setStage(value);setSearch('');}}><span>{label}</span><strong>{value ? cases.filter(row => row.stage === value).length : cases.length}</strong></button>)}</div>
-        <section className="panel distribution" aria-label="Applications by stage">
+        <div className="metrics">{[['', 'Total applications'], ['Sales', 'Sales queue'], ['Pre-Ops', 'Pre-Ops queue'], ['Credit', 'Credit queue']].map(([value, label]) => <button key={label} className="metric" aria-pressed={stage === value} onClick={() => {setStage(value);setSearch('');}}><span>{label}</span><strong>{value ? cases.filter(row => row.stage === value).length : cases.length}</strong><span className="metric-mark" aria-hidden="true"><i /><i /><i /></span></button>)}</div>
+        <div className="insights"><Activity cases={cases} /><section className="panel distribution" aria-label="Applications by stage">
           <div><h2>Application pipeline</h2><small>Current stage across Branch {branch}</small></div>
           <div className="pipeline-charts">
             {stages.map(label => {
@@ -173,7 +202,7 @@ function App() {
               </button>;
             })}
           </div>
-        </section>
+        </section></div>
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><h2>New application</h2><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <div className="form-grid">
             <label>Customer<select name="customer_id" required>{options.customers.map(item => <option value={item.id} key={item.id}>{item.full_name}</option>)}</select></label>
