@@ -10,8 +10,14 @@ async function request(path, payload) {
     headers: {'Content-Type': 'application/json'},
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the entered values.');
+  const data = response.headers.get('content-type')?.includes('application/json')
+    ? await response.json().catch(() => null) : null;
+  if (!response.ok || data === null) {
+    const message = response.status >= 500 || data === null
+      ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
+      : 'Check the entered values.';
+    throw new Error(typeof data?.detail === 'string' ? data.detail : message);
+  }
   return data;
 }
 
@@ -92,7 +98,7 @@ function App() {
   if (!session) return <main className="login-layout">
     <aside className="login-brand">
       <img src={logo} className="auth-logo" alt="Ayodhya Finance" />
-      <div className="brand-copy"><span className="brand-line" /><h1>Employee<br />Workspace</h1></div>
+      <div className="brand-copy"><h1>Employee workspace</h1></div>
     </aside>
     <section className="login-content">
       <form className="login-form" onSubmit={signIn}>
@@ -156,6 +162,18 @@ function App() {
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
         <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Loan origination</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
         <div className="metrics">{[['', 'Total applications'], ['Sales', 'Sales queue'], ['Pre-Ops', 'Pre-Ops queue'], ['Credit', 'Credit queue']].map(([value, label]) => <button key={label} className="metric" aria-pressed={stage === value} onClick={() => {setStage(value);setSearch('');}}><span>{label}</span><strong>{value ? cases.filter(row => row.stage === value).length : cases.length}</strong></button>)}</div>
+        <section className="panel distribution" aria-label="Applications by stage">
+          <div><h2>Application pipeline</h2><small>Current stage across Branch {branch}</small></div>
+          <div className="pipeline-charts">
+            {stages.map(label => {
+              const count = cases.filter(row => row.stage === label).length;
+              return <button type="button" className="pipeline-item" key={label} onClick={() => {setStage(label);setSearch('');}}>
+                <span>{label}</span><strong>{count}</strong>
+                <span className="pipeline-track" aria-hidden="true"><span style={{width: (cases.length ? count / cases.length * 100 : 0) + '%'}} /></span>
+              </button>;
+            })}
+          </div>
+        </section>
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><h2>New application</h2><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <div className="form-grid">
             <label>Customer<select name="customer_id" required>{options.customers.map(item => <option value={item.id} key={item.id}>{item.full_name}</option>)}</select></label>
