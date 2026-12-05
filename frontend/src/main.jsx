@@ -115,10 +115,11 @@ function App() {
     catch (failure) {setError(failure.message);}
   }
   const money = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 2});
-  const stages = ['Sales', 'Pre-Ops', 'Credit', 'Pre-Sanction', 'Sanction'];
+  const stages = ['Sales', 'Pre-Ops', 'Credit', 'Pre-Sanction', 'Sanction', 'Post-Ops', 'Disbursement', 'QC'];
   const review = {
     Credit: ['CREDIT', 'credit-recommendation', 'Recommend for Pre-Sanction'],
-    'Pre-Sanction': ['PRESANCTION', 'conditions-review', 'Send for sanction decision']
+    'Pre-Sanction': ['PRESANCTION', 'conditions-review', 'Send for sanction decision'],
+    Sanction: ['SANCTION', 'sanction-decision', 'Record sanction decision']
   }[detail?.stage];
   const today = businessDate.format(new Date());
   const lastMonth = new Date(today.slice(0, 7) + '-01T12:00:00Z');
@@ -213,6 +214,25 @@ function App() {
           <label>Pre-Ops review remarks<input name="remarks" required maxLength={500} /></label>
           <button className="accent" disabled={busy}>Complete review and send to Credit</button>
         </form>}
+        {detail.stage === 'Sanction' && detail.status === 'Awaiting Decision' && session.review_roles?.some(([id,role]) => id === branch && role === 'SANCTION') &&
+          <form className="panel entry" onSubmit={async event => {
+            event.preventDefault();
+            const payload = Object.fromEntries(new FormData(event.currentTarget));
+            setBusy(true); setError('');
+            try { await request(base + '/cases/' + encodeURIComponent(number) + '/sanction-decision', payload); await load(); }
+            catch (failure) {setError(failure.message);}
+            finally {setBusy(false);}
+          }}>
+            <h2>Sanction decision</h2>
+            <label>Decision<select name="decision"><option value="APPROVE">Approve</option><option value="DECLINE">Decline</option></select></label>
+            <div className="form-grid">
+              <label>Sanctioned amount<input name="sanctioned_amount" type="number" min="1" step="0.01" /></label>
+              <label>Annual interest rate (%)<input name="annual_interest_rate" type="number" min="0.0001" max="100" step="0.0001" /></label>
+              <label>Tenure (months)<input name="tenure_months" type="number" min="1" max="600" /></label>
+            </div>
+            <label>Decision remarks<textarea name="remarks" maxLength={500} required /></label>
+            <button className="accent" disabled={busy}>Save decision</button>
+          </form>}
         {review && viewedStage === detail.stage && session.review_roles?.some(([id,role]) => id === branch && role === review[0]) &&
           <form className="panel entry" onSubmit={async event => {
             event.preventDefault();

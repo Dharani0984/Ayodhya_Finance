@@ -31,6 +31,7 @@ def seed():
             ("SM001", "SM", (1,), "sm@example.test", "+910000000001"),
             ("BM001", "BM", (1, 2), "bm@example.test", "+910000000002"),
             ("CREDIT001", "CREDIT", (1, 2), "credit@example.test", "+910000000006"),
+            ("SANCTION001", "SANCTION", (1, 2), "sanction@example.test", "+910000000008"),
             ("PRESAN001", "PRESANCTION", (1, 2), "presanction@example.test", "+910000000007"),
             ("PREOPS001", "PREOPS", (1, 2), "preops@example.test", "+910000000003"),
             ("SM002", "SM", (2,), "sm2@example.test", "+910000000004"),

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+from decimal import Decimal
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -87,7 +88,7 @@ def login(data: Login, response: Response):
     access = identify(user["id"])
     return {
         "employee_code": user["employee_code"],
-        "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION"}],
+        "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
         "branches": sorted({row["branch_id"] for row in access}),
         "access_admin": any(row["code"] == "SUPER_ADMIN" for row in access),
         "entry_branches": sorted({row["branch_id"] for row in access if row["code"] in {"SM", "BM"}}),
@@ -356,3 +357,43 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     record = case_detail(branch, number, user)
     move_case(record, user, stage, status, destination, substage, next_status, remarks)
     return {"stage": destination}
+
+
+class SanctionInput(BaseModel):
+    decision: str = Field(pattern="^(APPROVE|DECLINE)$")
+    remarks: str = Field(min_length=1, max_length=500)
+    sanctioned_amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
+    annual_interest_rate: Decimal | None = Field(default=None, gt=0, le=100, max_digits=7, decimal_places=4)
+    tenure_months: int | None = Field(default=None, gt=0, le=600)
+
+
+@app.post("/api/branches/{branch}/cases/{number}/sanction-decision")
+def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor):
+    branch_access(user, branch, {"SANCTION"})
+    record = case_detail(branch, number, user)
+    if record["stage"] != "Sanction" or record["status"] != "Awaiting Decision":
+        raise HTTPException(409, "Application is not awaiting a sanction decision")
+    remarks = data.remarks.strip()
+    if not remarks:
+        raise HTTPException(422, "Enter decision remarks")
+    requirement = table("los", "loan_requirement")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if data.decision == "APPROVE":
+        if None in (data.sanctioned_amount, data.annual_interest_rate, data.tenure_months):
+            raise HTTPException(422, "Enter sanctioned amount, annual interest rate and tenure")
+        if data.sanctioned_amount > record["requested_amount"]:
+            raise HTTPException(422, "Sanctioned amount cannot exceed the requested amount")
+        with database("los").begin() as connection:
+            connection.execute(requirement.update().where(
+                requirement.c.application_id == record["id"]
+            ).values(product_fields={
+                "sanctioned_amount": str(data.sanctioned_amount),
+                "annual_interest_rate": str(data.annual_interest_rate),
+                "sanctioned_tenure_months": data.tenure_months,
+            }))
+        move_case(record, user, "Sanction", "Awaiting Decision", "Post-Ops",
+                  "Agreement and KFS", "Approved", remarks)
+    else:
+        move_case(record, user, "Sanction", "Awaiting Decision", "Sanction",
+                  "Decision declined", "Declined", remarks)
+    return {"decision": data.decision}
