@@ -186,3 +186,29 @@ tbody tr:hover { background: #fff5e9 }
 .branch-sidebar button[aria-current=page] {background:#fff0e3;color:#8d3506;box-shadow:inset 3px 0 #e46315}
 .entry textarea {width:100%;min-height:70px;border:1px solid #d7d4d0;border-radius:8px;padding:10px;font:inherit}
 @media(max-width:760px){.branch-layout{display:block}.branch-sidebar{padding:6px;border:0}.branch-sidebar nav{display:flex;overflow-x:auto}.branch-sidebar button{white-space:nowrap}}
+
+/* Branch work surfaces share the same type scale and selection treatment. */
+.branch-layout, .case-summary, .workflow, .register {font-family:Inter,"Segoe UI",sans-serif}
+.branch-sidebar button {display:flex;align-items:center;gap:10px;font-size:13px;color:#4e545a}
+.workspace-icon {flex:none}
+.branch-sidebar button[aria-current=page]{color:#913600;background:#fff2e8}
+.branch-layout .page-heading h1,.case-summary h1 {letter-spacing:-.045em;font-weight:720}
+.metric {position:relative;text-align:left;border-radius:14px;background:white;border:1px solid #e4e5e8;box-shadow:0 3px 12px #23283308}
+.metric strong {font-variant-numeric:tabular-nums;letter-spacing:-.055em;font-size:32px}
+.metric .period-icon {grid-area:1/2/3/3;display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:#fff1e5;color:#a0440a}
+.metric[aria-pressed=true]{background:linear-gradient(108deg,#402216,#713311);border-color:#613017;color:white}
+.metric[aria-pressed=true] strong,.metric[aria-pressed=true]>span:first-child {color:white}
+.metric[aria-pressed=true] .period-icon {background:#ffffff1a;color:#ffce9b}
+.activity-chart {height:154px}
+.register thead th {background:#f5f6f8;color:#515965;font-size:11px;text-transform:uppercase;letter-spacing:.055em}
+.register tbody td {font-size:13px;padding-block:11px;font-variant-numeric:tabular-nums}
+.case-summary {border-top:3px solid #c85516}
+.case-summary .facts {gap:0;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.case-summary .facts div {padding:8px 12px;border-left:1px solid #ece8e4}
+.case-summary .facts dt {color:#626771;font-size:11px}.case-summary .facts dd {font-size:14px;font-weight:650}
+.stage-strip {overflow-x:auto;gap:0;padding:0;border-bottom:1px solid #dedfe1}
+.stage-strip button {display:flex;align-items:center;gap:7px;white-space:nowrap;border:0;border-bottom:3px solid transparent;border-radius:0;background:white;padding:10px 13px;color:#515862}
+.stage-strip button[aria-pressed=true]{background:#fff6ee;color:#903900;border-bottom-color:#ca540d}
+.live-dot,.step-dot {width:8px;height:8px;border-radius:50%;border:1px solid #9298a0}
+.live-dot {background:#c34b06;border-color:#c34b06}
+@media(prefers-reduced-motion:no-preference){.metric,.branch-sidebar button,.stage-strip button {transition:background-color .16s,box-shadow .16s}.metric:hover {box-shadow:0 4px 15px #5e311120}}

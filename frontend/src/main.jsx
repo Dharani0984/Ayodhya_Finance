@@ -24,6 +24,16 @@ async function request(path, payload) {
 const businessDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'});
 const dayLabel = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', weekday: 'short'});
 
+const iconPaths = {
+  dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  register: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
+  access: 'M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6',
+  calendar: 'M3 6h18v15H3z M7 3v6 M17 3v6 M3 11h18 M7 15h4',
+};
+function WorkspaceIcon({name}) {
+  return <svg className="workspace-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name]} /></svg>;
+}
+
 function Activity({cases}) {
   const today = Date.now();
   const counts = new Map();
@@ -174,7 +184,7 @@ function App() {
     <div className={number ? '' : 'branch-layout'}>
     {!number && <aside className="branch-sidebar"><nav aria-label="Branch workspace">
       {Object.entries({dashboard:'Dashboard', register:'Application register', ...(session.access_admin ? {access:'Employee access'} : {})}).map(([key,label]) =>
-        <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');}}>{label}</button>)}
+        <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');}}><WorkspaceIcon name={key} />{label}</button>)}
     </nav></aside>}
     <main className="workspace">
       {alert}
@@ -185,7 +195,7 @@ function App() {
         </section>
         <section className="panel workflow">
           <h2>Application workflow</h2>
-          <div className="stage-strip">{stages.map(label => <button type="button" aria-pressed={viewedStage === label} key={label} onClick={() => inspectStage(label)}>{label}</button>)}</div>
+          <div className="stage-strip">{stages.map(label => <button type="button" aria-pressed={viewedStage === label} key={label} onClick={() => inspectStage(label)}><i className={detail.stage === label ? 'live-dot' : 'step-dot'} />{label}</button>)}</div>
           <div className="substage-strip">{viewedStage === detail.stage ? detail.sub_stage : stageHistory.length ? 'Previous stage' : 'No recorded movement'}</div>
           {viewedStage === detail.stage && detail.stage === 'Sales' && (session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
         </section>
@@ -227,7 +237,7 @@ function App() {
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
         <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
         {page === 'dashboard' && <><section aria-label="Application logins by creation date"><h2>Application logins</h2>
-          <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{cases.filter(row => inPeriod(row, choice)).length}</strong></button>)}</div>
+          <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{cases.filter(row => inPeriod(row, choice)).length}</strong><span className="period-icon"><WorkspaceIcon name={choice === 'All dates' ? 'register' : 'calendar'} /></span></button>)}</div>
         </section>
         <div className="insights"><Activity cases={cases} /><section className="panel distribution" aria-label="Applications by stage">
           <div><h2>Application pipeline</h2><small>Current stage across Branch {branch}</small></div>
