@@ -58,6 +58,8 @@ function App() {
   const [detail, setDetail] = useState(null);
   const [history, setHistory] = useState([]);
   const [error, setError] = useState('');
+  const [period, setPeriod] = useState('All dates');
+  const [inspectedStage, inspectStage] = useState('');
   const [stage, setStage] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
@@ -86,7 +88,7 @@ function App() {
     try {
       const data = await request('/login', Object.fromEntries(new FormData(event.currentTarget)));
       localStorage.setItem('employee', JSON.stringify(data));
-      setPage(data.access_admin ? 'access' : 'dashboard');
+      setPage('dashboard');
       setBranch(data.branches.includes(branch) ? branch : data.branches[0]); setSession(data);
     } catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -104,7 +106,22 @@ function App() {
   }
   const money = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 2});
   const stages = ['Sales', 'Pre-Ops', 'Credit'];
-  const visible = cases.filter(row => (!stage || row.stage === stage) &&
+  const today = businessDate.format(new Date());
+  const lastMonth = new Date(today.slice(0, 7) + '-01T12:00:00Z');
+  lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
+  const periods = ['All dates', 'Today', 'This month', 'Last month'];
+  function inPeriod(row, choice) {
+    if (choice === 'All dates') return true;
+    if (!row.created_at) return false;
+    const date = new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z'));
+    if (Number.isNaN(date.getTime())) return false;
+    const day = businessDate.format(date);
+    if (choice === 'Today') return day === today;
+    return day.slice(0, 7) === (choice === 'This month' ? today : businessDate.format(lastMonth)).slice(0, 7);
+  }
+  const viewedStage = inspectedStage || detail?.stage;
+  const stageHistory = history.filter(item => item.from_stage === viewedStage || item.to_stage === viewedStage);
+  const visible = cases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
     [row.application_number, row.product_code, row.stage].some(value => value.toLowerCase().includes(search.trim().toLowerCase())));
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
   const alert = error && <p className="alert" role="alert">{error}</p>;
@@ -163,11 +180,11 @@ function App() {
         </section>
         <section className="panel workflow">
           <h2>Application workflow</h2>
-          <div className="stage-strip">{stages.map(label => <span className={detail.stage === label ? 'active-step' : ''} key={label}>{label}</span>)}</div>
-          <div className="substage-strip">{detail.sub_stage}</div>
-          {detail.stage === 'Sales' && (session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
+          <div className="stage-strip">{stages.map(label => <button type="button" aria-pressed={viewedStage === label} key={label} onClick={() => inspectStage(label)}>{label}</button>)}</div>
+          <div className="substage-strip">{viewedStage === detail.stage ? detail.sub_stage : stageHistory.length ? 'Previous stage' : 'No recorded movement'}</div>
+          {viewedStage === detail.stage && detail.stage === 'Sales' && (session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
         </section>
-        {detail.stage === 'Pre-Ops' && session.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
+        {viewedStage === detail.stage && detail.stage === 'Pre-Ops' && session.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
           event.preventDefault();
           setBusy(true);
           setError('');
@@ -182,21 +199,23 @@ function App() {
           <button className="accent" disabled={busy}>Complete review and send to Credit</button>
         </form>}
         <section className="panel register">
-          <div className="register-head"><h2>Stage history</h2></div>
-          {history.length ? <div className="table-scroll"><table>
+          <div className="register-head"><h2>{viewedStage} history</h2></div>
+          {stageHistory.length ? <div className="table-scroll"><table>
             <thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
-            <tbody>{history.map(item => <tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
+            <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
         </section>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
         <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Loan origination</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        <div className="metrics">{[['', 'Total applications'], ['Sales', 'Sales queue'], ['Pre-Ops', 'Pre-Ops queue'], ['Credit', 'Credit queue']].map(([value, label]) => <button key={label} className="metric" aria-pressed={stage === value} onClick={() => {setStage(value);setSearch('');}}><span>{label}</span><strong>{value ? cases.filter(row => row.stage === value).length : cases.length}</strong><span className="metric-mark" aria-hidden="true"><i /><i /><i /></span></button>)}</div>
+        <section aria-label="Application logins by creation date"><h2>Application logins</h2>
+          <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{cases.filter(row => inPeriod(row, choice)).length}</strong></button>)}</div>
+        </section>
         <div className="insights"><Activity cases={cases} /><section className="panel distribution" aria-label="Applications by stage">
           <div><h2>Application pipeline</h2><small>Current stage across Branch {branch}</small></div>
           <div className="pipeline-charts">
             {stages.map(label => {
               const count = cases.filter(row => row.stage === label).length;
-              return <button type="button" className="pipeline-item" key={label} onClick={() => {setStage(label);setSearch('');}}>
+              return <button type="button" className="pipeline-item" key={label} onClick={() => {setStage(label);setPeriod('All dates');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}>
                 <span>{label}</span><strong>{count}</strong>
                 <span className="pipeline-track" aria-hidden="true"><span style={{width: (cases.length ? count / cases.length * 100 : 0) + '%'}} /></span>
               </button>;
@@ -212,8 +231,8 @@ function App() {
           </div>
           <button className="accent" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</button>
         </form>}
-        <section className="panel register">
-          <div className="register-head"><div><h2>{stage ? stage + ' applications' : 'Application register'}</h2><small>{visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
+        <section id="register" className="panel register">
+          <div className="register-head"><div><h2>{stage ? stage + ' applications' : 'Application register'}</h2><small>{period} · {visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
           <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Amount</th></tr></thead><tbody>{visible.map(row => <tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a></td><td>{row.product_code}</td><td><span className="status-pill">{row.stage}</span></td><td>{row.sub_stage}</td><td>{money.format(row.requested_amount)}</td></tr>)}</tbody></table></div>
           {!visible.length && <p className="empty">{search ? 'No matching applications.' : 'No applications in this queue.'}</p>}
         </section>
