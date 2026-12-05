@@ -105,7 +105,11 @@ function App() {
     catch (failure) {setError(failure.message);}
   }
   const money = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 2});
-  const stages = ['Sales', 'Pre-Ops', 'Credit'];
+  const stages = ['Sales', 'Pre-Ops', 'Credit', 'Pre-Sanction', 'Sanction'];
+  const review = {
+    Credit: ['CREDIT', 'credit-recommendation', 'Recommend for Pre-Sanction'],
+    'Pre-Sanction': ['PRESANCTION', 'conditions-review', 'Send for sanction decision']
+  }[detail?.stage];
   const today = businessDate.format(new Date());
   const lastMonth = new Date(today.slice(0, 7) + '-01T12:00:00Z');
   lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
@@ -167,10 +171,11 @@ function App() {
         </details>
       </div>
     </header>
-    {!number && session.access_admin && <nav className="workspace-nav" aria-label="Workspace">
-      <button aria-pressed={page === 'dashboard'} onClick={() => setPage('dashboard')}>Dashboard</button>
-      <button aria-pressed={page === 'access'} onClick={() => setPage('access')}>Employee access</button>
-    </nav>}
+    <div className={number ? '' : 'branch-layout'}>
+    {!number && <aside className="branch-sidebar"><nav aria-label="Branch workspace">
+      {Object.entries({dashboard:'Dashboard', register:'Application register', ...(session.access_admin ? {access:'Employee access'} : {})}).map(([key,label]) =>
+        <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');}}>{label}</button>)}
+    </nav></aside>}
     <main className="workspace">
       {alert}
       {!branch ? <p>No branch assigned.</p> : number ? detail && <>
@@ -198,6 +203,20 @@ function App() {
           <label>Pre-Ops review remarks<input name="remarks" required maxLength={500} /></label>
           <button className="accent" disabled={busy}>Complete review and send to Credit</button>
         </form>}
+        {review && viewedStage === detail.stage && session.review_roles?.some(([id,role]) => id === branch && role === review[0]) &&
+          <form className="panel entry" onSubmit={async event => {
+            event.preventDefault();
+            const payload = Object.fromEntries(new FormData(event.currentTarget));
+            setBusy(true); setError('');
+            try {
+              await request(base + '/cases/' + encodeURIComponent(number) + '/reviews/' + review[1], payload);
+              inspectStage(''); await load();
+            } catch (failure) {setError(failure.message);}
+            finally {setBusy(false);}
+          }}>
+            <label>Review remarks<textarea name="remarks" maxLength={500} required /></label>
+            <button className="accent" disabled={busy}>{review[2]}</button>
+          </form>}
         <section className="panel register">
           <div className="register-head"><h2>{viewedStage} history</h2></div>
           {stageHistory.length ? <div className="table-scroll"><table>
@@ -206,8 +225,8 @@ function App() {
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
         </section>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
-        <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Loan origination</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        <section aria-label="Application logins by creation date"><h2>Application logins</h2>
+        <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
+        {page === 'dashboard' && <><section aria-label="Application logins by creation date"><h2>Application logins</h2>
           <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{cases.filter(row => inPeriod(row, choice)).length}</strong></button>)}</div>
         </section>
         <div className="insights"><Activity cases={cases} /><section className="panel distribution" aria-label="Applications by stage">
@@ -221,7 +240,7 @@ function App() {
               </button>;
             })}
           </div>
-        </section></div>
+        </section></div></>}
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><h2>New application</h2><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <div className="form-grid">
             <label>Customer<select name="customer_id" required>{options.customers.map(item => <option value={item.id} key={item.id}>{item.full_name}</option>)}</select></label>
@@ -237,7 +256,7 @@ function App() {
           {!visible.length && <p className="empty">{search ? 'No matching applications.' : 'No applications in this queue.'}</p>}
         </section>
       </>}
-    </main>
+    </main></div>
   </>;
 }
 

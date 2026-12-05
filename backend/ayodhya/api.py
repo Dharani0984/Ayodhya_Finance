@@ -87,6 +87,7 @@ def login(data: Login, response: Response):
     access = identify(user["id"])
     return {
         "employee_code": user["employee_code"],
+        "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION"}],
         "branches": sorted({row["branch_id"] for row in access}),
         "access_admin": any(row["code"] == "SUPER_ADMIN" for row in access),
         "entry_branches": sorted({row["branch_id"] for row in access if row["code"] in {"SM", "BM"}}),
@@ -335,3 +336,23 @@ def case_history(branch: int, number: str, user: Actor):
         return connection.execute(select(history).where(
             history.c.application_id == record["id"]
         ).order_by(history.c.id.desc())).mappings().all()
+
+REVIEW_STEPS = {
+    "credit-recommendation": ("CREDIT", "Credit", "Pending Review", "Pre-Sanction", "Conditions Review", "Recommended"),
+    "conditions-review": ("PRESANCTION", "Pre-Sanction", "Recommended", "Sanction", "Sanction Decision", "Awaiting Decision"),
+}
+
+
+@app.post("/api/branches/{branch}/cases/{number}/reviews/{step}")
+def record_review(branch: int, number: str, step: str, data: ReviewInput, user: Actor):
+    transition = REVIEW_STEPS.get(step)
+    if transition is None:
+        raise HTTPException(404, "Unknown review")
+    role, stage, status, destination, substage, next_status = transition
+    branch_access(user, branch, {role})
+    remarks = data.remarks.strip()
+    if not remarks:
+        raise HTTPException(422, "Enter review remarks")
+    record = case_detail(branch, number, user)
+    move_case(record, user, stage, status, destination, substage, next_status, remarks)
+    return {"stage": destination}

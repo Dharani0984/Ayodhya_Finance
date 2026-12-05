@@ -177,3 +177,12 @@ tbody tr:hover { background: #fff5e9 }
   .metric .metric-mark { width: 34px; height: 34px; padding: 7px }
   .login-content { margin-top: -70px; padding: 20px }
 }
+
+.branch-layout {display:grid;grid-template-columns:clamp(156px,15vw,210px) minmax(0,1fr);min-height:85vh}
+.branch-layout .workspace {margin:0;width:100%;min-width:0}
+.branch-sidebar {background:white;border-right:1px solid #eee6df;padding:20px 10px}
+.branch-sidebar nav {position:sticky;top:80px;display:grid;gap:5px}
+.branch-sidebar button {background:white;border:0;text-align:left;padding:11px;border-radius:8px;font-weight:600}
+.branch-sidebar button[aria-current=page] {background:#fff0e3;color:#8d3506;box-shadow:inset 3px 0 #e46315}
+.entry textarea {width:100%;min-height:70px;border:1px solid #d7d4d0;border-radius:8px;padding:10px;font:inherit}
+@media(max-width:760px){.branch-layout{display:block}.branch-sidebar{padding:6px;border:0}.branch-sidebar nav{display:flex;overflow-x:auto}.branch-sidebar button{white-space:nowrap}}
