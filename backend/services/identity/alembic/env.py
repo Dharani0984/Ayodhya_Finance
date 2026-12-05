@@ -1,8 +1,13 @@
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+
+load_dotenv(Path(__file__).resolve().parents[3] / '.env')
 
 url = os.environ["IDENTITY_DATABASE_URL"]
 if context.is_offline_mode():

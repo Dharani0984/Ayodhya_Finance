@@ -1,10 +1,11 @@
 import hashlib
 import hmac
-from decimal import Decimal
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
+from dotenv import load_dotenv
 from functools import lru_cache
 from typing import Annotated
 
@@ -13,6 +14,8 @@ from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import MetaData, Table, create_engine, select
 from sqlalchemy.exc import IntegrityError
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 app = FastAPI(title="Ayodhya Finance LOS")
 

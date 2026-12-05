@@ -29,11 +29,10 @@ CUSTOMER_DATABASE_URL respectively. All three use the same migration dependencie
 
 ## Run the first LAP flow locally
 
-Provision three empty MySQL 8 databases and set IDENTITY_DATABASE_URL,
-CUSTOMER_DATABASE_URL and LOS_DATABASE_URL to their respective
-`mysql+pymysql://user:password@host/database` URLs. Set SESSION_SECRET to at
-least 32 random bytes, and DEMO_EMPLOYEE_PASSWORD to a local-only password of
-at least 12 characters. Configure those variables in the terminal running the API.
+Provision three MySQL 8 databases, copy backend/.env.example to backend/.env,
+and enter your local database credentials and a SESSION_SECRET of at least 32
+random bytes. Set DEMO_EMPLOYEE_PASSWORD to a local-only password of at least
+12 characters. The API, migrations and seed load these values from backend/.env.
 
 From the repository root:
 
@@ -47,7 +46,7 @@ python -m ayodhya.seed
 python -m uvicorn ayodhya.api:app --reload
 ```
 
-The seed can be rerun on the same local databases to fill missing sample rows. Existing records and employee passwords are preserved. In a separate terminal:
+The seed can be rerun on the same local databases to fill missing sample rows. Existing records and employee passwords are preserved. Set RESET_DEMO_PASSWORDS=1 in backend/.env only when you want to reset demo employee passwords. In a separate terminal:
 
 ```sh
 cd frontend
