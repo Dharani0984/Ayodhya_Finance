@@ -60,9 +60,18 @@ function Activity({cases}) {
   </section>;
 }
 
+function readEmployeeSession() {
+  try {
+    const employee = JSON.parse(localStorage.getItem('employee') || 'null');
+    return employee && Array.isArray(employee.branches) ? employee : null;
+  } catch {
+    return null;
+  }
+}
+
 function App() {
-  const [session, setSession] = useState(() => JSON.parse(localStorage.getItem('employee') || 'null'));
-  const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches[0]);
+  const [session, setSession] = useState(readEmployeeSession);
+  const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
   const [cases, setCases] = useState([]);
   const [options, setOptions] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -152,8 +161,11 @@ function App() {
   }
   const viewedStage = inspectedStage || detail?.stage;
   const stageHistory = history.filter(item => item.from_stage === viewedStage || item.to_stage === viewedStage);
-  const activeSubstage = viewedSubstage || (viewedStage === detail?.stage ? detail.sub_stage : stageSubstages[viewedStage]?.[0]);
-  const isCurrentSubstage = viewedStage === detail?.stage && activeSubstage?.toLowerCase() === detail?.sub_stage?.toLowerCase();
+  const activeSubstage = viewedStage && detail
+    ? viewedSubstage || (viewedStage === detail.stage ? detail.sub_stage : stageSubstages[viewedStage]?.[0])
+    : '';
+  const isCurrentSubstage = Boolean(detail && viewedStage === detail.stage &&
+    activeSubstage?.toLowerCase() === detail.sub_stage?.toLowerCase());
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const visible = matchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
