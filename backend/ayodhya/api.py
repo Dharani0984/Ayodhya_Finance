@@ -130,6 +130,39 @@ def logout(response: Response):
     return {"signed_out": True}
 
 
+@app.get("/api/project-checklist")
+def project_checklist(user: Actor):
+    items = table("los", "project_checklist")
+    with database("los").connect() as connection:
+        rows = connection.execute(select(items).order_by(items.c.area, items.c.sort_order)).mappings().all()
+    return {
+        "items": [dict(row) for row in rows],
+        "can_edit": any(row["code"] == "SUPER_ADMIN" for row in identify(user)),
+    }
+
+
+class ChecklistUpdate(BaseModel):
+    status: str = Field(pattern="^(PENDING|IN_PROGRESS|COMPLETED|BLOCKED)$")
+    notes: str | None = Field(default=None, max_length=2000)
+    owner: str | None = Field(default=None, max_length=120)
+
+
+@app.patch("/api/project-checklist/{checklist_key}")
+def update_project_checklist(checklist_key: str, data: ChecklistUpdate, user: Actor):
+    if not any(row["code"] == "SUPER_ADMIN" for row in identify(user)):
+        raise HTTPException(403, "Super Admin access required")
+    items = table("los", "project_checklist")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with database("los").begin() as connection:
+        result = connection.execute(items.update().where(items.c.checklist_key == checklist_key).values(
+            status=data.status, notes=data.notes, owner=data.owner, updated_by=user, updated_at=now,
+        ))
+        if not result.rowcount:
+            raise HTTPException(404, "Checklist item not found")
+        row = connection.execute(select(items).where(items.c.checklist_key == checklist_key)).mappings().one()
+    return dict(row)
+
+
 
 def branch_access(user, branch, allowed=None):
     for assignment in identify(user, branch):

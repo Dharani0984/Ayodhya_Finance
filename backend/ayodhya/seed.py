@@ -8,6 +8,57 @@ from sqlalchemy import select
 from .api import database, password_hash, table
 
 
+PROJECT_CHECKLIST = [
+    ("scope_product_catalog", "Foundation", "Confirm complete product and sub-product catalog", "Business signs off every product, sub-product, loan purpose and applicable product variation.", "PENDING", True),
+    ("scope_policy_matrices", "Foundation", "Approve product policy matrices", "For each product: eligibility, amount, tenure, FOIR, LTV, ROI, fees, deviations and required documents are approved and versioned.", "PENDING", True),
+    ("mysql_migrations", "Foundation", "Apply and verify MySQL migrations", "Identity, Customer and LOS migrations are applied on a clean staging database and the resulting schemas are reviewed.", "PENDING", True),
+    ("branch_employee_masters", "Foundation", "Load branches, employees, roles and mappings", "Production branch hierarchy, employee IDs, reporting roles and active assignments are verified.", "PENDING", True),
+    ("rbac_maker_checker", "Foundation", "Approve role and maker-checker matrix", "View, create, edit, delete, approve and disburse permissions are tested for each role and branch.", "PENDING", True),
+    ("los_ui_workflow", "LOS", "Complete LOS application screens and workflow", "Borrower, guarantor, stage, sub-stage, query, deviation and action screens work for the approved process.", "IN_PROGRESS", True),
+    ("los_inline_application", "LOS", "Complete branch application intake", "Employee captures borrower, loan request, branch, source employee and visit location in one application.", "IN_PROGRESS", True),
+    ("los_product_configuration", "LOS", "Make LOS fields product-configurable", "Published product versions control the forms, required fields, validations and document checklist.", "IN_PROGRESS", True),
+    ("los_psr_documents", "LOS", "Complete PSR visits, photos and document review", "Business, residence and address visits save data, location, images, reviewer status and history by sub-stage.", "IN_PROGRESS", True),
+    ("los_kyc_workflow", "LOS", "Complete KYC and document scrutiny", "Required identity, address, property and business documents have configurable checks, rejection reasons and resubmission history.", "PENDING", True),
+    ("los_queries_deviations", "LOS", "Complete query and deviation approvals", "Queries route to authorized roles; deviations capture justification, policy reference, decision and audit history.", "IN_PROGRESS", True),
+    ("los_cibil_api", "Integrations", "Connect and validate CIBIL provider API", "Provider contract, credentials, consent, retries, error handling, report storage and reconciliation are approved and tested.", "PENDING", True),
+    ("los_bank_summary_api", "Integrations", "Connect and validate bank account summary API", "Provider contract, credentials, statement ingestion, analysis output, retries and result audit are tested.", "PENDING", True),
+    ("los_sanction_kfs", "LOS", "Complete sanction order, KFS and customer consent", "Approved terms generate correct sanction documents and KFS; consent is captured and retained for each product.", "IN_PROGRESS", True),
+    ("los_esign", "Integrations", "Connect and test eSign provider", "Signing initiation, callback validation, retries, signed document retrieval and audit trail pass UAT.", "PENDING", True),
+    ("los_disbursement_controls", "LOS", "Complete disbursement maker-checker and QC", "Only approved cases disburse; limits, beneficiary verification, transaction evidence, QC and rework are enforced.", "IN_PROGRESS", True),
+    ("los_idfc_export", "Integrations", "Verify IDFC disbursement export", "Approved applications generate the agreed Excel output and sample files reconcile with IDFC requirements.", "PENDING", True),
+    ("product_lap", "Products", "Approve and configure LAP", "LAP sub-products, policy thresholds, documents, pricing and sample applications are business-approved.", "IN_PROGRESS", True),
+    ("product_micro_lap", "Products", "Approve and configure Micro LAP", "Micro LAP eligibility, policy limits, forms, documents and UAT cases are approved.", "PENDING", True),
+    ("product_business_loan", "Products", "Approve and configure Business Loan", "Business Loan eligibility, policy limits, forms, documents and UAT cases are approved.", "PENDING", True),
+    ("product_personal_loan", "Products", "Approve and configure Personal Loan", "Personal Loan eligibility, policy limits, forms, documents and UAT cases are approved.", "PENDING", True),
+    ("product_secured_od", "Products", "Approve and configure Secured OD Bullet Scheme", "Bullet period, security, renewal, interest, repayment and documents are approved and tested.", "PENDING", True),
+    ("product_remaining", "Products", "Add remaining approved products", "Business confirms no required product is missing and each product is configured from its approved policy version.", "PENDING", True),
+    ("lms_account_creation", "LMS", "Create LMS loan accounts from sanctioned cases", "Only approved and eligible disbursement cases create one linked LMS account with validated terms.", "PENDING", True),
+    ("lms_repayment_schedule", "LMS", "Generate repayment schedules", "Principal, interest, due dates, frequency, bullet structures and rounding reconcile to approved terms.", "PENDING", True),
+    ("lms_apr_kfs", "LMS", "Verify APR, amortization and KFS calculations", "Representative products and edge cases reconcile with approved formulas and signed-off examples.", "PENDING", True),
+    ("lms_collections", "LMS", "Complete collections and payment allocation", "Receipts, payment references, partial payments, reversals and allocation rules are tested end to end.", "PENDING", True),
+    ("lms_nach", "Integrations", "Connect and test eNACH through Easebuzz", "Mandate creation, customer authorization, callbacks, retries, cancellations and reconciliation pass UAT.", "PENDING", True),
+    ("lms_dpd_npa", "LMS", "Implement DPD, overdue and NPA tracking", "Rules are approved; daily calculations, back-dated receipts and corrections reconcile.", "PENDING", True),
+    ("lms_foreclosure", "LMS", "Complete part-payment, foreclosure and closure", "Charges, approvals, payoff quote, receipt, account closure and NOC are verified.", "PENDING", True),
+    ("lms_customer_statements", "LMS", "Complete loan statements and customer servicing", "Statements, balance certificates, due notices and service requests use verified account data.", "PENDING", True),
+    ("accounts_chart", "Accounts", "Approve chart of accounts and branch mappings", "Finance approves GL accounts, branch dimensions, product mappings and accounting periods.", "PENDING", True),
+    ("accounts_disbursement_posting", "Accounts", "Post disbursements to the general ledger", "Maker-checker-approved disbursements create balanced, traceable accounting entries.", "PENDING", True),
+    ("accounts_repayments", "Accounts", "Post collections, fees, interest and taxes", "LMS transactions produce balanced accounting entries with approved fee and tax treatment.", "PENDING", True),
+    ("accounts_reconciliation", "Accounts", "Complete bank and GL reconciliation", "Bank statements reconcile to disbursements and collections; exceptions are assigned and resolved.", "PENDING", True),
+    ("accounts_reports", "Accounts", "Complete finance reports and period close", "Trial balance, GL, product/branch reports and period-close controls reconcile to source transactions.", "PENDING", True),
+    ("integration_disbursement", "Integrations", "Connect disbursement bank/payment integration", "Bank/API contract, idempotency, approvals, callbacks, reversals and reconciliation pass controlled UAT.", "PENDING", True),
+    ("integration_notifications", "Integrations", "Configure SMS, email and customer notifications", "Templates, consent, delivery status, retries and provider failure handling are verified.", "PENDING", False),
+    ("security_secrets", "Security & Operations", "Secure third-party credentials and environment settings", "Credentials are stored in approved secrets storage, excluded from source control and rotated safely.", "PENDING", True),
+    ("security_audit", "Security & Operations", "Complete security, audit and privacy review", "Access, sensitive data handling, audit events, session controls and retention are reviewed and approved.", "PENDING", True),
+    ("ops_backup_restore", "Security & Operations", "Prove database backup and restore", "Automated backups run and a restore drill verifies recovery time and data integrity.", "PENDING", True),
+    ("ops_monitoring", "Security & Operations", "Set up production logs, alerts and monitoring", "Application, database, integration and disbursement failures alert the assigned support team.", "PENDING", True),
+    ("uat_workflow", "UAT & Go-live", "Complete role-wise end-to-end UAT", "Sales through QC, LMS account creation and Accounts posting pass with signed business results.", "PENDING", True),
+    ("uat_products", "UAT & Go-live", "Complete UAT for every approved product", "Each product passes positive, negative, deviation, sanction, document and repayment scenarios.", "PENDING", True),
+    ("uat_reconciliation", "UAT & Go-live", "Reconcile disbursement and accounting test transactions", "Test bank references, loan balances, schedules and GL entries reconcile with finance sign-off.", "PENDING", True),
+    ("go_live_approval", "UAT & Go-live", "Obtain production readiness sign-off", "Business, Finance, Operations, Security and IT approve the release and rollback plan.", "PENDING", True),
+    ("go_live_production", "UAT & Go-live", "Deploy and monitor controlled production launch", "Production migration, smoke checks, first-case monitoring and support ownership are complete.", "PENDING", True),
+]
+
+
 def find_or_add(connection, target, keys, **values):
     """Reuse rows by natural key and leave existing data intact."""
     query = select(target).filter_by(**{name: values[name] for name in keys})
@@ -65,6 +116,13 @@ def seed():
         products, cases, requirements, summary = (table("los", name) for name in (
             "product_versions", "application_details", "loan_requirement", "los_summary"
         ))
+        checklist = table("los", "project_checklist")
+        for position, (key, area, title, definition, status, blocking) in enumerate(PROJECT_CHECKLIST, 1):
+            find_or_add(
+                db, checklist, ("checklist_key",), checklist_key=key, area=area,
+                title=title, definition_of_done=definition, status=status,
+                is_blocking=blocking, sort_order=position, created_at=now,
+            )
         product_catalog = {
             "LAP": ["STANDARD", "BALANCE_TRANSFER"],
             "MICRO_LAP": ["STANDARD"],

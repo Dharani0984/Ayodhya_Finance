@@ -49,6 +49,20 @@ python -m ayodhya.seed
 python -m uvicorn ayodhya.api:app --reload
 ```
 
+The LOS migration also creates the persistent Project completion checklist. Run
+`python -m ayodhya.seed` after migrations to add the initial LOS, product, LMS,
+Accounts, integrations, operations and go-live steps. The checklist is available
+from the left navigation after employee sign-in. Any signed-in employee can view
+it; only a Super Admin can change status, owner or notes. Statuses are Pending,
+In progress, Completed and Blocked. Re-running the seed preserves checklist
+updates already saved in the database.
+
+Checklist items marked Completed should have reviewable evidence and an owner
+sign-off. Third-party API steps remain pending until provider access, credentials
+and successful end-to-end validation are available. The checklist is a delivery
+tracker; it does not itself approve a production launch or authorize a loan
+disbursement.
+
 The seed can be rerun on the same local databases to fill missing sample rows and refresh the sample product field definitions. Existing employee passwords are preserved. Set RESET_DEMO_PASSWORDS=1 in backend/.env only when you want to reset demo employee passwords. In a separate terminal:
 
 ```sh

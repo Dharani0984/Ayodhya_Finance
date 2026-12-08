@@ -28,6 +28,7 @@ const iconPaths = {
   dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   register: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
   access: 'M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6',
+  checklist: 'M9 6h11 M9 12h11 M9 18h11 M3 6l1 1 2-2 M3 12l1 1 2-2 M3 18l1 1 2-2',
   calendar: 'M3 6h18v15H3z M7 3v6 M17 3v6 M3 11h18 M7 15h4',
 };
 function WorkspaceIcon({name}) {
@@ -69,6 +70,44 @@ function readEmployeeSession() {
   }
 }
 
+function ProjectChecklist({items, canEdit, loading, savingKey, onSave}) {
+  const [drafts, setDrafts] = useState({});
+  const grouped = items.reduce((result, item) => {
+    (result[item.area] ||= []).push(item);
+    return result;
+  }, {});
+  const completed = items.filter(item => item.status === 'COMPLETED').length;
+  const counts = Object.fromEntries(['PENDING','IN_PROGRESS','COMPLETED','BLOCKED'].map(status => [
+    status, items.filter(item => item.status === status).length,
+  ]));
+  const statusLabel = {PENDING:'Pending', IN_PROGRESS:'In progress', COMPLETED:'Completed', BLOCKED:'Blocked'};
+  return <section className="project-checklist-page">
+    <div className="page-heading checklist-heading"><div><span className="eyebrow">AYODHYA FINANCE · PROJECT TRACKER</span><h1>Project completion checklist</h1><p>LOS, every product, LMS, Accounts, integrations and go-live readiness.</p></div><span className="checklist-permission">{canEdit ? 'Super Admin · editable' : 'Read only'}</span></div>
+    <section className="panel checklist-overview">
+      <div className="checklist-progress-copy"><strong>{completed} of {items.length} completed</strong><span>{items.length ? Math.round(completed / items.length * 100) : 0}% overall</span></div>
+      <div className="checklist-progress"><span style={{width: `${items.length ? completed / items.length * 100 : 0}%`}} /></div>
+      <div className="checklist-counts">{Object.entries(counts).map(([status,count])=><span key={status} className={`checklist-count ${status.toLowerCase()}`}><strong>{count}</strong>{statusLabel[status]}</span>)}</div>
+    </section>
+    {loading ? <section className="panel checklist-empty">Loading checklist…</section> : !items.length ? <section className="panel checklist-empty">Checklist is empty. Apply the LOS migration and run the seed command to load the project steps.</section> : Object.entries(grouped).map(([area, rows])=><section className="panel checklist-area" key={area}>
+      <div className="checklist-area-heading"><div><span className="eyebrow">PROJECT AREA</span><h2>{area}</h2></div><span>{rows.filter(item=>item.status==='COMPLETED').length} / {rows.length} complete</span></div>
+      <div className="checklist-items">{rows.map(item=>{
+        const draft = drafts[item.checklist_key] || {status:item.status,owner:item.owner||'',notes:item.notes||''};
+        const changed = draft.status !== item.status || draft.owner !== (item.owner||'') || draft.notes !== (item.notes||'');
+        const patchDraft = values=>setDrafts(current=>({...current,[item.checklist_key]:{...draft,...values}}));
+        return <article className={`checklist-item ${item.status.toLowerCase()}`} key={item.checklist_key}>
+          <div className="checklist-item-copy"><div className="checklist-item-title"><h3>{item.title}</h3><span className={`checklist-status ${item.status.toLowerCase()}`}>{statusLabel[item.status]}</span>{item.is_blocking&&item.status!=='COMPLETED'&&<span className="blocking-tag">Blocks launch</span>}</div><p>{item.definition_of_done}</p>{item.updated_at&&<small>Updated {new Date(item.updated_at).toLocaleString()}</small>}</div>
+          <div className="checklist-item-fields">
+            <label>Status<select disabled={!canEdit} value={draft.status} onChange={event=>patchDraft({status:event.target.value})}>{Object.entries(statusLabel).map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label>
+            <label>Owner<input disabled={!canEdit} maxLength="120" value={draft.owner} placeholder="Assign owner" onChange={event=>patchDraft({owner:event.target.value})} /></label>
+            <label className="checklist-notes">Notes<textarea disabled={!canEdit} maxLength="2000" value={draft.notes} placeholder="Dependency, evidence or next action" onChange={event=>patchDraft({notes:event.target.value})} /></label>
+            {canEdit&&<button className="accent checklist-save" disabled={!changed||savingKey===item.checklist_key} onClick={()=>onSave(item,draft)}>{savingKey===item.checklist_key?'Saving…':'Save update'}</button>}
+          </div>
+        </article>;
+      })}</div>
+    </section>)}
+  </section>;
+}
+
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
@@ -96,6 +135,10 @@ function App() {
   const [viewedSubstage, setViewedSubstage] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [subProductFilter, setSubProductFilter] = useState('');
+  const [checklistItems, setChecklistItems] = useState([]);
+  const [checklistCanEdit, setChecklistCanEdit] = useState(false);
+  const [checklistLoading, setChecklistLoading] = useState(false);
+  const [checklistSaving, setChecklistSaving] = useState('');
   const number = new URLSearchParams(location.search).get('case');
   const base = '/branches/' + branch;
   async function load() {
@@ -121,6 +164,21 @@ function App() {
     setStage(''); setSearch(''); setOptions(null); setCases([]); setDetail(null); setError('');
     load();
   }, [session, branch]);
+  useEffect(() => {
+    if (page !== 'checklist' || !session) return;
+    setChecklistLoading(true);
+    request('/project-checklist').then(data=>{
+      setChecklistItems(data.items || []);
+      setChecklistCanEdit(Boolean(data.can_edit));
+    }).catch(failure=>setError(failure.message)).finally(()=>setChecklistLoading(false));
+  }, [page, session]);
+  async function saveChecklistItem(item, draft) {
+    setChecklistSaving(item.checklist_key); setError('');
+    try {
+      const updated = await request('/project-checklist/'+encodeURIComponent(item.checklist_key), draft, 'PATCH');
+      setChecklistItems(current=>current.map(row=>row.checklist_key===item.checklist_key?updated:row));
+    } catch (failure) {setError(failure.message);} finally {setChecklistSaving('');}
+  }
   useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('Borrower');setPsrSubTab('Business');}, [number]);
 
   async function signIn(event) {
@@ -326,12 +384,12 @@ function App() {
     </header>
     <div className="branch-layout">
     <aside className="branch-sidebar"><nav aria-label="Branch workspace">
-      {Object.entries({dashboard:'Dashboard', register:'Application register', ...(session.access_admin ? {access:'Employee access'} : {})}).map(([key,label]) =>
+      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {access:'Employee access'} : {})}).map(([key,label]) =>
         <button title={label} aria-label={label} key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={key} /><span>{label}</span></button>)}
     </nav></aside>
     <main className="workspace">
       {alert}
-      {!branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{detail.stage}</strong></div>
