@@ -143,6 +143,27 @@ function App() {
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const visible = matchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
     [row.application_number, row.product_code, row.stage].some(value => value.toLowerCase().includes(search.trim().toLowerCase())));
+  const dashboardRows = matchingCases.filter(row => inPeriod(row, period));
+  const stageCount = name => dashboardRows.filter(row => row.stage === name).length;
+  const dashboardMetric = (label,choice) => {
+    const rows=matchingCases.filter(row=>inPeriod(row,choice));
+    if(label==='Logins') return rows.length;
+    if(label==='Bureau Cleared'||label==='RTD'||label==='Insurance (Current Month)') return 0;
+    if(label==='Submitted') return rows.filter(row=>row.status!=='Draft').length;
+    if(label==='Disbursed') return rows.filter(row=>row.stage==='Disbursement'||row.status==='Disbursed').length;
+    if(label==='Sanctioned') return rows.filter(row=>row.stage==='Sanction'&&row.status==='Approved').length;
+    if(label==='Pre-Sanction / Post-Ops') return rows.filter(row=>row.stage==='Pre-Sanction'||row.stage==='Post-Ops').length;
+    if(label==='Pre-Sanction Credit') return rows.filter(row=>row.stage==='Pre-Sanction').length;
+    if(label==='Credit Approved') return rows.filter(row=>row.stage==='Credit'&&row.status==='Approved').length;
+    if(label==='Rejected') return rows.filter(row=>/reject|declin/i.test(String(row.status||''))).length;
+    return rows.filter(row=>row.stage===label).length;
+  };
+  const dashboardGroups = [
+    [{label:'Logins'},{label:'Bureau Cleared'},{label:'Submitted'},{label:'Disbursed'}],
+    [{label:'Pre-Ops'},{label:'Credit'},{label:'Sanctioned'},{label:'RTD'},{label:'Pre-Sanction / Post-Ops'}],
+    [{label:'Pre-Sanction Credit'},{label:'Credit Approved'},{label:'QC'},{label:'Rejected'},{label:'Insurance (Current Month)'}],
+  ];
+  const lastUpdated = row => row.created_at ? new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z')).toLocaleDateString('en-IN') : '—';
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
   const alert = error && <p className="alert" role="alert">{error}</p>;
 
@@ -277,25 +298,32 @@ function App() {
         </div>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
         <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        {page === 'dashboard' && <><section className="dashboard-toolbar" aria-label="Dashboard filters"><div className="dashboard-filters"><label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All products</option>{[...new Set(cases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label><label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">All sub-products</option>{[...new Set(cases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label><label>Period<select aria-label="Period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label></div><div className="dashboard-range">Branch {branch}</div></section>
-          <section className="stage-summary" aria-label="Application stages"><div className="dashboard-section-heading"><div><span className="eyebrow">PORTFOLIO OVERVIEW</span><h2>Application pipeline</h2></div><small>Current view · Branch {branch}</small></div><div className="stage-summary-grid">
-            {stages.map((label,index)=>{const count=matchingCases.filter(row=>inPeriod(row,period)&&row.stage===label).length;return <button key={label} className="stage-summary-card" onClick={()=>{setStage(label);document.getElementById('register')?.scrollIntoView({block:'start'});}}><span className="summary-icon">{String(index+1).padStart(2,'0')}</span><span className="summary-label">{label}</span><strong>{count}</strong><small>{count===1?'Application':'Applications'}</small></button>;})}
-          </div></section>
-          <section aria-label="Application logins by creation date"><div><span className="eyebrow">PERFORMANCE</span><h2>Applications by period</h2></div>
-          <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{matchingCases.filter(row => inPeriod(row, choice)).length}</strong><span className="period-icon"><WorkspaceIcon name={choice === 'All dates' ? 'register' : 'calendar'} /></span></button>)}</div>
-        </section>
-        <div className="insights"><Activity cases={matchingCases} /><section className="panel distribution" aria-label="Applications by stage">
-          <div><h2>Application pipeline</h2><small>Current stage across Branch {branch}</small></div>
-          <div className="pipeline-charts">
-            {stages.map(label => {
-              const count = matchingCases.filter(row => inPeriod(row, period) && row.stage === label).length;
-              return <button type="button" className="pipeline-item" key={label} onClick={() => {setStage(label);setPeriod('All dates');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}>
-                <span>{label}</span><strong>{count}</strong>
-                <span className="pipeline-track" aria-hidden="true"><span style={{width: (cases.length ? count / cases.length * 100 : 0) + '%'}} /></span>
-              </button>;
-            })}
-          </div>
-        </section></div></>}
+        {page === 'dashboard' && <div className="reference-dashboard">
+          <section className="dashboard-toolbar" aria-label="Dashboard filters">
+            <div className="dashboard-filters">
+              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">Select Product</option>{[...new Set(cases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>setBranch(Number(event.target.value))}>{session.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
+              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(cases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
+              <button className="accent" type="button" onClick={()=>setSearch('')}>Go</button>
+            </div>
+          </section>
+          <section className="dashboard-stat-grid" aria-label="Application status metrics">
+            {dashboardGroups.map((group,index)=><div className={'dashboard-stat-row row-'+group.length} key={index}>{group.map((card,cardIndex)=><button className="dashboard-stat" key={card.label} onClick={()=>{const target=stages.find(name=>card.label.includes(name));setStage(target||'');setPage('register');}}>
+              <span className="dashboard-stat-icon" aria-hidden="true">{['◉','◌','▣','₹','⌂','▤','✓','↗','⌕','▧','♧','◷','×','◉'][index===0?cardIndex:index===1?4+cardIndex:9+cardIndex]}</span><span className="dashboard-stat-title">{card.label}</span><small>Today <strong>{dashboardMetric(card.label,'Today')}</strong></small><small>Current Month <strong>{dashboardMetric(card.label,'This month')}</strong></small><small>Last Month <strong>{dashboardMetric(card.label,'Last month')}</strong></small>
+            </button>)}</div>)}
+          </section>
+          <section className="dashboard-chart-grid" aria-label="Portfolio analytics">
+            <article className="dashboard-widget"><h2>♧&nbsp; Current Performance</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="bar-chart">{stages.slice(0,5).map((label,index)=><div key={label}><span style={{height:(stageCount(label)?Math.max(8,stageCount(label)*24):4)+'px'}}/><small>{label}</small></div>)}</div></article>
+            <article className="dashboard-widget"><h2>♧&nbsp; Bureau Cleared</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="empty-chart"><span>No bureau data available</span></div></article>
+            <article className="dashboard-widget"><h2>♧&nbsp; Lending Partners</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="empty-chart"><span>No partner data available</span></div></article>
+          </section>
+          <section className="dashboard-wide-widget"><h2>▤&nbsp; Cluster Performance</h2><div className="cluster-toolbar"><span>Branch {branch}</span><span>Current month</span><span>Last month</span></div><div className="cluster-summary"><strong>Branch total</strong><span>{dashboardRows.length} applications</span><span>—</span><span>—</span></div></section>
+          <section className="dashboard-lower-grid">
+            <article className="dashboard-table-widget"><h2>▤&nbsp; Approval Requests</h2><div className="table-scroll"><table><thead><tr><th>App ID</th><th>Loan Amount</th><th>Requested By</th><th>Requested Date</th><th>Requested To</th><th>Status</th></tr></thead><tbody>{dashboardRows.filter(row=>row.status!=='Draft').slice(0,6).map(row=><tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number}</a></td><td>{money.format(row.requested_amount)}</td><td>Employee {row.user_id}</td><td>{lastUpdated(row)}</td><td>{row.stage}</td><td>{row.status}</td></tr>)}</tbody></table></div>{!dashboardRows.some(row=>row.status!=='Draft')&&<p className="empty">No approval requests</p>}</article>
+            <article className="dashboard-table-widget"><h2>▤&nbsp; Queries</h2><div className="table-scroll"><table><thead><tr><th>Query ID</th><th>Application</th><th>Raised By</th><th>Query</th><th>Raised At</th></tr></thead><tbody><tr><td colSpan="5" className="no-query">No query records available</td></tr></tbody></table></div></article>
+          </section>
+        </div>}
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><h2>New application</h2><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <div className="form-grid">
             <label>Customer<select name="customer_id" required>{options.customers.map(item => <option value={item.id} key={item.id}>{item.full_name}</option>)}</select></label>
@@ -305,11 +333,11 @@ function App() {
           </div>
           <button className="accent" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</button>
         </form>}
-        <section id="register" className="panel register">
+        {page === 'register' && <section id="register" className="panel register">
           <div className="register-head"><div><h2>{stage ? stage + ' applications' : 'Application register'}</h2><small>{period} · {visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
           <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Amount</th></tr></thead><tbody>{visible.map(row => <tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a></td><td>{row.product_code}</td><td><span className="status-pill">{row.stage}</span></td><td>{row.sub_stage}</td><td>{money.format(row.requested_amount)}</td></tr>)}</tbody></table></div>
           {!visible.length && <p className="empty">{search ? 'No matching applications.' : 'No applications in this queue.'}</p>}
-        </section>
+        </section>}
       </>}
     </main></div>
   </>;
