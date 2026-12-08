@@ -74,6 +74,7 @@ function App() {
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState('dashboard');
+  const [detailTab, setDetailTab] = useState('Borrower');
   const number = new URLSearchParams(location.search).get('case');
   const base = '/branches/' + branch;
   async function load() {
@@ -182,18 +183,26 @@ function App() {
         </details>
       </div>
     </header>
-    <div className={number ? '' : 'branch-layout'}>
-    {!number && <aside className="branch-sidebar"><nav aria-label="Branch workspace">
+    <div className="branch-layout">
+    <aside className="branch-sidebar"><nav aria-label="Branch workspace">
       {Object.entries({dashboard:'Dashboard', register:'Application register', ...(session.access_admin ? {access:'Employee access'} : {})}).map(([key,label]) =>
-        <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');}}><WorkspaceIcon name={key} />{label}</button>)}
-    </nav></aside>}
+        <button title={label} aria-label={label} key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');}}><WorkspaceIcon name={key} /><span>{label}</span></button>)}
+    </nav></aside>
     <main className="workspace">
       {alert}
       {!branch ? <p>No branch assigned.</p> : number ? detail && <>
+        <div className="application-meta-bar">
+          <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
+          <div><span>Loan type</span><strong>LAP</strong></div><div><span>Stage</span><strong>{detail.stage}</strong></div>
+          <div><span>Status</span><strong>{detail.status}</strong></div><div className="meta-app-id"><span>Application</span><strong>{detail.application_number}</strong></div>
+        </div>
+        <div className="application-tabs" aria-label="Application sections">
+          {['Borrower','Guarantor','PSR','Bureau','Deviation','Query','Stage','Financial','Rejected Docs','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
+        </div>
         <div className="application-layout">
-          <aside className="application-nav"><small>APPLICATION WORKFLOW</small>
+          <aside className="application-nav"><small>APPLICATION STAGES</small>
             {stages.map((label,index) => <button type="button" key={label} aria-current={viewedStage === label ? 'step' : undefined} onClick={() => inspectStage(label)}>
-              <span className={detail.stage === label ? 'step-indicator current' : 'step-indicator'}>{index + 1}</span><span>{label}<small>{detail.stage === label ? detail.sub_stage : ''}</small></span>
+              <span className={detail.stage === label ? 'step-indicator current' : 'step-indicator'}>{index + 1}</span><span>{label}</span>
             </button>)}
           </aside>
           <div className="application-content">
@@ -264,7 +273,11 @@ function App() {
         </div>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
         <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        {page === 'dashboard' && <><section aria-label="Application logins by creation date"><div><span className="eyebrow">PORTFOLIO OVERVIEW</span><h2>Applications by period</h2></div>
+        {page === 'dashboard' && <><section className="dashboard-toolbar" aria-label="Dashboard filters"><div className="dashboard-filters"><label>Product<select aria-label="Product"><option>All products</option><option>LAP</option></select></label><label>Region<select aria-label="Region"><option>All regions</option></select></label><label>Sub product<select aria-label="Sub product"><option>All sub-products</option></select></label><button className="accent" onClick={() => {setPeriod('Today');setStage('');}}>Apply</button></div><div className="dashboard-range">{period}</div></section>
+          <section className="stage-summary" aria-label="Application stages"><div className="dashboard-section-heading"><div><span className="eyebrow">PORTFOLIO OVERVIEW</span><h2>Application pipeline</h2></div><small>Current view · Branch {branch}</small></div><div className="stage-summary-grid">
+            {stages.map((label,index)=>{const count=cases.filter(row=>row.stage===label).length;return <button key={label} className="stage-summary-card" onClick={()=>{setStage(label);setPeriod('All dates');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span className="summary-icon">{String(index+1).padStart(2,'0')}</span><span className="summary-label">{label}</span><strong>{count}</strong><small>{count===1?'Application':'Applications'}</small></button>;})}
+          </div></section>
+          <section aria-label="Application logins by creation date"><div><span className="eyebrow">PERFORMANCE</span><h2>Applications by period</h2></div>
           <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{cases.filter(row => inPeriod(row, choice)).length}</strong><span className="period-icon"><WorkspaceIcon name={choice === 'All dates' ? 'register' : 'calendar'} /></span></button>)}</div>
         </section>
         <div className="insights"><Activity cases={cases} /><section className="panel distribution" aria-label="Applications by stage">
