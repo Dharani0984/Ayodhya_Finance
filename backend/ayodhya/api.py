@@ -197,9 +197,10 @@ def validate_product_configuration(configuration, publish=False):
     allowed_types = {"text", "textarea", "number", "select", "date", "tel", "email"}
     seen = set()
     for item in fields:
-        if not isinstance(item, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", str(item.get("key", ""))):
+        if not isinstance(item, dict) or not isinstance(item.get("key"), str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", item["key"]):
             raise HTTPException(422, "Each product field needs a valid unique key")
-        if item["key"] in seen or not str(item.get("label", "")).strip() or item.get("type", "text") not in allowed_types:
+        field_type = item.get("type", "text")
+        if item["key"] in seen or not str(item.get("label", "")).strip() or not isinstance(field_type, str) or field_type not in allowed_types:
             raise HTTPException(422, "Product fields need unique keys, labels and supported types")
         seen.add(item["key"])
         if item.get("type") == "select" and (not isinstance(item.get("options"), list) or not item["options"]):
@@ -209,7 +210,7 @@ def validate_product_configuration(configuration, publish=False):
     if not isinstance(documents, list) or any(not re.fullmatch(r"[a-z0-9_-]{2,64}", str(x)) for x in documents):
         raise HTTPException(422, "Required document categories are invalid")
     valid_sections = set(SECTION_ROLES)
-    if not isinstance(sections, list) or any(x not in valid_sections for x in sections):
+    if not isinstance(sections, list) or any(not isinstance(x, str) or x not in valid_sections for x in sections):
         raise HTTPException(422, "Required application sections are invalid")
     if publish:
         try:
