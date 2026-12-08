@@ -484,8 +484,8 @@ function App() {
         <section className="panel register">
           <div className="register-head"><h2>{viewedStage} history</h2></div>
           {stageHistory.length ? <div className="table-scroll"><table>
-            <thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
-            <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
+            <thead><tr><th>From stage / sub-stage</th><th>To stage / sub-stage</th><th>Status</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
+            <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` · ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` · ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'—'} → {item.to_status||'—'}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
         </section></>}
         {detailTabSection && (() => {

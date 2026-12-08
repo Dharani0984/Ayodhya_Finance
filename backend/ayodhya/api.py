@@ -6,7 +6,7 @@ import secrets
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from dotenv import load_dotenv
 from functools import lru_cache
@@ -16,7 +16,7 @@ import jwt
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import MetaData, Table, create_engine, select
+from sqlalchemy import MetaData, Table, create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -253,6 +253,78 @@ def case_query():
                   summary.c.status, summary.c.sub_stage, summary.c.stage_entered_at).select_from(source), cases
 
 
+def require_no_open_queries(application_id, stage_name):
+    queries = table("los", "application_queries")
+    with database("los").connect() as connection:
+        count = connection.scalar(select(func.count()).select_from(queries).where(
+            queries.c.application_id == application_id, queries.c.status == "OPEN"
+        ))
+    if count:
+        raise HTTPException(409, f"Resolve {count} open application quer{'y' if count == 1 else 'ies'} before {stage_name}")
+
+
+def require_verified_documents(application_id, required_categories, message):
+    if not required_categories:
+        return
+    documents = table("los", "application_documents")
+    with database("los").connect() as connection:
+        verified = set(connection.execute(select(documents.c.category).where(
+            documents.c.application_id == application_id, documents.c.review_status == "VERIFIED"
+        )).scalars().all())
+    missing = sorted(set(required_categories) - verified)
+    if missing:
+        raise HTTPException(409, f"{message}: {', '.join(missing)}")
+
+
+def validate_product_fields(configuration, submitted, require_required=False):
+    definitions = {field["key"]: field for field in (configuration or {}).get("fields", [])
+                   if isinstance(field, dict) and field.get("key")}
+    unknown = set(submitted) - set(definitions)
+    if unknown:
+        raise HTTPException(422, "Unknown product fields: " + ", ".join(sorted(unknown)))
+    for key, definition in definitions.items():
+        value = submitted.get(key)
+        empty = value is None or not str(value).strip()
+        if empty:
+            if require_required and definition.get("required"):
+                raise HTTPException(422, f"{definition.get('label', key)} is required")
+            continue
+        kind = definition.get("type", "text")
+        if kind == "number":
+            try:
+                number = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError):
+                raise HTTPException(422, f"{definition.get('label', key)} must be a number")
+            if not number.is_finite():
+                raise HTTPException(422, f"{definition.get('label', key)} must be a finite number")
+            if definition.get("min") is not None and number < Decimal(str(definition["min"])):
+                raise HTTPException(422, f"{definition.get('label', key)} is below the allowed minimum")
+            if definition.get("max") is not None and number > Decimal(str(definition["max"])):
+                raise HTTPException(422, f"{definition.get('label', key)} exceeds the allowed maximum")
+        elif kind == "select" and value not in definition.get("options", []):
+            raise HTTPException(422, f"Choose a valid option for {definition.get('label', key)}")
+        elif kind not in {"text", "textarea", "date", "tel", "email"}:
+            raise HTTPException(422, f"Product field {key} has an unsupported type")
+        if kind in {"text", "textarea", "date", "tel", "email"} and definition.get("max_length") is not None:
+            if len(str(value)) > int(definition["max_length"]):
+                raise HTTPException(422, f"{definition.get('label', key)} is too long")
+
+
+def require_complete_sections(application_id, required_codes):
+    if not required_codes:
+        return
+    sections = table("los", "application_sections")
+    with database("los").connect() as connection:
+        saved = {row["section_code"] for row in connection.execute(select(
+            sections.c.section_code
+        ).where(sections.c.application_id == application_id,
+                sections.c.section_code.in_(required_codes),
+                sections.c.completion_status == "COMPLETE")).mappings().all()}
+    missing = [code for code in required_codes if code not in saved]
+    if missing:
+        raise HTTPException(409, "Complete these product-required application sections first: " + ", ".join(missing))
+
+
 def include_customer_names(rows):
     if not rows:
         return rows
@@ -359,10 +431,7 @@ def create_case(branch: int, data: CaseInput, user: Actor):
                 raise HTTPException(422, "Amount is outside product limits")
             if data.tenure_months > limits.get("max_tenure_months", data.tenure_months):
                 raise HTTPException(422, "Tenure is outside product limits")
-            allowed_fields = {item["key"] for item in limits.get("fields", []) if isinstance(item, dict) and item.get("key")}
-            unknown_fields = set(data.product_fields) - allowed_fields
-            if unknown_fields:
-                raise HTTPException(422, "Unknown product fields: " + ", ".join(sorted(unknown_fields)))
+            validate_product_fields(limits, data.product_fields)
             inserted = connection.execute(cases.insert().values(
                 application_number=number, customer_id=customer_id, user_id=user,
                 sourced_by_user_id=source, branch_id=branch, role_id=assignment["role_id"],
@@ -396,12 +465,53 @@ SECTION_ROLES = {
     "agreement": {"POSTOPS"}, "disbursement": {"DISBURSEMENT"}, "qc": {"QC"},
 }
 
+SECTION_REQUIRED_FIELDS = {
+    "borrower": ("full_name",), "loan_details": ("requested_amount", "tenure_months"),
+    "guarantor": ("full_name", "mobile"),
+    "psr_business": ("business_name", "business_address"),
+    "psr_residence": ("residence_address",), "psr_address": ("address", "city", "pincode"),
+    "deviation": ("deviation_type", "justification", "policy_reference", "decision"),
+    "agreement": ("sanction_terms_verified", "kfs_verified", "consent_recorded", "esign_reference"),
+    "disbursement": ("beneficiary_name", "bank_account_last_four", "ifsc", "payment_mode"),
+    "qc": ("identity_verified", "loan_documents_verified", "disbursement_verified", "review_remarks"),
+}
+SECTION_WORKFLOW_STATES = {
+    "borrower": {("Sales", "Draft")}, "loan_details": {("Sales", "Draft")},
+    "product_details": {("Sales", "Draft"), ("Credit", "Pending Review")},
+    "guarantor": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
+    "psr_business": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
+    "psr_residence": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
+    "psr_address": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
+    "bank_summary": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
+    "bureau": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
+    "deviation": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
+    "agreement": {("Post-Ops", "Approved"), ("Post-Ops", "Rework Required")},
+    "disbursement": {("Disbursement", "Ready for Disbursement")},
+    "qc": {("QC", "Disbursed")},
+}
+
 
 def require_section_role(user, branch, section_code):
     allowed = SECTION_ROLES.get(section_code)
     if allowed is None:
         raise HTTPException(404, "Unknown application section")
-    branch_access(user, branch, allowed)
+    return branch_access(user, branch, allowed)
+
+
+def deviation_decision(application_id):
+    sections = table("los", "application_sections")
+    with database("los").connect() as connection:
+        deviation = connection.execute(select(sections.c.payload, sections.c.completion_status).where(
+            sections.c.application_id == application_id, sections.c.section_code == "deviation"
+        )).mappings().one_or_none()
+    if not deviation:
+        return None
+    payload = deviation["payload"] or {}
+    if not str(payload.get("requested_exception", "")).strip():
+        return None
+    if deviation["completion_status"] != "COMPLETE" or payload.get("decision", "Pending") == "Pending":
+        return "Pending"
+    return payload.get("decision")
 
 
 class ApplicationSectionInput(BaseModel):
@@ -423,24 +533,99 @@ def list_application_sections(branch: int, number: str, user: Actor):
 def save_application_section(branch: int, number: str, section_code: str,
                              data: ApplicationSectionInput, user: Actor):
     record = case_detail(branch, number, user)
-    require_section_role(user, branch, section_code)
-    if section_code in {"borrower", "loan_details"} and (record["stage"] != "Sales" or record["status"] != "Draft"):
-        raise HTTPException(409, "Borrower and loan request edits are available only while the Sales application is a draft")
+    assignment = require_section_role(user, branch, section_code)
+    if (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code]:
+        raise HTTPException(409, f"{section_code.replace('_', ' ').title()} cannot be edited at this workflow stage")
     if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
         raise HTTPException(413, "Application section data exceeds 200 KB")
+    payload = dict(data.payload)
+    if data.completion_status == "COMPLETE":
+        required = SECTION_REQUIRED_FIELDS.get(section_code, ())
+        missing = [key for key in required if payload.get(key) is None or not str(payload[key]).strip()]
+        if missing:
+            raise HTTPException(422, "Complete these required fields: " + ", ".join(missing))
+        if section_code == "deviation" and payload.get("decision") == "Declined" and not str(payload.get("decision_remarks", "")).strip():
+            raise HTTPException(422, "Enter remarks when declining a deviation")
+        if section_code == "agreement" and any(payload.get(key) != "Yes" for key in (
+            "sanction_terms_verified", "kfs_verified", "consent_recorded"
+        )):
+            raise HTTPException(422, "Confirm sanction terms, KFS and customer consent before completing this section")
+        if section_code == "qc" and any(payload.get(key) != "Yes" for key in (
+            "identity_verified", "loan_documents_verified", "disbursement_verified"
+        )):
+            raise HTTPException(422, "All QC verification checks must be Yes")
+    loan_update = None
+    if section_code == "borrower":
+        name = str(payload.get("full_name", record["customer_name"])).strip()
+        if len(name) < 2:
+            raise HTTPException(422, "Borrower full name is required")
+        customer_type = str(payload.get("customer_type", record.get("customer_type") or "INDIVIDUAL"))
+        if customer_type not in {"INDIVIDUAL", "BUSINESS"}:
+            raise HTTPException(422, "Customer type must be INDIVIDUAL or BUSINESS")
+        payload.update({"full_name": name, "customer_type": customer_type})
+        borrower_update = {
+            "full_name": name,
+            "mobile": str(payload.get("mobile", record.get("customer_mobile") or "")).strip() or None,
+            "email": str(payload.get("email", record.get("customer_email") or "")).strip().lower() or None,
+            "customer_type": customer_type,
+        }
+    else:
+        borrower_update = None
+    if section_code == "deviation":
+        if record["stage"] not in {"Credit", "Pre-Sanction"}:
+            raise HTTPException(409, "Deviation changes are available only during Credit and Pre-Sanction")
+        if record["stage"] == "Credit" and assignment["code"] != "CREDIT":
+            raise HTTPException(403, "Only Credit can record the deviation request during Credit review")
+        if record["stage"] == "Pre-Sanction" and assignment["code"] != "PRESANCTION":
+            raise HTTPException(403, "Only Pre-Sanction can record the deviation decision")
+        if payload.get("decision") in {"Approved", "Declined"} and assignment["code"] != "PRESANCTION":
+            raise HTTPException(403, "Deviation approval or decline requires Pre-Sanction access")
     if section_code == "product_details":
-        configured_fields = {item["key"] for item in (record.get("configuration") or {}).get("fields", [])
-                             if isinstance(item, dict) and item.get("key")}
-        unknown = set(data.payload) - configured_fields
-        if unknown:
-            raise HTTPException(422, "Unknown configured product fields: " + ", ".join(sorted(unknown)))
+        validate_product_fields(record.get("configuration") or {}, payload,
+                                require_required=data.completion_status == "COMPLETE")
+    elif section_code == "loan_details":
+        requirements = table("los", "loan_requirement")
+        configuration = record.get("configuration") or {}
+        try:
+            amount = Decimal(str(payload.get("requested_amount", record["requested_amount"])))
+            tenure = int(payload.get("tenure_months", record["tenure_months"]))
+        except (InvalidOperation, TypeError, ValueError):
+            raise HTTPException(422, "Enter a valid requested amount and tenure")
+        if not amount.is_finite() or amount <= 0 or amount < Decimal(str(configuration.get("min_amount", 0))) or amount > Decimal(str(configuration.get("max_amount", amount))):
+            raise HTTPException(422, "Requested amount is outside configured product limits")
+        if tenure <= 0 or tenure > int(configuration.get("max_tenure_months", tenure)):
+            raise HTTPException(422, "Tenure is outside configured product limits")
+        payload.update({"requested_amount": str(amount), "tenure_months": tenure})
+        loan_update = (requirements, {"requested_amount": amount, "tenure_months": tenure,
+                                     "purpose": str(payload.get("purpose", "")).strip() or None})
+    if borrower_update:
+        customers = table("customer", "customers")
+        try:
+            with database("customer").begin() as connection:
+                connection.execute(customers.update().where(customers.c.id == record["customer_id"]).values(**borrower_update))
+        except IntegrityError as failure:
+            raise HTTPException(409, "Borrower mobile or email is already assigned to another customer") from failure
+
     sections = table("los", "application_sections")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("los").begin() as connection:
+        if loan_update:
+            requirement_table, values = loan_update
+            connection.execute(requirement_table.update().where(
+                requirement_table.c.application_id == record["id"]
+            ).values(**values))
+        elif section_code == "product_details":
+            requirements = table("los", "loan_requirement")
+            existing = connection.execute(select(requirements.c.product_fields).where(
+                requirements.c.application_id == record["id"]
+            )).scalar_one() or {}
+            connection.execute(requirements.update().where(
+                requirements.c.application_id == record["id"]
+            ).values(product_fields={**existing, **payload}))
         current = connection.execute(select(sections).where(
             sections.c.application_id == record["id"], sections.c.section_code == section_code
         )).mappings().one_or_none()
-        values = {"payload": data.payload, "completion_status": data.completion_status,
+        values = {"payload": payload, "completion_status": data.completion_status,
                   "updated_by": user, "updated_at": now}
         if current:
             connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
@@ -451,45 +636,6 @@ def save_application_section(branch: int, number: str, section_code: str,
         saved = connection.execute(select(sections).where(
             sections.c.application_id == record["id"], sections.c.section_code == section_code
         )).mappings().one()
-    if section_code == "borrower":
-        customers = table("customer", "customers")
-        profile = data.payload
-        name = str(profile.get("full_name", record["customer_name"])).strip()
-        mobile = str(profile.get("mobile", record.get("customer_mobile") or "")).strip() or None
-        email = str(profile.get("email", record.get("customer_email") or "")).strip().lower() or None
-        if len(name) < 2:
-            raise HTTPException(422, "Borrower full name is required")
-        customer_type = str(profile.get("customer_type", record.get("customer_type") or "INDIVIDUAL"))
-        if customer_type not in {"INDIVIDUAL", "BUSINESS"}:
-            raise HTTPException(422, "Customer type must be INDIVIDUAL or BUSINESS")
-        with database("customer").begin() as connection:
-            connection.execute(customers.update().where(customers.c.id == record["customer_id"]).values(
-                full_name=name, mobile=mobile, email=email,
-                customer_type=customer_type,
-            ))
-    elif section_code == "product_details":
-        requirements = table("los", "loan_requirement")
-        with database("los").begin() as connection:
-            existing = connection.execute(select(requirements.c.product_fields).where(
-                requirements.c.application_id == record["id"]
-            )).scalar_one() or {}
-            connection.execute(requirements.update().where(
-                requirements.c.application_id == record["id"]
-            ).values(product_fields={**existing, **data.payload}))
-    elif section_code == "loan_details":
-        requirements = table("los", "loan_requirement")
-        amount = Decimal(str(data.payload.get("requested_amount", record["requested_amount"])))
-        tenure = int(data.payload.get("tenure_months", record["tenure_months"]))
-        configuration = record.get("configuration") or {}
-        if amount <= 0 or amount < Decimal(str(configuration.get("min_amount", 0))) or amount > Decimal(str(configuration.get("max_amount", amount))):
-            raise HTTPException(422, "Requested amount is outside configured product limits")
-        if tenure <= 0 or tenure > int(configuration.get("max_tenure_months", tenure)):
-            raise HTTPException(422, "Tenure is outside configured product limits")
-        with database("los").begin() as connection:
-            connection.execute(requirements.update().where(
-                requirements.c.application_id == record["id"]
-            ).values(requested_amount=amount, tenure_months=tenure,
-                     purpose=str(data.payload.get("purpose", "")).strip() or None))
     return saved
 
 
@@ -703,15 +849,20 @@ def submit_case(branch: int, number: str, user: Actor):
     record = case_detail(branch, number, user)
     if record["user_id"] != user and not any(row["code"] == "BM" for row in identify(user, branch)):
         raise HTTPException(403, "Case belongs to another officer")
+    validate_product_fields(record.get("configuration") or {}, record.get("product_fields") or {}, require_required=True)
+    require_complete_sections(record["id"], (record.get("configuration") or {}).get("required_sections", []))
+    require_no_open_queries(record["id"], "Sales submission")
     move_case(record, user, "Sales", "Draft", "Pre-Ops", "Document Scrutiny", "Submitted", "")
     return {"stage": "Pre-Ops"}
 
 
-def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status, remarks):
+def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status, remarks, write_extra=None):
     summary, history = (table("los", name) for name in ("los_summary", "stage_history"))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     entered = record["stage_entered_at"]
     with database("los").begin() as connection:
+        if write_extra is not None:
+            write_extra(connection)
         result = connection.execute(summary.update().where(
             summary.c.application_id == record["id"], summary.c.stage == from_stage,
             summary.c.status == from_status, summary.c.stage_entered_at == entered,
@@ -721,6 +872,8 @@ def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status
             raise HTTPException(409, "Case has already moved")
         connection.execute(history.insert().values(
             application_id=record["id"], actor_id=user, from_stage=from_stage, to_stage=to_stage,
+            from_sub_stage=record["sub_stage"], to_sub_stage=sub_stage,
+            from_status=from_status, to_status=status,
             remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds())),
             created_at=now,
         ))
@@ -737,6 +890,11 @@ def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
     if not remarks:
         raise HTTPException(422, "Enter review remarks")
     record = case_detail(branch, number, user)
+    if record["stage"] != "Pre-Ops" or record["status"] != "Submitted":
+        raise HTTPException(409, "Application is not awaiting Pre-Ops review")
+    require_no_open_queries(record["id"], "Pre-Ops clearance")
+    required_documents = (record.get("configuration") or {}).get("required_documents", [])
+    require_verified_documents(record["id"], required_documents, "Verify the required KYC documents")
     move_case(record, user, "Pre-Ops", "Submitted", "Credit", "Credit Appraisal", "Pending Review", remarks)
     return {"stage": "Credit"}
 
@@ -767,6 +925,11 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     if not remarks:
         raise HTTPException(422, "Enter review remarks")
     record = case_detail(branch, number, user)
+    if record["stage"] != stage or record["status"] != status:
+        raise HTTPException(409, "Application is not at the expected review stage")
+    require_no_open_queries(record["id"], stage + " review")
+    if step == "conditions-review" and deviation_decision(record["id"]) == "Pending":
+        raise HTTPException(409, "Resolve the application deviation before sending it to Sanction")
     move_case(record, user, stage, status, destination, substage, next_status, remarks)
     return {"stage": destination}
 
@@ -795,14 +958,19 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
     remarks = data.remarks.strip()
     if not remarks:
         raise HTTPException(422, "Enter decision remarks")
+    require_no_open_queries(record["id"], "sanction decision")
+    deviation_status = deviation_decision(record["id"])
+    if data.decision == "APPROVE" and deviation_status == "Declined":
+        raise HTTPException(409, "A declined deviation cannot be sanctioned")
+    if data.decision == "APPROVE" and deviation_status == "Pending":
+        raise HTTPException(409, "Resolve the application deviation before sanction approval")
     requirement = table("los", "loan_requirement")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if data.decision == "APPROVE":
         if None in (data.sanctioned_amount, data.annual_interest_rate, data.tenure_months):
             raise HTTPException(422, "Enter sanctioned amount, annual interest rate and tenure")
         if data.sanctioned_amount > record["requested_amount"]:
             raise HTTPException(422, "Sanctioned amount cannot exceed the requested amount")
-        with database("los").begin() as connection:
+        def save_sanction_terms(connection):
             existing = connection.execute(select(requirement.c.product_fields).where(
                 requirement.c.application_id == record["id"]
             )).scalar_one() or {}
@@ -814,7 +982,7 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
                 "sanctioned_tenure_months": data.tenure_months,
             }))
         move_case(record, user, "Sanction", "Awaiting Decision", "Post-Ops",
-                  "Agreement and KFS", "Approved", remarks)
+                  "Agreement and KFS Verification", "Approved", remarks, write_extra=save_sanction_terms)
     else:
         move_case(record, user, "Sanction", "Awaiting Decision", "Sanction",
                   "Decision declined", "Declined", remarks)
@@ -834,6 +1002,8 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
     remarks = data.remarks.strip()
     if len(remarks) < 2:
         raise HTTPException(422, "Enter action remarks")
+    if action in {"disburse", "qc_complete", "qc_rework"}:
+        require_no_open_queries(record["id"], action.replace("_", " "))
 
     sections, documents, requirement = (table("los", name) for name in (
         "application_sections", "application_documents", "loan_requirement"
@@ -853,16 +1023,17 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
     sanctioned_amount = Decimal(str(product_fields.get("sanctioned_amount", record["requested_amount"])))
 
     if action == "postops_complete":
-        if record["stage"] != "Post-Ops" or record["status"] != "Approved":
+        if record["stage"] != "Post-Ops" or record["status"] not in {"Approved", "Rework Required"}:
             raise HTTPException(409, "Application is not ready for Post-Ops clearance")
+        require_no_open_queries(record["id"], "Post-Ops clearance")
         agreement = saved_sections.get("agreement")
         if not agreement or agreement["completion_status"] != "COMPLETE":
             raise HTTPException(409, "Complete the agreement and KFS checklist first")
-        if not {"agreement", "kfs"}.issubset(set(verified_documents)):
-            raise HTTPException(409, "Upload and verify the agreement and KFS documents")
+        if not {"agreement", "kfs", "consent"}.issubset(set(verified_documents)):
+            raise HTTPException(409, "Upload and verify the agreement, KFS and consent documents")
         if not data.confirmed:
             raise HTTPException(409, "Confirm that customer eSign or the approved manual signing evidence is verified")
-        move_case(record, user, "Post-Ops", "Approved", "Disbursement", "Disbursement Request",
+        move_case(record, user, "Post-Ops", record["status"], "Disbursement", "Disbursement Request",
                   "Ready for Disbursement", remarks)
         return {"stage": "Disbursement", "status": "Ready for Disbursement"}
 
@@ -874,11 +1045,17 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
         if data.amount > sanctioned_amount:
             raise HTTPException(422, "Disbursed amount cannot exceed the sanctioned amount")
         disbursement = saved_sections.get("disbursement", {})
+        disbursement_payload = disbursement.get("payload", {})
+        required_disbursement_fields = ("beneficiary_name", "bank_account_last_four", "ifsc", "payment_mode")
+        if disbursement.get("completion_status") != "COMPLETE" or any(
+            not str(disbursement_payload.get(key, "")).strip() for key in required_disbursement_fields
+        ):
+            raise HTTPException(409, "Complete and save beneficiary and bank details before disbursement")
         payload = dict(disbursement.get("payload", {}))
         payload.update({"amount": str(data.amount), "reference": data.reference.strip(), "remarks": remarks,
                         "recorded_by": user, "recorded_at": datetime.now(timezone.utc).isoformat()})
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        with database("los").begin() as connection:
+        def save_disbursement(connection):
             current = saved_sections.get("disbursement")
             values = {"payload": payload, "completion_status": "COMPLETE", "updated_by": user, "updated_at": now}
             if current:
@@ -887,14 +1064,14 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
                 connection.execute(sections.insert().values(application_id=record["id"],
                     section_code="disbursement", **values))
         move_case(record, user, "Disbursement", "Ready for Disbursement", "QC", "Quality Check",
-                  "Disbursed", remarks)
+                  "Disbursed", remarks, write_extra=save_disbursement)
         return {"stage": "QC", "status": "Disbursed"}
 
     if action == "qc_complete":
         if record["stage"] != "QC" or record["status"] != "Disbursed":
             raise HTTPException(409, "Only a disbursed application can pass QC")
-        if not {"agreement", "kfs"}.issubset(set(verified_documents)):
-            raise HTTPException(409, "Agreement and KFS documents must be verified before QC")
+        if not {"agreement", "kfs", "consent", "disbursement_proof"}.issubset(set(verified_documents)):
+            raise HTTPException(409, "Agreement, KFS, consent and disbursement proof must be verified before QC")
         qc = saved_sections.get("qc")
         if not qc or qc["completion_status"] != "COMPLETE":
             raise HTTPException(409, "Complete the QC checklist before passing the application")

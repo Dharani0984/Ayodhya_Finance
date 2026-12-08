@@ -142,6 +142,28 @@ def seed():
             "PERSONAL_LOAN": [{"key": "employer_name", "label": "Employer name", "type": "text"}, {"key": "salary_account_bank", "label": "Salary account bank", "type": "text"}],
             "SECURED_OD": [{"key": "property_type", "label": "Security property type", "type": "text"}, {"key": "bullet_period_months", "label": "Bullet period (months)", "type": "number"}],
         }
+        product_workflows = {
+            "LAP": {
+                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
+                "required_documents": ["borrower_identity", "borrower_pan", "property_document", "business_front_photo", "residence_front_photo", "address_photo"],
+            },
+            "MICRO_LAP": {
+                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
+                "required_documents": ["borrower_identity", "borrower_pan", "property_document", "business_front_photo", "residence_front_photo", "address_photo"],
+            },
+            "BUSINESS_LOAN": {
+                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
+                "required_documents": ["borrower_identity", "borrower_pan", "business_front_photo", "residence_front_photo", "address_photo"],
+            },
+            "PERSONAL_LOAN": {
+                "required_sections": ["borrower", "loan_details", "psr_residence", "psr_address"],
+                "required_documents": ["borrower_identity", "borrower_pan", "residence_front_photo", "address_photo"],
+            },
+            "SECURED_OD": {
+                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
+                "required_documents": ["borrower_identity", "borrower_pan", "property_document", "business_front_photo", "residence_front_photo", "address_photo"],
+            },
+        }
         version_ids = {}
         for product_code, sub_products in product_catalog.items():
             for sub_product in sub_products:
@@ -150,6 +172,8 @@ def seed():
                        if product_code == "LAP" else {}),
                     "policy_limits_pending": product_code != "LAP",
                     "fields": common_fields + product_fields.get(product_code, []),
+                    **product_workflows[product_code],
+                    "workflow_requirements_pending_business_approval": True,
                 }
                 version_ids[(product_code, sub_product)] = find_or_add(
                     db, products, ("product_code", "sub_product_code", "version"),
