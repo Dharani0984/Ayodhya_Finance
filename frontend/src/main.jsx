@@ -164,6 +164,11 @@ function App() {
     Disbursement:['Disbursement Request','Disbursement Approval','Disbursement'],
     QC:['Quality Check','Completed','Rework']
   };
+  const openWorkflowStage = stageName => {
+    inspectStage(stageName);
+    setViewedSubstage(stageName === detail?.stage ? detail.sub_stage : stageSubstages[stageName]?.[0] || '');
+    setDetailTab('Stage');
+  };
   const review = {
     Credit: ['CREDIT', 'credit-recommendation', 'Recommend for Pre-Sanction'],
     'Pre-Sanction': ['PRESANCTION', 'conditions-review', 'Send for sanction decision'],
@@ -332,15 +337,18 @@ function App() {
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{detail.stage}</strong></div>
           <div><span>Status</span><strong>{detail.status}</strong></div><div className="meta-app-id"><span>Application</span><strong>{detail.application_number}</strong></div>
         </div>
+        <nav className="workflow-ribbon" aria-label="Application workflow stages">
+          {stages.map((stageName,index)=>{
+            const label=stageName==='Sales'?'Application':stageName==='Disbursement'?'Disbursal':stageName;
+            const tooltip=`${label}${detail.stage===stageName?' · Current stage':''}. Sub-stages: ${(stageSubstages[stageName]||[]).join(', ')}`;
+            const state=detail.stage===stageName?'current':stages.indexOf(detail.stage)>index?'completed':'';
+            return <button type="button" key={stageName} className={`workflow-step ${state} ${viewedStage===stageName?'inspected':''}`} title={tooltip} aria-label={tooltip} aria-current={detail.stage===stageName?'step':undefined} onClick={()=>openWorkflowStage(stageName)}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{label}</span></button>;
+          })}
+        </nav>
         <div className="application-tabs" aria-label="Application sections">
           {['Borrower','Guarantor','PSR','Bureau','Deviation','Query','Stage','Financial','Rejected Docs','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
         </div>
         <div className="application-layout">
-          {detailTab === 'Stage' && <aside className="application-nav"><small>APPLICATION STAGES</small>
-            {stages.map((label,index) => <button type="button" key={label} aria-current={viewedStage === label ? 'step' : undefined} onClick={() => {inspectStage(label);setViewedSubstage('');}}>
-              <span className={detail.stage === label ? 'step-indicator current' : 'step-indicator'}>{index + 1}</span><span>{label}</span>
-            </button>)}
-          </aside>}
           {detailTab === 'Stage' && <nav className="stage-substage-nav" aria-label={`${viewedStage} sub-stages`}>
             <span className="substage-heading">{viewedStage} sub-stages</span>
             {(stageSubstages[viewedStage] || []).map(label=>{
