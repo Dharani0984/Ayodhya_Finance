@@ -212,3 +212,75 @@ tbody tr:hover { background: #fff5e9 }
 .live-dot,.step-dot {width:8px;height:8px;border-radius:50%;border:1px solid #9298a0}
 .live-dot {background:#c34b06;border-color:#c34b06}
 @media(prefers-reduced-motion:no-preference){.metric,.branch-sidebar button,.stage-strip button {transition:background-color .16s,box-shadow .16s}.metric:hover {box-shadow:0 4px 15px #5e311120}}
+
+/* CredRight LOS reference: split auth, compact blue workspace, queue-first tables. */
+:root {--accent:#2463eb;--soft:#edf4ff;--line:#e4e9f1;--muted:#6c7789;--ink:#192438}
+body {background:#f4f7fb;color:#1c2637;font-family:Inter,"Segoe UI",Arial,sans-serif}
+.topbar {background:#fff;border-bottom:1px solid #e3e8f0;box-shadow:0 2px 8px #1c2e4708}
+.wordmark img {height:32px;width:auto;object-fit:contain;border-radius:5px}
+.wordmark span {font-size:14px;font-weight:700;color:#22314a}
+.workspace {max-width:none;padding:22px clamp(16px,2.1vw,32px)}
+.branch-layout {grid-template-columns:190px minmax(0,1fr);background:#f4f7fb}
+.branch-sidebar {background:#17243a;border:0;padding:18px 10px}
+.branch-sidebar nav {top:72px}
+.branch-sidebar button {background:transparent;color:#bac6d8;border-radius:8px;padding:11px 12px}
+.branch-sidebar button:hover {background:#ffffff12;color:#fff}
+.branch-sidebar button[aria-current=page] {background:#2463eb;color:#fff;box-shadow:none}
+.page-heading {align-items:center;margin-bottom:16px}
+.page-heading h1 {font-size:28px;letter-spacing:-.035em;color:#1d2a3e}
+.eyebrow {display:block;color:#7b8799;font-size:10px;letter-spacing:.12em;font-weight:750;margin-bottom:4px}
+.metrics {gap:12px}
+.metric {min-height:104px;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 3px 12px #23365208}
+.metric[aria-pressed=true] {background:#2463eb;border-color:#2463eb}
+.metric strong {font-size:34px;color:#17263c}
+.metric .period-icon {background:#edf4ff;color:#2463eb}
+.insights {grid-template-columns:1.45fr 1fr;gap:14px;margin:12px 0}
+.activity,.distribution,.register,.entry,.case-summary,.workflow {border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 2px 10px #25365008;background:#fff;padding:16px}
+.distribution {background:#fff;color:#1d2a3e;border-color:#e2e8f0}
+.distribution small {color:#778397}
+.pipeline-item {color:#26354b;border-color:#e5eaf1;background:#fff}
+.pipeline-item:hover {color:#1649b5;background:#f2f6ff}
+.pipeline-item strong {color:#2463eb}
+.pipeline-track {background:#eaf0f8}
+.pipeline-track span {background:#3474f6}
+.register-head {padding:0 0 12px}
+.register thead th {background:#edf3fb;color:#52627a}
+.register tbody tr:nth-child(even) {background:#f8fafd}
+.register tbody tr:hover {background:#eef5ff}
+.register tbody td a {color:#245bce;font-weight:700}
+.status-pill {background:#eaf2ff;color:#285cc1;border-radius:20px;font-size:11px;font-weight:700;padding:5px 9px}
+.accent {background:#2463eb;border-color:#2463eb;box-shadow:0 3px 8px #2463eb25}
+.accent:hover {background:#174fc9}
+.login-layout {min-height:100vh;display:grid;grid-template-columns:minmax(280px,43%) 1fr;background:#fff}
+.login-masthead {grid-column:1;grid-row:1;background:linear-gradient(150deg,#14233b,#1c3154);min-height:100vh;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;padding:clamp(26px,5vw,72px)}
+.login-masthead::before,.login-masthead::after {display:none}
+.auth-logo {width:190px;background:#fff;padding:10px;border-radius:9px}
+.login-masthead h1 {font-size:clamp(38px,5vw,64px);line-height:1.03;text-align:left;margin:0;max-width:440px;letter-spacing:-.055em}
+.login-content {grid-column:2;grid-row:1;align-self:center;width:min(100% - 48px,460px);margin:0 auto;padding:32px;border:0;border-radius:0;box-shadow:none}
+.login-form h2 {text-align:left;font-size:30px;letter-spacing:-.04em;margin-bottom:8px}
+.login-form {gap:18px}
+.login-form label,.entry label {font-size:12px;color:#46546a}
+.login-form input,.entry input,.entry select,.entry textarea,.search,.branch-switch select {border:1px solid #dce3ed;border-radius:8px;background:#fff;min-height:42px}
+.login-content .accent {min-height:44px}
+.application-layout {display:grid;grid-template-columns:minmax(190px,22%) minmax(0,1fr);gap:16px;align-items:start}
+.application-nav {position:sticky;top:76px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 10px;display:grid;gap:3px}
+.application-nav>small {font-size:10px;letter-spacing:.1em;color:#7d899b;font-weight:750;padding:3px 9px 10px}
+.application-nav button {display:flex;align-items:flex-start;gap:10px;text-align:left;background:transparent;border:0;border-radius:8px;padding:8px;color:#536176;font-size:12px}
+.application-nav button[aria-current=step] {background:#eef4ff;color:#2058c8;font-weight:700}
+.application-nav button>span:last-child {display:grid;gap:3px}
+.application-nav button small {font-size:10px;color:#7c899b;font-weight:500}
+.step-indicator {width:22px;height:22px;display:grid;place-items:center;flex:none;border:1px solid #dbe2ec;border-radius:50%;font-size:10px}
+.step-indicator.current {background:#2463eb;border-color:#2463eb;color:#fff}
+.application-content {min-width:0;display:grid;gap:12px}
+.case-summary {border-top:1px solid #e2e8f0}
+.section-title {display:flex;justify-content:space-between;align-items:center;gap:10px}
+.section-title h2 {margin:0;font-size:20px}
+.case-summary .facts {grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-top:8px}
+.case-summary .facts div {padding:10px 12px;border:1px solid #edf0f5;border-radius:7px}
+.case-summary .facts dt {font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#7b8798}
+.case-summary .facts dd {font-size:13px;color:#23334a}
+.workflow {display:grid;gap:12px}
+.workflow h2 {font-size:18px}
+.muted-copy {font-size:12px;color:#6c7789}
+.entry {display:grid;gap:12px}
+@media(max-width:850px){.application-layout{grid-template-columns:1fr}.application-nav{position:static;grid-template-columns:repeat(2,minmax(0,1fr))}.application-nav>small{grid-column:1/-1}.login-layout{grid-template-columns:1fr}.login-masthead{grid-column:1;grid-row:1;min-height:220px;padding:22px}.login-masthead h1{font-size:32px}.auth-logo{width:142px}.login-content{grid-column:1;grid-row:2;width:min(100% - 32px,480px);padding:24px}.insights{grid-template-columns:1fr}}

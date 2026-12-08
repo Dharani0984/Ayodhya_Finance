@@ -190,14 +190,20 @@ function App() {
     <main className="workspace">
       {alert}
       {!branch ? <p>No branch assigned.</p> : number ? detail && <>
+        <div className="application-layout">
+          <aside className="application-nav"><small>APPLICATION WORKFLOW</small>
+            {stages.map((label,index) => <button type="button" key={label} aria-current={viewedStage === label ? 'step' : undefined} onClick={() => inspectStage(label)}>
+              <span className={detail.stage === label ? 'step-indicator current' : 'step-indicator'}>{index + 1}</span><span>{label}<small>{detail.stage === label ? detail.sub_stage : ''}</small></span>
+            </button>)}
+          </aside>
+          <div className="application-content">
         <section className="panel case-summary">
           <div className="page-heading"><div><a className="breadcrumb" href={location.pathname + '?branch=' + branch}>Application register</a><h1>{detail.application_number}</h1></div><span className="status-pill">{detail.stage}</span></div>
           <dl className="facts">{Object.entries({'Branch': branch, 'Product': detail.product_code, 'Customer ID': detail.customer_id, 'Requested amount': money.format(detail.requested_amount), 'Tenure': detail.tenure_months + ' months', 'Current sub-stage': detail.sub_stage}).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         </section>
         <section className="panel workflow">
-          <h2>Application workflow</h2>
-          <div className="stage-strip">{stages.map(label => <button type="button" aria-pressed={viewedStage === label} key={label} onClick={() => inspectStage(label)}><i className={detail.stage === label ? 'live-dot' : 'step-dot'} />{label}</button>)}</div>
-          <div className="substage-strip">{viewedStage === detail.stage ? detail.sub_stage : stageHistory.length ? 'Previous stage' : 'No recorded movement'}</div>
+          <div className="section-title"><div><span className="eyebrow">{viewedStage}</span><h2>{viewedStage === detail.stage ? detail.sub_stage : 'Stage history'}</h2></div><span className="status-pill">{viewedStage === detail.stage ? detail.status : stageHistory.length + ' updates'}</span></div>
+          {viewedStage !== detail.stage && <p className="muted-copy">{stageHistory.length ? 'Movement recorded for this stage.' : 'No movement has been recorded for this stage yet.'}</p>}
           {viewedStage === detail.stage && detail.stage === 'Sales' && (session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
         </section>
         {viewedStage === detail.stage && detail.stage === 'Pre-Ops' && session.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
@@ -254,9 +260,11 @@ function App() {
             <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
         </section>
+          </div>
+        </div>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
-        <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        {page === 'dashboard' && <><section aria-label="Application logins by creation date"><h2>Application logins</h2>
+        <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
+        {page === 'dashboard' && <><section aria-label="Application logins by creation date"><div><span className="eyebrow">PORTFOLIO OVERVIEW</span><h2>Applications by period</h2></div>
           <div className="metrics">{periods.map(choice => <button key={choice} className="metric" aria-pressed={period === choice} onClick={() => {setPeriod(choice);setStage('');setSearch('');document.getElementById('register')?.scrollIntoView({block:'start'});}}><span>{choice}</span><strong>{cases.filter(row => inPeriod(row, choice)).length}</strong><span className="period-icon"><WorkspaceIcon name={choice === 'All dates' ? 'register' : 'calendar'} /></span></button>)}</div>
         </section>
         <div className="insights"><Activity cases={cases} /><section className="panel distribution" aria-label="Applications by stage">
