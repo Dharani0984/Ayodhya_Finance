@@ -108,6 +108,90 @@ function ProjectChecklist({items, canEdit, loading, savingKey, onSave}) {
   </section>;
 }
 
+function ProductSetup({request, setError}) {
+  const [items, setItems] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [form, setForm] = useState(null);
+  const [newProduct, setNewProduct] = useState({product_code:'',sub_product_code:''});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  async function reload(selectId) {
+    setLoading(true);
+    try {
+      const result=await request('/product-versions');
+      setItems(result.items||[]);
+      const current=(result.items||[]).find(item=>item.id===(selectId||selected?.id));
+      if(current) choose(current);
+      else if(!selected&&result.items?.length) choose(result.items[0]);
+    } catch(failure) {setError(failure.message);} finally {setLoading(false);}
+  }
+  function choose(item) {
+    setSelected(item);
+    const config=item.configuration||{};
+    setForm({min_amount:config.min_amount??'',max_amount:config.max_amount??'',max_tenure_months:config.max_tenure_months??'',
+      required_sections:(config.required_sections||[]).join(', '),required_documents:(config.required_documents||[]).join(', '),
+      fields_json:JSON.stringify(config.fields||[],null,2),policy_limits_pending:config.policy_limits_pending!==false,
+      workflow_requirements_pending_business_approval:config.workflow_requirements_pending_business_approval!==false});
+  }
+  useEffect(()=>{reload();},[]);
+  function configuration() {
+    let fields;
+    try {fields=JSON.parse(form.fields_json||'[]');} catch {throw new Error('Product fields JSON is invalid.');}
+    return {...(selected.configuration||{}),min_amount:form.min_amount===''?null:Number(form.min_amount),
+      max_amount:form.max_amount===''?null:Number(form.max_amount),max_tenure_months:form.max_tenure_months===''?null:Number(form.max_tenure_months),
+      required_sections:form.required_sections.split(',').map(x=>x.trim()).filter(Boolean),
+      required_documents:form.required_documents.split(',').map(x=>x.trim()).filter(Boolean),fields,
+      policy_limits_pending:form.policy_limits_pending,
+      workflow_requirements_pending_business_approval:form.workflow_requirements_pending_business_approval};
+  }
+  async function saveDraft(event) {
+    event.preventDefault();setBusy(true);setError('');
+    try {const result=await request('/product-versions/'+selected.id,{configuration:configuration()},'PUT');await reload(result.id);}
+    catch(failure){setError(failure.message);}finally{setBusy(false);}
+  }
+  async function cloneDraft() {
+    setBusy(true);setError('');
+    try {const item=await request('/product-versions/'+selected.id+'/draft',{},'POST');await reload(item.id);}
+    catch(failure){setError(failure.message);}finally{setBusy(false);}
+  }
+  async function addProduct(event) {
+    event.preventDefault();setBusy(true);setError('');
+    try {const item=await request('/product-versions',{...newProduct,configuration:{fields:[],required_sections:[],required_documents:[],policy_limits_pending:true,workflow_requirements_pending_business_approval:true}});setNewProduct({product_code:'',sub_product_code:''});await reload(item.id);}
+    catch(failure){setError(failure.message);}finally{setBusy(false);}
+  }
+  async function publish() {
+    setBusy(true);setError('');
+    try {await request('/product-versions/'+selected.id+'/publish',{},'POST');await reload(selected.id);}
+    catch(failure){setError(failure.message);}finally{setBusy(false);}
+  }
+  return <section className="product-setup-page">
+    <div className="page-heading"><div><span className="eyebrow">SUPER ADMIN · LOS CATALOG</span><h1>Product setup</h1><p>Configure product policy and form rules. Publishing creates the version used for new applications.</p></div></div>
+    <section className="panel product-setup-add"><h2>Add product / sub-product</h2><form className="product-add-form" onSubmit={addProduct}>
+      <label>Product code<input required pattern="[A-Z][A-Z0-9_]*" value={newProduct.product_code} onChange={e=>setNewProduct({...newProduct,product_code:e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g,'')})} placeholder="E.G. LAP" /></label>
+      <label>Sub-product code<input required pattern="[A-Z][A-Z0-9_]*" value={newProduct.sub_product_code} onChange={e=>setNewProduct({...newProduct,sub_product_code:e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g,'')})} placeholder="E.G. STANDARD" /></label>
+      <button className="accent" disabled={busy}>Create draft</button>
+    </form></section>
+    <div className="product-setup-layout"><nav className="panel product-version-list" aria-label="Product versions">{loading?<p className="empty">Loading products…</p>:items.map(item=><button type="button" key={item.id} className={selected?.id===item.id?'selected':''} onClick={()=>choose(item)}><strong>{item.product_code} / {item.sub_product_code}</strong><span>Version {item.version} · {item.published_at?'Published':'Draft'}</span></button>)}</nav>
+      {selected&&form&&<form className="panel product-policy-form" onSubmit={saveDraft}>
+        <div className="section-title"><div><span className="eyebrow">{selected.product_code} / {selected.sub_product_code}</span><h2>Version {selected.version} policy and workflow</h2></div><span className={`status-pill ${selected.published_at?'':'status-draft'}`}>{selected.published_at?'Published':'Draft'}</span></div>
+        <p className="integration-note">Use business-approved numbers only. Draft versions do not appear in new application intake until published.</p>
+        <div className="form-grid product-limit-grid">
+          <label>Minimum amount (₹)<input type="number" min="0.01" step="0.01" disabled={Boolean(selected.published_at)} value={form.min_amount} onChange={e=>setForm({...form,min_amount:e.target.value})} /></label>
+          <label>Maximum amount (₹)<input type="number" min="0.01" step="0.01" disabled={Boolean(selected.published_at)} value={form.max_amount} onChange={e=>setForm({...form,max_amount:e.target.value})} /></label>
+          <label>Maximum tenure (months)<input type="number" min="1" step="1" disabled={Boolean(selected.published_at)} value={form.max_tenure_months} onChange={e=>setForm({...form,max_tenure_months:e.target.value})} /></label>
+          <label>Required sections<input disabled={Boolean(selected.published_at)} value={form.required_sections} onChange={e=>setForm({...form,required_sections:e.target.value})} placeholder="borrower, loan_details" /></label>
+          <label className="field-wide">Required document categories<input disabled={Boolean(selected.published_at)} value={form.required_documents} onChange={e=>setForm({...form,required_documents:e.target.value})} placeholder="borrower_identity, borrower_pan" /></label>
+          <label className="field-wide">Dynamic form fields · JSON<textarea className="product-fields-json" spellCheck="false" disabled={Boolean(selected.published_at)} value={form.fields_json} onChange={e=>setForm({...form,fields_json:e.target.value})} /></label>
+        </div>
+        {!selected.published_at&&<><label className="check-row"><input type="checkbox" checked={!form.policy_limits_pending} onChange={e=>setForm({...form,policy_limits_pending:!e.target.checked})} /> Business has approved these eligibility and pricing limits</label>
+          <label className="check-row"><input type="checkbox" checked={!form.workflow_requirements_pending_business_approval} onChange={e=>setForm({...form,workflow_requirements_pending_business_approval:!e.target.checked})} /> Business has approved required sections and documents</label>
+          <div className="button-row"><button className="accent" disabled={busy}>{busy?'Saving…':'Save draft'}</button><button type="button" className="secondary" disabled={busy} onClick={publish}>Publish approved version</button></div></>}
+        {selected.published_at&&<button type="button" className="accent" disabled={busy} onClick={cloneDraft}>Create next draft version</button>}
+      </form>}
+    </div>
+  </section>;
+}
+
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
@@ -384,12 +468,12 @@ function App() {
     </header>
     <div className="branch-layout">
     <aside className="branch-sidebar"><nav aria-label="Branch workspace">
-      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {access:'Employee access'} : {})}).map(([key,label]) =>
+      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {products:'Product setup',access:'Employee access'} : {})}).map(([key,label]) =>
         <button title={label} aria-label={label} key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={key} /><span>{label}</span></button>)}
     </nav></aside>
     <main className="workspace">
       {alert}
-      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'products' && session.access_admin ? <ProductSetup request={request} setError={setError} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{detail.stage}</strong></div>

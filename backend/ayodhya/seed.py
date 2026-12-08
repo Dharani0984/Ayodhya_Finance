@@ -168,9 +168,7 @@ def seed():
         for product_code, sub_products in product_catalog.items():
             for sub_product in sub_products:
                 configuration = {
-                    **({"min_amount": 10000, "max_amount": 10000000, "max_tenure_months": 180}
-                       if product_code == "LAP" else {}),
-                    "policy_limits_pending": product_code != "LAP",
+                    "policy_limits_pending": True,
                     "fields": common_fields + product_fields.get(product_code, []),
                     **product_workflows[product_code],
                     "workflow_requirements_pending_business_approval": True,

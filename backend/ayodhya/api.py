@@ -175,6 +175,135 @@ def require_access_admin(user, branch):
     branch_access(user, branch, {"SUPER_ADMIN"})
 
 
+def require_super_admin(user):
+    if not any(row["code"] == "SUPER_ADMIN" for row in identify(user)):
+        raise HTTPException(403, "Super Admin access required")
+
+
+class ProductVersionInput(BaseModel):
+    product_code: str = Field(min_length=2, max_length=40, pattern="^[A-Z][A-Z0-9_]*$")
+    sub_product_code: str = Field(min_length=2, max_length=40, pattern="^[A-Z][A-Z0-9_]*$")
+    configuration: dict[str, object]
+
+
+class ProductConfigurationUpdate(BaseModel):
+    configuration: dict[str, object]
+
+
+def validate_product_configuration(configuration, publish=False):
+    fields = configuration.get("fields", [])
+    if not isinstance(fields, list):
+        raise HTTPException(422, "Product fields must be a list")
+    allowed_types = {"text", "textarea", "number", "select", "date", "tel", "email"}
+    seen = set()
+    for item in fields:
+        if not isinstance(item, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", str(item.get("key", ""))):
+            raise HTTPException(422, "Each product field needs a valid unique key")
+        if item["key"] in seen or not str(item.get("label", "")).strip() or item.get("type", "text") not in allowed_types:
+            raise HTTPException(422, "Product fields need unique keys, labels and supported types")
+        seen.add(item["key"])
+        if item.get("type") == "select" and (not isinstance(item.get("options"), list) or not item["options"]):
+            raise HTTPException(422, f"Select field {item['key']} needs at least one option")
+    documents = configuration.get("required_documents", [])
+    sections = configuration.get("required_sections", [])
+    if not isinstance(documents, list) or any(not re.fullmatch(r"[a-z0-9_-]{2,64}", str(x)) for x in documents):
+        raise HTTPException(422, "Required document categories are invalid")
+    valid_sections = set(SECTION_ROLES)
+    if not isinstance(sections, list) or any(x not in valid_sections for x in sections):
+        raise HTTPException(422, "Required application sections are invalid")
+    if publish:
+        try:
+            minimum = Decimal(str(configuration["min_amount"]))
+            maximum = Decimal(str(configuration["max_amount"]))
+            maximum_tenure = int(configuration["max_tenure_months"])
+        except (KeyError, InvalidOperation, TypeError, ValueError):
+            raise HTTPException(422, "Set minimum amount, maximum amount and maximum tenure before publishing")
+        if not minimum.is_finite() or not maximum.is_finite() or minimum <= 0 or maximum < minimum or maximum_tenure < 1:
+            raise HTTPException(422, "Published policy limits must be valid and internally consistent")
+        if configuration.get("policy_limits_pending") is not False:
+            raise HTTPException(422, "Confirm that the product policy limits are business-approved")
+        if configuration.get("workflow_requirements_pending_business_approval") is not False:
+            raise HTTPException(422, "Confirm that required sections and document rules are business-approved")
+
+
+@app.get("/api/product-versions")
+def list_product_versions(user: Actor):
+    products = table("los", "product_versions")
+    is_admin = any(row["code"] == "SUPER_ADMIN" for row in identify(user))
+    query = select(products).order_by(products.c.product_code, products.c.sub_product_code, products.c.version.desc())
+    if not is_admin:
+        query = query.where(products.c.published_at.is_not(None))
+    with database("los").connect() as connection:
+        return {"items": [dict(row) for row in connection.execute(query).mappings().all()], "can_edit": is_admin}
+
+
+@app.post("/api/product-versions", status_code=201)
+def create_product_version(data: ProductVersionInput, user: Actor):
+    require_super_admin(user)
+    validate_product_configuration(data.configuration)
+    products = table("los", "product_versions")
+    with database("los").begin() as connection:
+        latest = connection.scalar(select(func.max(products.c.version)).where(
+            products.c.product_code == data.product_code,
+            products.c.sub_product_code == data.sub_product_code,
+        )) or 0
+        result = connection.execute(products.insert().values(
+            product_code=data.product_code, sub_product_code=data.sub_product_code,
+            version=latest + 1, configuration=data.configuration, published_at=None,
+        ))
+        return dict(connection.execute(select(products).where(products.c.id == result.inserted_primary_key[0])).mappings().one())
+
+
+@app.post("/api/product-versions/{version_id}/draft", status_code=201)
+def clone_product_version(version_id: int, user: Actor):
+    require_super_admin(user)
+    products = table("los", "product_versions")
+    with database("los").begin() as connection:
+        source = connection.execute(select(products).where(products.c.id == version_id)).mappings().one_or_none()
+        if source is None:
+            raise HTTPException(404, "Product version not found")
+        latest = connection.scalar(select(func.max(products.c.version)).where(
+            products.c.product_code == source["product_code"],
+            products.c.sub_product_code == source["sub_product_code"],
+        )) or source["version"]
+        result = connection.execute(products.insert().values(
+            product_code=source["product_code"], sub_product_code=source["sub_product_code"],
+            version=latest + 1, configuration=dict(source["configuration"]), published_at=None,
+        ))
+        return dict(connection.execute(select(products).where(products.c.id == result.inserted_primary_key[0])).mappings().one())
+
+
+@app.put("/api/product-versions/{version_id}")
+def update_product_version(version_id: int, data: ProductConfigurationUpdate, user: Actor):
+    require_super_admin(user)
+    validate_product_configuration(data.configuration)
+    products = table("los", "product_versions")
+    with database("los").begin() as connection:
+        result = connection.execute(products.update().where(
+            products.c.id == version_id, products.c.published_at.is_(None)
+        ).values(configuration=data.configuration))
+        if result.rowcount != 1:
+            raise HTTPException(409, "Only an unpublished product draft can be edited")
+        return dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
+
+
+@app.post("/api/product-versions/{version_id}/publish")
+def publish_product_version(version_id: int, user: Actor):
+    require_super_admin(user)
+    products = table("los", "product_versions")
+    with database("los").begin() as connection:
+        product = connection.execute(select(products).where(
+            products.c.id == version_id, products.c.published_at.is_(None)
+        )).mappings().one_or_none()
+        if product is None:
+            raise HTTPException(404, "Unpublished product draft not found")
+        validate_product_configuration(product["configuration"], publish=True)
+        connection.execute(products.update().where(products.c.id == version_id).values(
+            published_at=datetime.now(timezone.utc).replace(tzinfo=None)
+        ))
+        return dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
+
+
 @app.get("/api/branches/{branch}/employee-access")
 def employee_access(branch: int, user: Actor):
     require_access_admin(user, branch)
@@ -325,6 +454,14 @@ def require_complete_sections(application_id, required_codes):
         raise HTTPException(409, "Complete these product-required application sections first: " + ", ".join(missing))
 
 
+def require_approved_product_policy(record):
+    configuration = record.get("configuration") or {}
+    if configuration.get("policy_limits_pending") is not False:
+        raise HTTPException(409, "Super Admin must publish business-approved product limits before workflow progression")
+    if configuration.get("workflow_requirements_pending_business_approval") is not False:
+        raise HTTPException(409, "Super Admin must publish business-approved document and section rules before workflow progression")
+
+
 def include_customer_names(rows):
     if not rows:
         return rows
@@ -371,7 +508,15 @@ def entry_options(branch: int, user: Actor):
     products = table("los", "product_versions")
     with database("los").connect() as connection:
         versions = connection.execute(select(products).where(products.c.published_at.is_not(None))).mappings().all()
-    return {"products": versions}
+    latest = {}
+    for version in versions:
+        configuration = version["configuration"] or {}
+        if configuration.get("policy_limits_pending") is not False or configuration.get("workflow_requirements_pending_business_approval") is not False:
+            continue
+        key = (version["product_code"], version["sub_product_code"])
+        if key not in latest or version["version"] > latest[key]["version"]:
+            latest[key] = version
+    return {"products": list(latest.values())}
 
 
 @app.post("/api/branches/{branch}/cases", status_code=201)
@@ -426,6 +571,16 @@ def create_case(branch: int, data: CaseInput, user: Actor):
             )).mappings().one_or_none()
             if product is None:
                 raise HTTPException(422, "Product version is unavailable")
+            configuration = product["configuration"] or {}
+            if configuration.get("policy_limits_pending") is not False or configuration.get("workflow_requirements_pending_business_approval") is not False:
+                raise HTTPException(409, "This product is not open for application intake until its policy and workflow rules are approved")
+            current_version = connection.scalar(select(func.max(products.c.version)).where(
+                products.c.product_code == product["product_code"],
+                products.c.sub_product_code == product["sub_product_code"],
+                products.c.published_at.is_not(None),
+            ))
+            if product["version"] != current_version:
+                raise HTTPException(409, "Select the latest published product version")
             limits = product["configuration"] or {}
             if not Decimal(str(limits.get("min_amount", 0))) <= data.amount <= Decimal(str(limits.get("max_amount", data.amount))):
                 raise HTTPException(422, "Amount is outside product limits")
@@ -850,6 +1005,7 @@ def submit_case(branch: int, number: str, user: Actor):
     if record["user_id"] != user and not any(row["code"] == "BM" for row in identify(user, branch)):
         raise HTTPException(403, "Case belongs to another officer")
     validate_product_fields(record.get("configuration") or {}, record.get("product_fields") or {}, require_required=True)
+    require_approved_product_policy(record)
     require_complete_sections(record["id"], (record.get("configuration") or {}).get("required_sections", []))
     require_no_open_queries(record["id"], "Sales submission")
     move_case(record, user, "Sales", "Draft", "Pre-Ops", "Document Scrutiny", "Submitted", "")
@@ -890,6 +1046,7 @@ def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
     if not remarks:
         raise HTTPException(422, "Enter review remarks")
     record = case_detail(branch, number, user)
+    require_approved_product_policy(record)
     if record["stage"] != "Pre-Ops" or record["status"] != "Submitted":
         raise HTTPException(409, "Application is not awaiting Pre-Ops review")
     require_no_open_queries(record["id"], "Pre-Ops clearance")
@@ -925,6 +1082,7 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     if not remarks:
         raise HTTPException(422, "Enter review remarks")
     record = case_detail(branch, number, user)
+    require_approved_product_policy(record)
     if record["stage"] != stage or record["status"] != status:
         raise HTTPException(409, "Application is not at the expected review stage")
     require_no_open_queries(record["id"], stage + " review")
@@ -953,6 +1111,7 @@ class WorkflowActionInput(BaseModel):
 def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor):
     branch_access(user, branch, {"SANCTION"})
     record = case_detail(branch, number, user)
+    require_approved_product_policy(record)
     if record["stage"] != "Sanction" or record["status"] != "Awaiting Decision":
         raise HTTPException(409, "Application is not awaiting a sanction decision")
     remarks = data.remarks.strip()
@@ -993,6 +1152,7 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
 def application_workflow_action(branch: int, number: str, data: WorkflowActionInput,
                                 action: str, user: Actor):
     record = case_detail(branch, number, user)
+    require_approved_product_policy(record)
     roles = {"postops_complete": "POSTOPS", "disburse": "DISBURSEMENT",
              "qc_complete": "QC", "qc_rework": "QC"}
     role = roles.get(action)

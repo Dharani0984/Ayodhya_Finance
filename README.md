@@ -112,6 +112,14 @@ Open Employee access as SUPER01 to assign or revoke existing employees' branch
 roles and view the audit log. Sign in again as the employee to reload their
 assigned branches. APIs enforce branch access separately on every request.
 
+Super Admins can open **Product setup** to create a draft product/sub-product
+version, enter approved amount/tenure limits, configure dynamic fields and set
+required application sections/documents. A draft becomes available for new LOS
+applications only after both business-approval confirmations are selected and
+the version is published. Published versions are immutable; create a new draft
+to change a product policy. Seeded product rules are explicitly unapproved
+starter settings and cannot be used for application intake until reviewed.
+
 Sign in as PREOPS001 and open a submitted case. Enter review remarks and send
 it to Credit. Credit, Pre-Sanction and Sanction roles record their respective
 decisions. Post-Ops, Disbursement and QC roles can complete downstream actions.
