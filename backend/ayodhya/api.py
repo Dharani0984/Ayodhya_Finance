@@ -207,12 +207,25 @@ def case_query():
                   summary.c.status, summary.c.sub_stage, summary.c.stage_entered_at).select_from(source), cases
 
 
+def include_customer_names(rows):
+    if not rows:
+        return rows
+    customers = table("customer", "customers")
+    customer_ids = {row["customer_id"] for row in rows}
+    with database("customer").connect() as connection:
+        names = dict(connection.execute(
+            select(customers.c.id, customers.c.full_name).where(customers.c.id.in_(customer_ids))
+        ).all())
+    return [dict(row) | {"customer_name": names.get(row["customer_id"], "—")} for row in rows]
+
+
 @app.get("/api/branches/{branch}/cases")
 def list_cases(branch: int, user: Actor):
     branch_access(user, branch)
     query, cases = case_query()
     with database("los").connect() as connection:
-        return connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
+        rows = connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
+    return include_customer_names(rows)
 
 
 @app.get("/api/branches/{branch}/cases/{number}")
@@ -225,7 +238,7 @@ def case_detail(branch: int, number: str, user: Actor):
         )).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "Application not found")
-    return row
+    return include_customer_names([row])[0]
 
 
 @app.get("/api/branches/{branch}/entry-options")
