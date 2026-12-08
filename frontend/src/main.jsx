@@ -92,6 +92,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState('dashboard');
   const [detailTab, setDetailTab] = useState('Borrower');
+  const [psrSubTab, setPsrSubTab] = useState('Business');
   const [viewedSubstage, setViewedSubstage] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [subProductFilter, setSubProductFilter] = useState('');
@@ -120,7 +121,7 @@ function App() {
     setStage(''); setSearch(''); setOptions(null); setCases([]); setDetail(null); setError('');
     load();
   }, [session, branch]);
-  useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('Borrower');}, [number]);
+  useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('Borrower');setPsrSubTab('Business');}, [number]);
 
   async function signIn(event) {
     event.preventDefault(); setError(''); setBusy(true);
@@ -273,8 +274,8 @@ function App() {
       ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
     'Loan details': ['loan_details', [['purpose','Loan purpose','text'],['requested_amount','Requested amount (₹)','number'],['tenure_months','Tenure (months)','number'],['repayment_frequency','Repayment frequency','select',['Monthly','Quarterly','Bullet']],['existing_obligations','Existing monthly obligations (₹)','number']]],
     Guarantor: ['guarantor', [['full_name','Guarantor full name','text'],['mobile','Mobile number','tel'],['relationship','Relationship to borrower','text'],['pan_number','PAN','text'],['address','Address','textarea']]],
-    'PSR Business': ['psr_business', [['visit_date','Visit date','date'],['business_name','Business name','text'],['business_type','Business type','text'],['years_in_operation','Years in operation','number'],['monthly_sales','Estimated monthly sales (₹)','number'],['monthly_profit','Estimated monthly profit (₹)','number'],['employees','Number of employees','number'],['observations','Field officer observations','textarea']]],
-    'PSR Residence': ['psr_residence', [['visit_date','Visit date','date'],['residence_type','Residence type','select',['Owned','Rented','Family owned','Other']],['years_at_address','Years at address','number'],['household_income','Household monthly income (₹)','number'],['observations','Field officer observations','textarea']]],
+    'PSR Business': ['psr_business', [['business_name','Name of the business','text'],['business_type','Type of business','text'],['business_address','Address of business','text'],['address_proof_type','Proof submitted for business address','text'],['additional_proof_details','Other proof submitted','text'],['business_start_date','Business start date','date'],['current_premises','Current premises','text'],['premises_since','Current premises since','date'],['business_category','Business category','text'],['products_sold','Type of products sold','text'],['shop_area_sqft','Size of shop (sq ft)','number'],['employees','No. of employees','number'],['has_nameboard','Does the shop have a nameboard?','select',['Yes','No']],['stock_value','Value of stock seen (₹)','number'],['daily_sales','Daily sales amount (₹)','number'],['profit_margin','Profit margin (%)','number'],['approach_road','Details of approach road','text'],['distance_from_branch','Distance from branch (km)','number']]],
+    'PSR Residence': ['psr_residence', [['residence_address','Address of residence','text'],['residence_proof_type','Proof submitted for residence address','text'],['residence_type','Current premises','select',['Owned','Rented','Family owned','Other']],['residing_since','Current premises since','date'],['family_members','No. of family members','number'],['household_income','Household monthly income (₹)','number'],['reference_name','Neighbour / reference name','text'],['reference_contact','Reference contact number','tel'],['distance_from_branch','Distance from branch (km)','number'],['observations','Field officer observations','textarea']]],
     'PSR Address': ['psr_address', [['address_type','Address type','select',['Business','Residence','Property']],['address','Full address','textarea'],['city','City / town','text'],['district','District','text'],['state','State','text'],['pincode','PIN code','text'],['latitude','Latitude','number'],['longitude','Longitude','number'],['visit_notes','Visit notes','textarea']]],
     'Bank summary': ['bank_summary', [['provider_status','Provider status','text'],['statement_period','Statement period','text'],['average_balance_3m','Average balance · 3 months (₹)','number'],['average_balance_6m','Average balance · 6 months (₹)','number'],['average_balance_12m','Average balance · 12 months (₹)','number'],['obligations','Detected monthly obligations (₹)','number'],['analyst_notes','Analyst notes','textarea']]],
     Bureau: ['bureau', [['provider_status','Provider status','text'],['bureau_reference','Bureau reference','text'],['score','CIBIL score','number'],['report_date','Report date','date'],['active_loans','Active loan count','number'],['overdue_amount','Overdue amount (₹)','number'],['analyst_notes','Analyst notes','textarea']]],
@@ -284,10 +285,13 @@ function App() {
     QC: ['qc', [['identity_verified','Identity documents checked','select',['Yes','No']],['loan_documents_verified','Loan documents checked','select',['Yes','No']],['disbursement_verified','Disbursement evidence checked','select',['Yes','No']],['review_remarks','QC review remarks','textarea']]],
   };
   sectionDefinitions['Product details'] = ['product_details', (detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
-  const detailTabSection = {'Borrower':'Borrower','Loan details':'Loan details','Financial':'Loan details','Product details':'Product details','Guarantor':'Guarantor','PSR Business':'PSR Business','PSR Residence':'PSR Residence','PSR Address':'PSR Address','Bank summary':'Bank summary','Bureau':'Bureau','Deviation':'Deviation','Agreement':'Agreement','Disbursement':'Disbursement','QC':'QC'}[detailTab];
+  const psrFormTab = `PSR ${psrSubTab}`;
+  const detailTabSection = detailTab === 'PSR' && ['Business','Residence','Address'].includes(psrSubTab) ? psrFormTab :
+    {'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursement':'Disbursement','QC':'QC','Financial':'Loan details'}[detailTab];
   const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
-  const activeDocumentStage = documentStage || (detailTab.startsWith('PSR') ? 'PSR' : detail?.stage || 'Sales');
+  const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detail?.stage || 'Sales');
   const documentSubstages = activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
+  const visibleEvidence = detailTab === 'PSR' ? documents.filter(file=>file.stage==='PSR') : documents;
 
   if (!session) return <main className="login-layout">
     <div className="login-masthead">
@@ -329,15 +333,15 @@ function App() {
           <div><span>Status</span><strong>{detail.status}</strong></div><div className="meta-app-id"><span>Application</span><strong>{detail.application_number}</strong></div>
         </div>
         <div className="application-tabs" aria-label="Application sections">
-          {['Borrower','Loan details','Product details','Financial','Guarantor','PSR Business','PSR Residence','PSR Address','Bureau','Bank summary','Deviation','Agreement','Disbursement','QC','Queries','Rejected Docs','Stage','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
+          {['Borrower','Guarantor','PSR','Bureau','Deviation','Query','Stage','Financial','Rejected Docs','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
         </div>
         <div className="application-layout">
-          <aside className="application-nav"><small>APPLICATION STAGES</small>
+          {detailTab === 'Stage' && <aside className="application-nav"><small>APPLICATION STAGES</small>
             {stages.map((label,index) => <button type="button" key={label} aria-current={viewedStage === label ? 'step' : undefined} onClick={() => {inspectStage(label);setViewedSubstage('');}}>
               <span className={detail.stage === label ? 'step-indicator current' : 'step-indicator'}>{index + 1}</span><span>{label}</span>
             </button>)}
-          </aside>
-          <nav className="stage-substage-nav" aria-label={`${viewedStage} sub-stages`}>
+          </aside>}
+          {detailTab === 'Stage' && <nav className="stage-substage-nav" aria-label={`${viewedStage} sub-stages`}>
             <span className="substage-heading">{viewedStage} sub-stages</span>
             {(stageSubstages[viewedStage] || []).map(label=>{
               const count=matchingCases.filter(row=>row.stage===viewedStage&&row.sub_stage.toLowerCase()===label.toLowerCase()).length;
@@ -345,12 +349,9 @@ function App() {
               const selected=(viewedSubstage|| (viewedStage===detail.stage?detail.sub_stage:stageSubstages[viewedStage]?.[0]))===label;
               return <button key={label} type="button" className={selected?'selected':''} aria-current={current?'step':undefined} onClick={()=>setViewedSubstage(label)}><span>{label}</span><small>{count}</small></button>;
             })}
-          </nav>
+          </nav>}
           <div className="application-content">
-        <section className="panel case-summary">
-          <div className="page-heading"><div><a className="breadcrumb" href={location.pathname + '?branch=' + branch}>Application register</a><h1>{detail.application_number}</h1></div><span className="status-pill">{detail.stage}</span></div>
-          <dl className="facts">{Object.entries({'Branch': branch, 'Product': detail.product_code, 'Customer ID': detail.customer_id, 'Requested amount': money.format(detail.requested_amount), 'Tenure': detail.tenure_months + ' months', 'Current sub-stage': detail.sub_stage}).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        </section>
+        {detailTab === 'PSR' && <nav className="psr-subtabs" aria-label="PSR sections">{['Business','Residence','Address','Images','Log'].map(label=><button type="button" key={label} className={psrSubTab===label?'selected':''} aria-pressed={psrSubTab===label} onClick={()=>setPsrSubTab(label)}>{label}</button>)}</nav>}
         {detailTab === 'Stage' && <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
@@ -427,9 +428,8 @@ function App() {
           return <section className="panel entry">
             <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
             {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
-            {(detailTab.startsWith('PSR')) && <nav className="register-substage-filters" aria-label="PSR visit sections">{['PSR Business','PSR Residence','PSR Address'].map(item=><button type="button" key={item} className={detailTab===item?'selected':''} onClick={()=>setDetailTab(item)}>{item}</button>)}</nav>}
             {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} · {detail.customer_mobile || 'Mobile not recorded'} · {detail.customer_email || 'Email not recorded'}</p>}
-            <form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>
+            <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} onSubmit={event=>saveSection(event,code)}>
               {fields.map(([key,label,type,choices])=>{
                 const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
                 const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
@@ -439,22 +439,37 @@ function App() {
             </form>
           </section>;
         })()}
-        {detailTab === 'Queries' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">APPLICATION CLARIFICATIONS</span><h2>Internal queries</h2></div></div>
+        {detailTab === 'Financial' && (() => {
+          const [code, fields] = sectionDefinitions['Product details'];
+          const saved = sections[code]?.payload || {};
+          return <section className="panel entry">
+            <div className="section-title"><div><span className="eyebrow">{detail.product_code} · {detail.sub_product_code}</span><h2>Product details</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
+            {!fields.length && <p className="muted-copy">No additional fields are configured for this product.</p>}
+            <form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>
+              {fields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??saved[key]??detail.product_fields?.[key]??'';return <label key={key}>{label}{type==='select'?<select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type==='number'?'number':'text'} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>})}
+              <button className="accent" disabled={busy}>Save product details</button>
+            </form>
+          </section>;
+        })()}
+        {detailTab === 'Query' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">APPLICATION CLARIFICATIONS</span><h2>Internal queries</h2></div></div>
           <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=event.currentTarget;const payload=Object.fromEntries(new FormData(form));setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);form.reset();await load();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
             <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role"><option>PREOPS</option><option>CREDIT</option><option>PRESANCTION</option><option>SANCTION</option><option>POSTOPS</option><option>DISBURSEMENT</option><option>QC</option><option>SM</option><option>BM</option></select></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label><button className="accent" disabled={busy}>Raise query</button>
           </form><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Query</th><th>Assigned role</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td>{item.subject}</td><td>{item.query_text}</td><td>{item.assigned_role}</td><td>{item.status}</td><td>{item.response_text||'—'}</td><td>{item.status==='OPEN'&&<button type="button" onClick={async()=>{const response_text=window.prompt('Enter query response');if(!response_text)return;try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text,close_query:true});await load();}catch(failure){setError(failure.message);}}}>Respond</button>}</td></tr>)}</tbody></table></div>
         </section>}
         {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{file.reviewed_at||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
         {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{item.created_at}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
-        <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>Application evidence</h2></div><span className="status-pill">{documents.length} files</span></div>
+        {detailTab === 'PSR' && psrSubTab === 'Log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{file.uploaded_at}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
+        {(detailTab === 'Stage' || detailTab === 'PSR' && psrSubTab === 'Images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>{detailTab==='PSR'?'PSR images':'Application evidence'}</h2></div><span className="status-pill">{visibleEvidence.length} files</span></div>
           <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
-            <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
-            <label>Sub-stage<select name="sub_stage" value={documentSubstage || (activeDocumentStage==='PSR'&&detailTab.startsWith('PSR')?detailTab:activeDocumentStage===detail.stage?detail.sub_stage:documentSubstages[0])} onChange={event=>setDocumentSubstage(event.target.value)}>{documentSubstages.map(value=><option key={value}>{value}</option>)}</select></label>
-            <label>Document category<select name="category" defaultValue={detailTab==='PSR Business'?'business_front_photo':detailTab==='PSR Residence'?'residence_front_photo':detailTab==='PSR Address'?'address_photo':detailTab==='Agreement'?'agreement':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document'].map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
+            {detailTab==='PSR' ? <><input type="hidden" name="stage" value="PSR" /><input type="hidden" name="sub_stage" value={psrFormTab} /></> : <>
+              <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
+              <label>Sub-stage<select name="sub_stage" value={documentSubstage || (activeDocumentStage===detail.stage?detail.sub_stage:documentSubstages[0])} onChange={event=>setDocumentSubstage(event.target.value)}>{documentSubstages.map(value=><option key={value}>{value}</option>)}</select></label>
+            </>}
+            <label>Document category<select name="category" defaultValue={detailTab==='PSR'&&psrSubTab==='Business'?'business_front_photo':detailTab==='PSR'&&psrSubTab==='Residence'?'residence_front_photo':detailTab==='PSR'&&psrSubTab==='Address'?'address_photo':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document'].map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
           </form>
-          <div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{documents.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>
-        </section>
+          <div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>
+        </section>}
           </div>
         </div>
       </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
