@@ -4,10 +4,10 @@ import logo from './assets/ayodhya-finance.webp';
 import EmployeeAccess from './EmployeeAccess';
 import './style.css';
 
-async function request(path, payload) {
+async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
   const response = await fetch('/api' + path, {
-    method: payload === undefined ? 'GET' : 'POST',
-    headers: {'Content-Type': 'application/json'},
+    method,
+    headers: payload === undefined ? undefined : {'Content-Type': 'application/json'},
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   const data = response.headers.get('content-type')?.includes('application/json')
@@ -76,8 +76,15 @@ function App() {
   const [options, setOptions] = useState(null);
   const [detail, setDetail] = useState(null);
   const [history, setHistory] = useState([]);
+  const [sections, setSections] = useState({});
+  const [documents, setDocuments] = useState([]);
+  const [queries, setQueries] = useState([]);
+  const [sectionDraft, setSectionDraft] = useState({});
+  const [selectedProduct, setSelectedProduct] = useState('');
+  const [documentStage, setDocumentStage] = useState('');
+  const [documentSubstage, setDocumentSubstage] = useState('');
   const [error, setError] = useState('');
-  const [period, setPeriod] = useState('All dates');
+  const [period, setPeriod] = useState('Select Period');
   const [inspectedStage, inspectStage] = useState('');
   const [stage, setStage] = useState('');
   const [subStageFilter, setSubStageFilter] = useState('');
@@ -96,8 +103,15 @@ function App() {
       if (number) {
         const path = base + '/cases/' + encodeURIComponent(number);
         const [record, movements] = await Promise.all([request(path), request(path + '/history')]);
+        const [savedSections, files, openQueries] = await Promise.all([
+          request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
+          request(path + '/queries').catch(()=>[])
+        ]);
         setDetail(record);
         setHistory(movements);
+        setSections(Object.fromEntries(savedSections.map(item => [item.section_code, item])));
+        setDocuments(files);
+        setQueries(openQueries);
       }
       else setCases(await request(base + '/cases'));
     } catch (failure) {setError(failure.message);}
@@ -120,7 +134,15 @@ function App() {
   async function createCase(event) {
     event.preventDefault(); setError(''); setBusy(true);
     try {
-      await request(base + '/cases', Object.fromEntries(new FormData(event.currentTarget)));
+      const values = Object.fromEntries(new FormData(event.currentTarget));
+      const product_fields = {};
+      for (const [key, value] of Object.entries(values)) if (key.startsWith('field:') && value !== '') product_fields[key.slice(6)] = value;
+      const payload = {...values, customer_id: values.customer_id || null, product_version_id: Number(values.product_version_id),
+        amount: values.amount, tenure_months: Number(values.tenure_months), latitude: values.latitude || null,
+        longitude: values.longitude || null, product_fields};
+      delete payload['field:'];
+      for (const key of Object.keys(payload)) if (key.startsWith('field:')) delete payload[key];
+      await request(base + '/cases', payload);
       setOptions(null); await load();
     } catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -149,9 +171,9 @@ function App() {
   const today = businessDate.format(new Date());
   const lastMonth = new Date(today.slice(0, 7) + '-01T12:00:00Z');
   lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
-  const periods = ['All dates', 'Today', 'This month', 'Last month'];
+  const periods = ['Select Period', 'Today', 'This month', 'Last month'];
   function inPeriod(row, choice) {
-    if (choice === 'All dates') return true;
+    if (!choice || choice === 'Select Period' || choice === 'All dates') return true;
     if (!row.created_at) return false;
     const date = new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z'));
     if (Number.isNaN(date.getTime())) return false;
@@ -206,9 +228,66 @@ function App() {
 
   async function openEntry() {
     setError('');
-    try {setOptions(await request(base + '/entry-options'));}
+    try {const data=await request(base + '/entry-options'); setOptions(data); setSelectedProduct(String(data.products[0]?.id || ''));}
     catch (failure) {setError(failure.message);}
   }
+
+  async function saveSection(event, code) {
+    event.preventDefault(); setBusy(true); setError('');
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    try {
+      await request(base + '/cases/' + encodeURIComponent(number) + '/sections/' + code,
+        {payload, completion_status: 'COMPLETE'}, 'PUT');
+      await load(); setSectionDraft({});
+    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
+  }
+
+  async function uploadEvidence(event) {
+    event.preventDefault(); setBusy(true); setError('');
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    try {
+      const response = await fetch('/api' + base + '/cases/' + encodeURIComponent(number) + '/documents', {method:'POST', body:data});
+      const result = await response.json().catch(()=>null);
+      if (!response.ok) throw new Error(result?.detail || 'Document upload failed.');
+      form.reset(); setDocumentSubstage(''); await load();
+    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
+  }
+
+  async function reviewEvidence(id, review_status) {
+    setBusy(true); setError('');
+    try {await request(base + '/cases/' + encodeURIComponent(number) + '/documents/' + id,
+      {review_status, remarks: review_status === 'VERIFIED' ? 'Verified in LOS' : 'Please upload a readable document.'}, 'PATCH'); await load();}
+    catch (failure) {setError(failure.message);} finally {setBusy(false);}
+  }
+
+  async function workflowAction(action, values) {
+    setBusy(true); setError('');
+    try {await request(base + '/cases/' + encodeURIComponent(number) + '/workflow-action?action=' + action, values); await load();}
+    catch (failure) {setError(failure.message);} finally {setBusy(false);}
+  }
+
+  const sectionDefinitions = {
+    Borrower: ['borrower', [
+      ['full_name','Borrower full name','text'],['mobile','Mobile number','tel'],['email','Email address','email'],['customer_type','Customer type','select',['INDIVIDUAL','BUSINESS']],
+      ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
+    'Loan details': ['loan_details', [['purpose','Loan purpose','text'],['requested_amount','Requested amount (₹)','number'],['tenure_months','Tenure (months)','number'],['repayment_frequency','Repayment frequency','select',['Monthly','Quarterly','Bullet']],['existing_obligations','Existing monthly obligations (₹)','number']]],
+    Guarantor: ['guarantor', [['full_name','Guarantor full name','text'],['mobile','Mobile number','tel'],['relationship','Relationship to borrower','text'],['pan_number','PAN','text'],['address','Address','textarea']]],
+    'PSR Business': ['psr_business', [['visit_date','Visit date','date'],['business_name','Business name','text'],['business_type','Business type','text'],['years_in_operation','Years in operation','number'],['monthly_sales','Estimated monthly sales (₹)','number'],['monthly_profit','Estimated monthly profit (₹)','number'],['employees','Number of employees','number'],['observations','Field officer observations','textarea']]],
+    'PSR Residence': ['psr_residence', [['visit_date','Visit date','date'],['residence_type','Residence type','select',['Owned','Rented','Family owned','Other']],['years_at_address','Years at address','number'],['household_income','Household monthly income (₹)','number'],['observations','Field officer observations','textarea']]],
+    'PSR Address': ['psr_address', [['address_type','Address type','select',['Business','Residence','Property']],['address','Full address','textarea'],['city','City / town','text'],['district','District','text'],['state','State','text'],['pincode','PIN code','text'],['latitude','Latitude','number'],['longitude','Longitude','number'],['visit_notes','Visit notes','textarea']]],
+    'Bank summary': ['bank_summary', [['provider_status','Provider status','text'],['statement_period','Statement period','text'],['average_balance_3m','Average balance · 3 months (₹)','number'],['average_balance_6m','Average balance · 6 months (₹)','number'],['average_balance_12m','Average balance · 12 months (₹)','number'],['obligations','Detected monthly obligations (₹)','number'],['analyst_notes','Analyst notes','textarea']]],
+    Bureau: ['bureau', [['provider_status','Provider status','text'],['bureau_reference','Bureau reference','text'],['score','CIBIL score','number'],['report_date','Report date','date'],['active_loans','Active loan count','number'],['overdue_amount','Overdue amount (₹)','number'],['analyst_notes','Analyst notes','textarea']]],
+    Deviation: ['deviation', [['deviation_type','Deviation type','text'],['requested_exception','Requested exception','text'],['policy_reference','Policy reference','text'],['justification','Business justification','textarea'],['decision','Decision','select',['Pending','Approved','Declined']],['decision_remarks','Decision remarks','textarea']]],
+    Agreement: ['agreement', [['sanction_terms_verified','Sanction terms verified','select',['Yes','No']],['kfs_verified','KFS verified','select',['Yes','No']],['consent_recorded','Customer consent recorded','select',['Yes','No']],['esign_reference','eSign reference / manual evidence','text'],['checklist_remarks','Checklist remarks','textarea']]],
+    Disbursement: ['disbursement', [['beneficiary_name','Beneficiary name','text'],['bank_account_last_four','Beneficiary account last 4 digits','text'],['ifsc','IFSC','text'],['payment_mode','Payment mode','select',['NEFT','RTGS','IMPS','Other']],['maker_remarks','Maker remarks','textarea']]],
+    QC: ['qc', [['identity_verified','Identity documents checked','select',['Yes','No']],['loan_documents_verified','Loan documents checked','select',['Yes','No']],['disbursement_verified','Disbursement evidence checked','select',['Yes','No']],['review_remarks','QC review remarks','textarea']]],
+  };
+  sectionDefinitions['Product details'] = ['product_details', (detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
+  const detailTabSection = {'Borrower':'Borrower','Loan details':'Loan details','Financial':'Loan details','Product details':'Product details','Guarantor':'Guarantor','PSR Business':'PSR Business','PSR Residence':'PSR Residence','PSR Address':'PSR Address','Bank summary':'Bank summary','Bureau':'Bureau','Deviation':'Deviation','Agreement':'Agreement','Disbursement':'Disbursement','QC':'QC'}[detailTab];
+  const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
+  const activeDocumentStage = documentStage || (detailTab.startsWith('PSR') ? 'PSR' : detail?.stage || 'Sales');
+  const documentSubstages = activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
 
   if (!session) return <main className="login-layout">
     <div className="login-masthead">
@@ -246,11 +325,11 @@ function App() {
       {!branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
-          <div><span>Loan type</span><strong>LAP</strong></div><div><span>Stage</span><strong>{detail.stage}</strong></div>
+          <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{detail.stage}</strong></div>
           <div><span>Status</span><strong>{detail.status}</strong></div><div className="meta-app-id"><span>Application</span><strong>{detail.application_number}</strong></div>
         </div>
         <div className="application-tabs" aria-label="Application sections">
-          {['Borrower','Guarantor','PSR','Bureau','Deviation','Query','Stage','Financial','Rejected Docs','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
+          {['Borrower','Loan details','Product details','Financial','Guarantor','PSR Business','PSR Residence','PSR Address','Bureau','Bank summary','Deviation','Agreement','Disbursement','QC','Queries','Rejected Docs','Stage','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
         </div>
         <div className="application-layout">
           <aside className="application-nav"><small>APPLICATION STAGES</small>
@@ -272,7 +351,7 @@ function App() {
           <div className="page-heading"><div><a className="breadcrumb" href={location.pathname + '?branch=' + branch}>Application register</a><h1>{detail.application_number}</h1></div><span className="status-pill">{detail.stage}</span></div>
           <dl className="facts">{Object.entries({'Branch': branch, 'Product': detail.product_code, 'Customer ID': detail.customer_id, 'Requested amount': money.format(detail.requested_amount), 'Tenure': detail.tenure_months + ' months', 'Current sub-stage': detail.sub_stage}).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         </section>
-        <section className="panel workflow">
+        {detailTab === 'Stage' && <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
           {isCurrentSubstage && detail.stage === 'Sales' && (session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
@@ -324,12 +403,57 @@ function App() {
             <label>Review remarks<textarea name="remarks" maxLength={500} required /></label>
             <button className="accent" disabled={busy}>{review[2]}</button>
           </form>}
+        {isCurrentSubstage && detail.stage === 'Post-Ops' && session.stage_roles?.some(([id,role]) => id === branch && role === 'POSTOPS') && <form className="panel entry" onSubmit={event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));values.confirmed=values.confirmed==='on';workflowAction('postops_complete', values);}}>
+          <h2>Post-Ops clearance</h2><p className="muted-copy">Agreement, KFS and consent evidence must be uploaded and verified. Confirm eSign or attach approved manual signing proof.</p>
+          <label>Clearance remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label>
+          <label className="check-row"><input type="checkbox" name="confirmed" required /> Customer eSign / approved manual signing evidence verified</label>
+          <button className="accent" disabled={busy}>Complete Post-Ops</button>
+        </form>}
+        {isCurrentSubstage && detail.stage === 'Disbursement' && detail.status === 'Ready for Disbursement' && session.stage_roles?.some(([id,role]) => id === branch && role === 'DISBURSEMENT') && <form className="panel entry" onSubmit={event=>{event.preventDefault();workflowAction('disburse',Object.fromEntries(new FormData(event.currentTarget)));}}>
+          <h2>Disbursement entry</h2><div className="form-grid"><label>Disbursed amount (₹)<input name="amount" type="number" min="1" max={detail.requested_amount} step="0.01" required /></label><label>Bank transaction reference<input name="reference" maxLength="100" required /></label></div>
+          <label>Disbursement remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label><button className="accent" disabled={busy}>Record disbursement and send to QC</button>
+        </form>}
+        {isCurrentSubstage && detail.stage === 'QC' && detail.status === 'Disbursed' && session.stage_roles?.some(([id,role]) => id === branch && role === 'QC') && <div className="panel entry"><h2>Quality check</h2><div className="form-grid"><label>QC remarks<textarea id="qc-remarks" minLength="2" maxLength="500" defaultValue="" /></label></div><div className="button-row"><button className="accent" disabled={busy} onClick={()=>workflowAction('qc_complete',{remarks:document.getElementById('qc-remarks')?.value||''})}>Pass QC · Complete application</button><button className="secondary" disabled={busy} onClick={()=>workflowAction('qc_rework',{remarks:document.getElementById('qc-remarks')?.value||''})}>Return for rework</button></div></div>}
         <section className="panel register">
           <div className="register-head"><h2>{viewedStage} history</h2></div>
           {stageHistory.length ? <div className="table-scroll"><table>
             <thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
             <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
+        </section></>}
+        {detailTabSection && (() => {
+          const [code, fields] = sectionDefinitions[detailTabSection];
+          const saved = sections[code]?.payload || {};
+          return <section className="panel entry">
+            <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
+            {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
+            {(detailTab.startsWith('PSR')) && <nav className="register-substage-filters" aria-label="PSR visit sections">{['PSR Business','PSR Residence','PSR Address'].map(item=><button type="button" key={item} className={detailTab===item?'selected':''} onClick={()=>setDetailTab(item)}>{item}</button>)}</nav>}
+            {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} · {detail.customer_mobile || 'Mobile not recorded'} · {detail.customer_email || 'Email not recorded'}</p>}
+            <form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>
+              {fields.map(([key,label,type,choices])=>{
+                const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
+                const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
+                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} /> : type==='select' ? <select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input name={key} type={type} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>;
+              })}
+              <button className="accent" disabled={busy}>Save {detailTabSection}</button>
+            </form>
+          </section>;
+        })()}
+        {detailTab === 'Queries' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">APPLICATION CLARIFICATIONS</span><h2>Internal queries</h2></div></div>
+          <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=event.currentTarget;const payload=Object.fromEntries(new FormData(form));setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);form.reset();await load();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
+            <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role"><option>PREOPS</option><option>CREDIT</option><option>PRESANCTION</option><option>SANCTION</option><option>POSTOPS</option><option>DISBURSEMENT</option><option>QC</option><option>SM</option><option>BM</option></select></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label><button className="accent" disabled={busy}>Raise query</button>
+          </form><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Query</th><th>Assigned role</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td>{item.subject}</td><td>{item.query_text}</td><td>{item.assigned_role}</td><td>{item.status}</td><td>{item.response_text||'—'}</td><td>{item.status==='OPEN'&&<button type="button" onClick={async()=>{const response_text=window.prompt('Enter query response');if(!response_text)return;try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text,close_query:true});await load();}catch(failure){setError(failure.message);}}}>Respond</button>}</td></tr>)}</tbody></table></div>
+        </section>}
+        {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{file.reviewed_at||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
+        {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{item.created_at}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
+        <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>Application evidence</h2></div><span className="status-pill">{documents.length} files</span></div>
+          <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
+            <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
+            <label>Sub-stage<select name="sub_stage" value={documentSubstage || (activeDocumentStage==='PSR'&&detailTab.startsWith('PSR')?detailTab:activeDocumentStage===detail.stage?detail.sub_stage:documentSubstages[0])} onChange={event=>setDocumentSubstage(event.target.value)}>{documentSubstages.map(value=><option key={value}>{value}</option>)}</select></label>
+            <label>Document category<select name="category" defaultValue={detailTab==='PSR Business'?'business_front_photo':detailTab==='PSR Residence'?'residence_front_photo':detailTab==='PSR Address'?'address_photo':detailTab==='Agreement'?'agreement':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document'].map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
+            <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
+          </form>
+          <div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{documents.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>
         </section>
           </div>
         </div>
@@ -338,10 +462,10 @@ function App() {
         {page === 'dashboard' && <div className="reference-dashboard">
           <section className="dashboard-toolbar" aria-label="Dashboard filters">
             <div className="dashboard-filters">
-              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">Select Product</option>{[...new Set(cases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>setBranch(Number(event.target.value))}>{session.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
-              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(cases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>setBranch(Number(event.target.value))}>{session.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
+              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All Products</option>{[...new Set(cases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(cases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <button className="accent" type="button" onClick={()=>setSearch('')}>Go</button>
             </div>
           </section>
@@ -361,12 +485,20 @@ function App() {
             <article className="dashboard-table-widget"><h2>▤&nbsp; Queries</h2><div className="table-scroll"><table><thead><tr><th>Query ID</th><th>Application</th><th>Raised By</th><th>Query</th><th>Raised At</th></tr></thead><tbody><tr><td colSpan="5" className="no-query">No query records available</td></tr></tbody></table></div></article>
           </section>
         </div>}
-        {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><h2>New application</h2><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
-          <div className="form-grid">
-            <label>Customer<select name="customer_id" required>{options.customers.map(item => <option value={item.id} key={item.id}>{item.full_name}</option>)}</select></label>
-            <label>Product<select name="product_version_id" required>{options.products.map(item => <option value={item.id} key={item.id}>{item.product_code} / {item.sub_product_code}</option>)}</select></label>
-            <label>Amount (₹)<input type="number" name="amount" min="1" step="0.01" required /></label>
-            <label>Tenure in months<input type="number" name="tenure_months" min="1" required /></label>
+        {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><div><h2>New LOS application</h2><small>Borrower, sourcing and loan request are captured together in this application.</small></div><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
+          <h3>Borrower details</h3><div className="form-grid">
+            <label>Full name<input name="borrower_name" minLength="2" maxLength="200" required /></label>
+            <label>Mobile number<input name="borrower_mobile" type="tel" maxLength="24" /></label>
+            <label>Email address<input name="borrower_email" type="email" maxLength="254" /></label>
+            <label>Borrower type<select name="customer_type"><option value="INDIVIDUAL">Individual</option><option value="BUSINESS">Business</option></select></label>
+          </div><h3>Loan request</h3><div className="form-grid">
+            <label>Product / sub-product<select name="product_version_id" value={selectedProduct} onChange={event=>setSelectedProduct(event.target.value)} required>{options.products.map(item => <option value={item.id} key={item.id}>{item.product_code} / {item.sub_product_code}</option>)}</select></label>
+            <label>Amount requested (₹)<input type="number" name="amount" min={productFormConfig.min_amount||1} max={productFormConfig.max_amount} step="0.01" required /></label>
+            <label>Tenure (months)<input type="number" name="tenure_months" min="1" max={productFormConfig.max_tenure_months} required /></label>
+            <label>Purpose<input name="purpose" maxLength="255" /></label>
+            <label>Visit latitude<input type="number" name="latitude" min="-90" max="90" step="0.000001" /></label>
+            <label>Visit longitude<input type="number" name="longitude" min="-180" max="180" step="0.000001" /></label>
+            {(productFormConfig.fields||[]).map(field=><label key={field.key}>{field.label}{field.type==='select'?<select name={'field:'+field.key}><option value="">Choose</option>{field.options.map(option=><option key={option}>{option}</option>)}</select>:<input name={'field:'+field.key} type={field.type==='number'?'number':'text'} />}</label>)}
           </div>
           <button className="accent" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</button>
         </form>}

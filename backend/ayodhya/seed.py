@@ -34,6 +34,9 @@ def seed():
             ("SANCTION001", "SANCTION", (1, 2), "sanction@example.test", "+910000000008"),
             ("PRESAN001", "PRESANCTION", (1, 2), "presanction@example.test", "+910000000007"),
             ("PREOPS001", "PREOPS", (1, 2), "preops@example.test", "+910000000003"),
+            ("POSTOPS001", "POSTOPS", (1, 2), "postops@example.test", "+910000000009"),
+            ("DISBURSEMENT001", "DISBURSEMENT", (1, 2), "disbursement@example.test", "+910000000010"),
+            ("QC001", "QC", (1, 2), "qc@example.test", "+910000000011"),
             ("SM002", "SM", (2,), "sm2@example.test", "+910000000004"),
             ("SUPER01", "SUPER_ADMIN", (1, 2), "super@example.test", "+910000000005"),
         ):
@@ -54,19 +57,50 @@ def seed():
         customers = table("customer", "customers")
         customer_ids = [
             find_or_add(db, customers, ("customer_code",), customer_code=f"DEMO{index:03}",
-                        full_name=name, created_at=now)["id"]
+                        full_name=name, mobile=f"+9190000000{index:02}",
+                        email=f"demo{index}@example.test", customer_type="INDIVIDUAL", created_at=now)["id"]
             for index, name in enumerate(("Demo Customer", "Demo Retail Applicant", "Demo Business Applicant"), 1)
         ]
     with database("los").begin() as db:
         products, cases, requirements, summary = (table("los", name) for name in (
             "product_versions", "application_details", "loan_requirement", "los_summary"
         ))
-        version_ids = [
-            find_or_add(db, products, ("product_code", "sub_product_code", "version"),
-                        product_code="LAP", sub_product_code=sub, version=1, published_at=now,
-                        configuration={"min_amount": 10000, "max_amount": 10000000, "max_tenure_months": 180})["id"]
-            for sub in ("STANDARD", "BALANCE_TRANSFER")
+        product_catalog = {
+            "LAP": ["STANDARD", "BALANCE_TRANSFER"],
+            "MICRO_LAP": ["STANDARD"],
+            "BUSINESS_LOAN": ["STANDARD"],
+            "PERSONAL_LOAN": ["STANDARD"],
+            "SECURED_OD": ["BULLET_SCHEME"],
+        }
+        common_fields = [
+            {"key": "employment_type", "label": "Employment type", "type": "select", "options": ["Salaried", "Self-employed", "Business owner"]},
+            {"key": "monthly_income", "label": "Monthly income (₹)", "type": "number"},
+            {"key": "loan_purpose", "label": "Loan purpose", "type": "text"},
         ]
+        product_fields = {
+            "LAP": [{"key": "property_type", "label": "Property type", "type": "text"}, {"key": "property_value", "label": "Estimated property value (₹)", "type": "number"}],
+            "MICRO_LAP": [{"key": "business_name", "label": "Business name", "type": "text"}, {"key": "property_type", "label": "Property type", "type": "text"}],
+            "BUSINESS_LOAN": [{"key": "business_name", "label": "Business name", "type": "text"}, {"key": "gstin", "label": "GSTIN (if applicable)", "type": "text"}],
+            "PERSONAL_LOAN": [{"key": "employer_name", "label": "Employer name", "type": "text"}, {"key": "salary_account_bank", "label": "Salary account bank", "type": "text"}],
+            "SECURED_OD": [{"key": "property_type", "label": "Security property type", "type": "text"}, {"key": "bullet_period_months", "label": "Bullet period (months)", "type": "number"}],
+        }
+        version_ids = {}
+        for product_code, sub_products in product_catalog.items():
+            for sub_product in sub_products:
+                configuration = {
+                    **({"min_amount": 10000, "max_amount": 10000000, "max_tenure_months": 180}
+                       if product_code == "LAP" else {}),
+                    "policy_limits_pending": product_code != "LAP",
+                    "fields": common_fields + product_fields.get(product_code, []),
+                }
+                version_ids[(product_code, sub_product)] = find_or_add(
+                    db, products, ("product_code", "sub_product_code", "version"),
+                    product_code=product_code, sub_product_code=sub_product, version=1,
+                    published_at=now, configuration=configuration,
+                )["id"]
+                db.execute(products.update().where(products.c.id == version_ids[(product_code, sub_product)]).values(
+                    configuration=configuration
+                ))
         for index, (branch, creator, source, stage) in enumerate((
             (1, "SM001", "SM001", "Sales"),
             (1, "BM001", "SM001", "Pre-Ops"),
@@ -82,7 +116,7 @@ def seed():
                                  sourced_by_user_id=employees[source][0], branch_id=branch,
                                  role_id=role_id, created_at=created)
             find_or_add(db, requirements, ("application_id",), application_id=record["id"],
-                        product_version_id=version_ids[index % len(version_ids)],
+                        product_version_id=version_ids[("LAP", ("STANDARD", "BALANCE_TRANSFER")[index % 2])],
                         requested_amount=200000 + index * 75000, tenure_months=24, product_fields={})
             sales = stage == "Sales"
             find_or_add(db, summary, ("application_id",), application_id=record["id"], stage=stage,

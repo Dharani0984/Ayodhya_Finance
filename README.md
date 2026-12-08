@@ -27,12 +27,15 @@ CUSTOMER_DATABASE_URL respectively. All three use the same migration dependencie
 - `backend/` contains FastAPI services and their MySQL migrations.
 - `frontend/` is the location for the React JS application.
 
-## Run the first LAP flow locally
+## Run the LOS workflow locally
 
 Provision three MySQL 8 databases, copy backend/.env.example to backend/.env,
 and enter your local database credentials and a SESSION_SECRET of at least 32
 random bytes. Set DEMO_EMPLOYEE_PASSWORD to a local-only password of at least
 12 characters. The API, migrations and seed load these values from backend/.env.
+URL-encode reserved characters in a MySQL password when placing it in a database
+URL (`@` becomes `%40`, for example), or SQLAlchemy will parse part of it as the
+host name.
 
 From the repository root:
 
@@ -46,7 +49,7 @@ python -m ayodhya.seed
 python -m uvicorn ayodhya.api:app --reload
 ```
 
-The seed can be rerun on the same local databases to fill missing sample rows. Existing records and employee passwords are preserved. Set RESET_DEMO_PASSWORDS=1 in backend/.env only when you want to reset demo employee passwords. In a separate terminal:
+The seed can be rerun on the same local databases to fill missing sample rows and refresh the sample product field definitions. Existing employee passwords are preserved. Set RESET_DEMO_PASSWORDS=1 in backend/.env only when you want to reset demo employee passwords. In a separate terminal:
 
 ```sh
 cd frontend
@@ -59,8 +62,13 @@ Open the Vite URL and sign in with employee code `SM001`, email
 LAP draft, open its application ID in a new tab and submit it to Pre-Ops.
 Refresh the register to see the application in the Pre-Ops count.
 
-The initial API runs in one FastAPI process and uses separate Identity,
-Customer and LOS databases. The sample user and product are local-only.
+The current API runs in one FastAPI process and uses separate Identity, Customer
+and LOS databases. CIBIL and bank statement analysis are shown as provider-ready
+sections; no bureau score, bank analysis or third-party response is fabricated.
+Provider endpoints and credentials must be configured when Ayodhya supplies them.
+Uploaded PSR photos and loan documents are saved under backend/storage by default;
+set DOCUMENT_STORAGE_PATH to move that folder. Keep it outside source control and
+back it up using the organization's approved storage policy.
 
 ### Sample employees
 
@@ -73,14 +81,26 @@ New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
 | BM001 | Branch Manager | 1, 2 |
 | PREOPS001 | Pre-Ops | 1, 2 |
 | SM002 | Sales Manager | 2 |
+| CREDIT001 | Credit | 1, 2 |
+| PRESAN001 | Pre-Sanction | 1, 2 |
+| SANCTION001 | Sanction | 1, 2 |
+| POSTOPS001 | Post-Ops | 1, 2 |
+| DISBURSEMENT001 | Disbursement | 1, 2 |
+| QC001 | Quality Check | 1, 2 |
 
-The seed adds three customers, two LAP sub-products and five sample cases.
-Run it against local development databases.
+The seed adds synthetic customer and application records, LAP Standard and
+Balance Transfer products, plus configurable starter records for Micro LAP,
+Business Loan, Personal Loan and Secured OD Bullet Scheme. Confirm real product
+names, sub-products and policy limits with the business before using those starter
+configurations operationally.
 
 Open Employee access as SUPER01 to assign or revoke existing employees' branch
 roles and view the audit log. Sign in again as the employee to reload their
 assigned branches. APIs enforce branch access separately on every request.
 
 Sign in as PREOPS001 and open a submitted case. Enter review remarks and send
-it to Credit. The application records the transition and elapsed stage time.
-Provider checks and sanction approval remain separate stages of implementation.
+it to Credit. Credit, Pre-Sanction and Sanction roles record their respective
+decisions. Post-Ops, Disbursement and QC roles can complete downstream actions.
+The application records transitions and elapsed stage time. Each uploaded file
+is linked to a workflow stage and sub-stage and can be verified by the assigned
+stage role.

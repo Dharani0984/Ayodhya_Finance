@@ -1,7 +1,10 @@
 import hashlib
 import hmac
+import json
 import os
 import secrets
+import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -10,7 +13,8 @@ from functools import lru_cache
 from typing import Annotated
 
 import jwt
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
+from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import MetaData, Table, create_engine, select
 from sqlalchemy.exc import IntegrityError
@@ -49,11 +53,17 @@ class Login(BaseModel):
 
 
 class CaseInput(BaseModel):
-    customer_id: int = Field(gt=0)
+    customer_id: int | None = Field(default=None, gt=0)
+    borrower_name: str | None = Field(default=None, min_length=2, max_length=200)
+    borrower_mobile: str | None = Field(default=None, max_length=24)
+    borrower_email: str | None = Field(default=None, max_length=254)
+    customer_type: str = Field(default="INDIVIDUAL", pattern="^(INDIVIDUAL|BUSINESS)$")
     product_version_id: int = Field(gt=0)
     sourced_by_user_id: int | None = Field(default=None, gt=0)
     amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
     tenure_months: int = Field(gt=0)
+    purpose: str | None = Field(default=None, max_length=255)
+    product_fields: dict[str, object] = Field(default_factory=dict)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90, decimal_places=6)
     longitude: Decimal | None = Field(default=None, ge=-180, le=180, decimal_places=6)
 
@@ -91,6 +101,7 @@ def login(data: Login, response: Response):
     access = identify(user["id"])
     return {
         "employee_code": user["employee_code"],
+        "stage_roles": [[row["branch_id"], row["code"]] for row in access],
         "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
         "branches": sorted({row["branch_id"] for row in access}),
         "access_admin": any(row["code"] == "SUPER_ADMIN" for row in access),
@@ -203,7 +214,9 @@ def case_query():
         summary, cases.c.id == summary.c.application_id
     ).join(products, requirements.c.product_version_id == products.c.id)
     return select(cases, requirements.c.requested_amount, requirements.c.tenure_months,
-                  products.c.product_code, products.c.sub_product_code, summary.c.stage,
+                  requirements.c.purpose, requirements.c.product_fields,
+                  products.c.product_code, products.c.sub_product_code, products.c.configuration,
+                  summary.c.stage,
                   summary.c.status, summary.c.sub_stage, summary.c.stage_entered_at).select_from(source), cases
 
 
@@ -213,10 +226,16 @@ def include_customer_names(rows):
     customers = table("customer", "customers")
     customer_ids = {row["customer_id"] for row in rows}
     with database("customer").connect() as connection:
-        names = dict(connection.execute(
-            select(customers.c.id, customers.c.full_name).where(customers.c.id.in_(customer_ids))
-        ).all())
-    return [dict(row) | {"customer_name": names.get(row["customer_id"], "—")} for row in rows]
+        customer_rows = connection.execute(select(
+            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type
+        ).where(customers.c.id.in_(customer_ids))).mappings().all()
+    profiles = {row["id"]: row for row in customer_rows}
+    return [dict(row) | {
+        "customer_name": profiles.get(row["customer_id"], {}).get("full_name", "—"),
+        "customer_mobile": profiles.get(row["customer_id"], {}).get("mobile"),
+        "customer_email": profiles.get(row["customer_id"], {}).get("email"),
+        "customer_type": profiles.get(row["customer_id"], {}).get("customer_type", "INDIVIDUAL"),
+    } for row in rows]
 
 
 @app.get("/api/branches/{branch}/cases")
@@ -244,13 +263,10 @@ def case_detail(branch: int, number: str, user: Actor):
 @app.get("/api/branches/{branch}/entry-options")
 def entry_options(branch: int, user: Actor):
     branch_access(user, branch, {"SM", "BM"})
-    customers = table("customer", "customers")
     products = table("los", "product_versions")
-    with database("customer").connect() as connection:
-        options = connection.execute(select(customers)).mappings().all()
     with database("los").connect() as connection:
         versions = connection.execute(select(products).where(products.c.published_at.is_not(None))).mappings().all()
-    return {"customers": options, "products": versions}
+    return {"products": versions}
 
 
 @app.post("/api/branches/{branch}/cases", status_code=201)
@@ -263,42 +279,389 @@ def create_case(branch: int, data: CaseInput, user: Actor):
         branch_access(source, branch, {"SM"})
     if (data.latitude is None) != (data.longitude is None):
         raise HTTPException(422, "Provide both coordinates")
+    if data.customer_id is None and not data.borrower_name:
+        raise HTTPException(422, "Enter a borrower name or select an existing customer")
     customers = table("customer", "customers")
-    with database("customer").connect() as connection:
-        if not connection.execute(select(customers.c.id).where(customers.c.id == data.customer_id)).scalar():
-            raise HTTPException(422, "Customer does not exist")
+    customer_id = data.customer_id
+    created_customer = False
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if customer_id is not None:
+        with database("customer").connect() as connection:
+            if not connection.execute(select(customers.c.id).where(customers.c.id == customer_id)).scalar():
+                raise HTTPException(422, "Customer does not exist")
+    else:
+        name = data.borrower_name.strip()
+        if len(name) < 2:
+            raise HTTPException(422, "Enter the borrower's full name")
+        with database("customer").begin() as connection:
+            existing = None
+            if data.borrower_mobile:
+                existing = connection.execute(select(customers).where(
+                    customers.c.mobile == data.borrower_mobile.strip()
+                )).mappings().one_or_none()
+            if existing:
+                customer_id = existing["id"]
+            else:
+                inserted_customer = connection.execute(customers.insert().values(
+                    customer_code="CUS-" + secrets.token_hex(6).upper(), full_name=name,
+                    mobile=data.borrower_mobile.strip() if data.borrower_mobile else None,
+                    email=data.borrower_email.strip().lower() if data.borrower_email else None,
+                    customer_type=data.customer_type, created_at=now,
+                ))
+                customer_id = inserted_customer.inserted_primary_key[0]
+                created_customer = True
     cases, requirements, summary, products = (table("los", name) for name in (
         "application_details", "loan_requirement", "los_summary", "product_versions"
     ))
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     number = "APP-" + secrets.token_hex(8).upper()
-    with database("los").begin() as connection:
-        product = connection.execute(select(products).where(
-            products.c.id == data.product_version_id, products.c.published_at.is_not(None)
-        )).mappings().one_or_none()
-        if product is None:
-            raise HTTPException(422, "Product version is unavailable")
-        limits = product["configuration"]
-        if not Decimal(str(limits.get("min_amount", 0))) <= data.amount <= Decimal(str(limits.get("max_amount", data.amount))):
-            raise HTTPException(422, "Amount is outside product limits")
-        if data.tenure_months > limits.get("max_tenure_months", data.tenure_months):
-            raise HTTPException(422, "Tenure is outside product limits")
-        inserted = connection.execute(cases.insert().values(
-            application_number=number, customer_id=data.customer_id, user_id=user,
-            sourced_by_user_id=source, branch_id=branch, role_id=assignment["role_id"],
-            latitude=data.latitude, longitude=data.longitude,
-            location_captured_at=now if data.latitude is not None else None, created_at=now,
-        ))
-        key = inserted.inserted_primary_key[0]
-        connection.execute(requirements.insert().values(
-            application_id=key, product_version_id=data.product_version_id, requested_amount=data.amount,
-            tenure_months=data.tenure_months, product_fields={},
-        ))
-        connection.execute(summary.insert().values(
-            application_id=key, stage="Sales", sub_stage="Application Entry",
-            status="Draft", assignee_user_id=user, stage_entered_at=now,
-        ))
+    try:
+        with database("los").begin() as connection:
+            product = connection.execute(select(products).where(
+                products.c.id == data.product_version_id, products.c.published_at.is_not(None)
+            )).mappings().one_or_none()
+            if product is None:
+                raise HTTPException(422, "Product version is unavailable")
+            limits = product["configuration"] or {}
+            if not Decimal(str(limits.get("min_amount", 0))) <= data.amount <= Decimal(str(limits.get("max_amount", data.amount))):
+                raise HTTPException(422, "Amount is outside product limits")
+            if data.tenure_months > limits.get("max_tenure_months", data.tenure_months):
+                raise HTTPException(422, "Tenure is outside product limits")
+            allowed_fields = {item["key"] for item in limits.get("fields", []) if isinstance(item, dict) and item.get("key")}
+            unknown_fields = set(data.product_fields) - allowed_fields
+            if unknown_fields:
+                raise HTTPException(422, "Unknown product fields: " + ", ".join(sorted(unknown_fields)))
+            inserted = connection.execute(cases.insert().values(
+                application_number=number, customer_id=customer_id, user_id=user,
+                sourced_by_user_id=source, branch_id=branch, role_id=assignment["role_id"],
+                latitude=data.latitude, longitude=data.longitude,
+                location_captured_at=now if data.latitude is not None else None, created_at=now,
+            ))
+            key = inserted.inserted_primary_key[0]
+            connection.execute(requirements.insert().values(
+                application_id=key, product_version_id=data.product_version_id, requested_amount=data.amount,
+                tenure_months=data.tenure_months, purpose=data.purpose,
+                product_fields=data.product_fields,
+            ))
+            connection.execute(summary.insert().values(
+                application_id=key, stage="Sales", sub_stage="Application Entry",
+                status="Draft", assignee_user_id=user, stage_entered_at=now,
+            ))
+    except Exception:
+        if created_customer:
+            with database("customer").begin() as connection:
+                connection.execute(customers.delete().where(customers.c.id == customer_id))
+        raise
     return {"application_number": number}
+
+
+SECTION_ROLES = {
+    "borrower": {"SM", "BM"}, "loan_details": {"SM", "BM"},
+    "product_details": {"SM", "BM", "CREDIT"}, "guarantor": {"SM", "BM", "PREOPS"},
+    "psr_business": {"SM", "BM", "PREOPS"}, "psr_residence": {"SM", "BM", "PREOPS"},
+    "psr_address": {"SM", "BM", "PREOPS"}, "bank_summary": {"CREDIT", "PRESANCTION"},
+    "bureau": {"CREDIT", "PRESANCTION"}, "deviation": {"CREDIT", "PRESANCTION"},
+    "agreement": {"POSTOPS"}, "disbursement": {"DISBURSEMENT"}, "qc": {"QC"},
+}
+
+
+def require_section_role(user, branch, section_code):
+    allowed = SECTION_ROLES.get(section_code)
+    if allowed is None:
+        raise HTTPException(404, "Unknown application section")
+    branch_access(user, branch, allowed)
+
+
+class ApplicationSectionInput(BaseModel):
+    payload: dict[str, object]
+    completion_status: str = Field(default="DRAFT", pattern="^(DRAFT|COMPLETE)$")
+
+
+@app.get("/api/branches/{branch}/cases/{number}/sections")
+def list_application_sections(branch: int, number: str, user: Actor):
+    record = case_detail(branch, number, user)
+    sections = table("los", "application_sections")
+    with database("los").connect() as connection:
+        return connection.execute(select(sections).where(
+            sections.c.application_id == record["id"]
+        ).order_by(sections.c.section_code)).mappings().all()
+
+
+@app.put("/api/branches/{branch}/cases/{number}/sections/{section_code}")
+def save_application_section(branch: int, number: str, section_code: str,
+                             data: ApplicationSectionInput, user: Actor):
+    record = case_detail(branch, number, user)
+    require_section_role(user, branch, section_code)
+    if section_code in {"borrower", "loan_details"} and (record["stage"] != "Sales" or record["status"] != "Draft"):
+        raise HTTPException(409, "Borrower and loan request edits are available only while the Sales application is a draft")
+    if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
+        raise HTTPException(413, "Application section data exceeds 200 KB")
+    if section_code == "product_details":
+        configured_fields = {item["key"] for item in (record.get("configuration") or {}).get("fields", [])
+                             if isinstance(item, dict) and item.get("key")}
+        unknown = set(data.payload) - configured_fields
+        if unknown:
+            raise HTTPException(422, "Unknown configured product fields: " + ", ".join(sorted(unknown)))
+    sections = table("los", "application_sections")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with database("los").begin() as connection:
+        current = connection.execute(select(sections).where(
+            sections.c.application_id == record["id"], sections.c.section_code == section_code
+        )).mappings().one_or_none()
+        values = {"payload": data.payload, "completion_status": data.completion_status,
+                  "updated_by": user, "updated_at": now}
+        if current:
+            connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
+        else:
+            connection.execute(sections.insert().values(
+                application_id=record["id"], section_code=section_code, **values
+            ))
+        saved = connection.execute(select(sections).where(
+            sections.c.application_id == record["id"], sections.c.section_code == section_code
+        )).mappings().one()
+    if section_code == "borrower":
+        customers = table("customer", "customers")
+        profile = data.payload
+        name = str(profile.get("full_name", record["customer_name"])).strip()
+        mobile = str(profile.get("mobile", record.get("customer_mobile") or "")).strip() or None
+        email = str(profile.get("email", record.get("customer_email") or "")).strip().lower() or None
+        if len(name) < 2:
+            raise HTTPException(422, "Borrower full name is required")
+        customer_type = str(profile.get("customer_type", record.get("customer_type") or "INDIVIDUAL"))
+        if customer_type not in {"INDIVIDUAL", "BUSINESS"}:
+            raise HTTPException(422, "Customer type must be INDIVIDUAL or BUSINESS")
+        with database("customer").begin() as connection:
+            connection.execute(customers.update().where(customers.c.id == record["customer_id"]).values(
+                full_name=name, mobile=mobile, email=email,
+                customer_type=customer_type,
+            ))
+    elif section_code == "product_details":
+        requirements = table("los", "loan_requirement")
+        with database("los").begin() as connection:
+            existing = connection.execute(select(requirements.c.product_fields).where(
+                requirements.c.application_id == record["id"]
+            )).scalar_one() or {}
+            connection.execute(requirements.update().where(
+                requirements.c.application_id == record["id"]
+            ).values(product_fields={**existing, **data.payload}))
+    elif section_code == "loan_details":
+        requirements = table("los", "loan_requirement")
+        amount = Decimal(str(data.payload.get("requested_amount", record["requested_amount"])))
+        tenure = int(data.payload.get("tenure_months", record["tenure_months"]))
+        configuration = record.get("configuration") or {}
+        if amount <= 0 or amount < Decimal(str(configuration.get("min_amount", 0))) or amount > Decimal(str(configuration.get("max_amount", amount))):
+            raise HTTPException(422, "Requested amount is outside configured product limits")
+        if tenure <= 0 or tenure > int(configuration.get("max_tenure_months", tenure)):
+            raise HTTPException(422, "Tenure is outside configured product limits")
+        with database("los").begin() as connection:
+            connection.execute(requirements.update().where(
+                requirements.c.application_id == record["id"]
+            ).values(requested_amount=amount, tenure_months=tenure,
+                     purpose=str(data.payload.get("purpose", "")).strip() or None))
+    return saved
+
+
+MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
+ALLOWED_DOCUMENT_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+DOCUMENT_SUBSTAGES = {
+    "Sales": {"Lead Registration", "Application Entry", "PSR Upload", "Sales Submission"},
+    "Pre-Ops": {"KYC Verification", "Document Scrutiny", "Query Clearance"},
+    "Credit": {"Credit Allocation", "Credit Appraisal", "Deviation Review", "Credit Recommendation"},
+    "Pre-Sanction": {"Conditions Review", "Pre-Sanction Credit"},
+    "Sanction": {"Sanction Decision", "Generate Sanction Order"},
+    "Post-Ops": {"Agreement and KFS Verification", "eSign", "Pre-disbursement Clearance"},
+    "Disbursement": {"Disbursement Request", "Disbursement Approval", "Disbursement"},
+    "QC": {"Quality Check", "Completed", "Rework"},
+    "PSR": {"PSR Business", "PSR Residence", "PSR Address"},
+    "Guarantor": {"Guarantor"},
+}
+
+
+def document_storage_root():
+    return Path(os.environ.get("DOCUMENT_STORAGE_PATH", Path(__file__).resolve().parents[1] / "storage")).expanduser().resolve()
+
+
+@app.get("/api/branches/{branch}/cases/{number}/documents")
+def list_application_documents(branch: int, number: str, user: Actor):
+    record = case_detail(branch, number, user)
+    documents = table("los", "application_documents")
+    with database("los").connect() as connection:
+        return connection.execute(select(documents).where(
+            documents.c.application_id == record["id"]
+        ).order_by(documents.c.uploaded_at.desc())).mappings().all()
+
+
+@app.post("/api/branches/{branch}/cases/{number}/documents", status_code=201)
+async def upload_application_document(branch: int, number: str, user: Actor,
+                                      category: str = Form(...), stage: str = Form(...),
+                                      sub_stage: str = Form(...),
+                                      file: UploadFile = File(...)):
+    record = case_detail(branch, number, user)
+    if stage not in {"Sales", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursement", "QC", "PSR", "Guarantor"}:
+        raise HTTPException(422, "Unknown document stage")
+    if sub_stage not in DOCUMENT_SUBSTAGES[stage]:
+        raise HTTPException(422, "Sub-stage does not belong to the selected stage")
+    require_section_role(user, branch, "psr_business" if stage == "PSR" else "guarantor" if stage == "Guarantor" else {
+        "Sales": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
+        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursement": "disbursement", "QC": "qc"
+    }.get(stage, "borrower"))
+    category = category.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{2,64}", category):
+        raise HTTPException(422, "Document category format is invalid")
+    mime_type = (file.content_type or "").lower()
+    if mime_type not in ALLOWED_DOCUMENT_TYPES:
+        raise HTTPException(415, "Only PDF, JPG, PNG and WEBP files are accepted")
+    safe_name = Path(file.filename or "upload").name[:255]
+    extension = Path(safe_name).suffix.lower()
+    storage_key = f"{record['id']}/{uuid.uuid4().hex}{extension}"
+    root = document_storage_root()
+    target = (root / storage_key).resolve()
+    if root not in target.parents:
+        raise HTTPException(400, "Invalid storage path")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with target.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_DOCUMENT_BYTES:
+                    raise HTTPException(413, "Maximum file size is 15 MB")
+                digest.update(chunk)
+                output.write(chunk)
+        if size == 0:
+            raise HTTPException(422, "The uploaded file is empty")
+        with target.open("rb") as uploaded:
+            signature = uploaded.read(16)
+        valid_signature = (
+            (mime_type == "application/pdf" and signature.startswith(b"%PDF-")) or
+            (mime_type == "image/jpeg" and signature.startswith(b"\xff\xd8\xff")) or
+            (mime_type == "image/png" and signature.startswith(b"\x89PNG\r\n\x1a\n")) or
+            (mime_type == "image/webp" and signature.startswith(b"RIFF") and signature[8:12] == b"WEBP")
+        )
+        if not valid_signature:
+            raise HTTPException(415, "File content does not match the selected document type")
+        documents = table("los", "application_documents")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with database("los").begin() as connection:
+            inserted = connection.execute(documents.insert().values(
+                application_id=record["id"], stage=stage, sub_stage=sub_stage, category=category, file_name=safe_name,
+                storage_key=storage_key, mime_type=mime_type, size_bytes=size, sha256=digest.hexdigest(),
+                review_status="PENDING", uploaded_by=user, uploaded_at=now,
+            ))
+            doc_id = inserted.inserted_primary_key[0]
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+    with database("los").connect() as connection:
+        return connection.execute(select(documents).where(documents.c.id == doc_id)).mappings().one()
+
+
+@app.get("/api/branches/{branch}/cases/{number}/documents/{document_id}/download")
+def download_application_document(branch: int, number: str, document_id: int, user: Actor):
+    record = case_detail(branch, number, user)
+    documents = table("los", "application_documents")
+    with database("los").connect() as connection:
+        doc = connection.execute(select(documents).where(
+            documents.c.id == document_id, documents.c.application_id == record["id"]
+        )).mappings().one_or_none()
+    if doc is None:
+        raise HTTPException(404, "Document not found")
+    root = document_storage_root()
+    path = (root / doc["storage_key"]).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(404, "Stored document is missing")
+    return FileResponse(path, media_type=doc["mime_type"], filename=doc["file_name"],
+                        content_disposition_type="inline", headers={"X-Content-Type-Options": "nosniff"})
+
+
+class DocumentReviewInput(BaseModel):
+    review_status: str = Field(pattern="^(VERIFIED|REJECTED)$")
+    remarks: str | None = Field(default=None, max_length=500)
+
+
+@app.patch("/api/branches/{branch}/cases/{number}/documents/{document_id}")
+def review_application_document(branch: int, number: str, document_id: int,
+                               data: DocumentReviewInput, user: Actor):
+    record = case_detail(branch, number, user)
+    documents = table("los", "application_documents")
+    with database("los").begin() as connection:
+        doc = connection.execute(select(documents).where(
+            documents.c.id == document_id, documents.c.application_id == record["id"]
+        )).mappings().one_or_none()
+        if doc is None:
+            raise HTTPException(404, "Document not found")
+        role_section = {"Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
+                        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursement": "disbursement", "QC": "qc"}.get(doc["stage"], "guarantor")
+        require_section_role(user, branch, role_section)
+        connection.execute(documents.update().where(documents.c.id == document_id).values(
+            review_status=data.review_status, reviewed_by=user,
+            reviewed_at=datetime.now(timezone.utc).replace(tzinfo=None), review_remarks=data.remarks,
+        ))
+    return {"review_status": data.review_status}
+
+
+class ApplicationQueryInput(BaseModel):
+    subject: str = Field(min_length=2, max_length=160)
+    query_text: str = Field(min_length=2, max_length=2000)
+    assigned_role: str = Field(pattern="^(SM|BM|PREOPS|CREDIT|PRESANCTION|SANCTION|POSTOPS|DISBURSEMENT|QC)$")
+
+
+@app.get("/api/branches/{branch}/cases/{number}/queries")
+def list_application_queries(branch: int, number: str, user: Actor):
+    record = case_detail(branch, number, user)
+    queries = table("los", "application_queries")
+    with database("los").connect() as connection:
+        return connection.execute(select(queries).where(
+            queries.c.application_id == record["id"]
+        ).order_by(queries.c.id.desc())).mappings().all()
+
+
+@app.post("/api/branches/{branch}/cases/{number}/queries", status_code=201)
+def raise_application_query(branch: int, number: str, data: ApplicationQueryInput, user: Actor):
+    record = case_detail(branch, number, user)
+    branch_access(user, branch)
+    assignments, role_table = table("identity", "user_branch_roles"), table("identity", "roles")
+    with database("identity").connect() as connection:
+        available = connection.scalar(select(role_table.c.code).select_from(
+            assignments.join(role_table, assignments.c.role_id == role_table.c.id)
+        ).where(assignments.c.branch_id == branch, role_table.c.code == data.assigned_role))
+    if not available:
+        raise HTTPException(422, "Assigned role is unavailable")
+    queries = table("los", "application_queries")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with database("los").begin() as connection:
+        result = connection.execute(queries.insert().values(
+            application_id=record["id"], subject=data.subject.strip(), query_text=data.query_text.strip(),
+            raised_by=user, assigned_role=data.assigned_role, status="OPEN", created_at=now, updated_at=now,
+        ))
+        return connection.execute(select(queries).where(queries.c.id == result.inserted_primary_key[0])).mappings().one()
+
+
+class ApplicationQueryResponse(BaseModel):
+    response_text: str = Field(min_length=2, max_length=2000)
+    close_query: bool = True
+
+
+@app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/respond")
+def respond_application_query(branch: int, number: str, query_id: int,
+                              data: ApplicationQueryResponse, user: Actor):
+    record = case_detail(branch, number, user)
+    queries = table("los", "application_queries")
+    with database("los").begin() as connection:
+        query = connection.execute(select(queries).where(
+            queries.c.id == query_id, queries.c.application_id == record["id"]
+        )).mappings().one_or_none()
+        if query is None:
+            raise HTTPException(404, "Query not found")
+        branch_access(user, branch, {query["assigned_role"], "BM", "SUPER_ADMIN"})
+        connection.execute(queries.update().where(queries.c.id == query_id).values(
+            response_text=data.response_text.strip(), responded_by=user,
+            status="CLOSED" if data.close_query else "OPEN",
+            updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        ))
+    return {"status": "CLOSED" if data.close_query else "OPEN"}
 
 
 @app.post("/api/branches/{branch}/cases/{number}/submit")
@@ -383,6 +746,13 @@ class SanctionInput(BaseModel):
     tenure_months: int | None = Field(default=None, gt=0, le=600)
 
 
+class WorkflowActionInput(BaseModel):
+    remarks: str = Field(min_length=2, max_length=500)
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
+    reference: str | None = Field(default=None, max_length=100)
+    confirmed: bool = False
+
+
 @app.post("/api/branches/{branch}/cases/{number}/sanction-decision")
 def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor):
     branch_access(user, branch, {"SANCTION"})
@@ -400,9 +770,12 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
         if data.sanctioned_amount > record["requested_amount"]:
             raise HTTPException(422, "Sanctioned amount cannot exceed the requested amount")
         with database("los").begin() as connection:
+            existing = connection.execute(select(requirement.c.product_fields).where(
+                requirement.c.application_id == record["id"]
+            )).scalar_one() or {}
             connection.execute(requirement.update().where(
                 requirement.c.application_id == record["id"]
-            ).values(product_fields={
+            ).values(product_fields={**existing,
                 "sanctioned_amount": str(data.sanctioned_amount),
                 "annual_interest_rate": str(data.annual_interest_rate),
                 "sanctioned_tenure_months": data.tenure_months,
@@ -413,3 +786,90 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
         move_case(record, user, "Sanction", "Awaiting Decision", "Sanction",
                   "Decision declined", "Declined", remarks)
     return {"decision": data.decision}
+
+
+@app.post("/api/branches/{branch}/cases/{number}/workflow-action")
+def application_workflow_action(branch: int, number: str, data: WorkflowActionInput,
+                                action: str, user: Actor):
+    record = case_detail(branch, number, user)
+    roles = {"postops_complete": "POSTOPS", "disburse": "DISBURSEMENT",
+             "qc_complete": "QC", "qc_rework": "QC"}
+    role = roles.get(action)
+    if role is None:
+        raise HTTPException(422, "Unknown workflow action")
+    branch_access(user, branch, {role})
+    remarks = data.remarks.strip()
+    if len(remarks) < 2:
+        raise HTTPException(422, "Enter action remarks")
+
+    sections, documents, requirement = (table("los", name) for name in (
+        "application_sections", "application_documents", "loan_requirement"
+    ))
+    with database("los").connect() as connection:
+        saved_sections = {row["section_code"]: row for row in connection.execute(
+            select(sections).where(sections.c.application_id == record["id"])
+        ).mappings().all()}
+        verified_documents = connection.execute(select(documents.c.category).where(
+            documents.c.application_id == record["id"],
+            documents.c.review_status == "VERIFIED",
+        )).scalars().all()
+        loan = connection.execute(select(requirement).where(
+            requirement.c.application_id == record["id"]
+        )).mappings().one()
+    product_fields = loan["product_fields"] or {}
+    sanctioned_amount = Decimal(str(product_fields.get("sanctioned_amount", record["requested_amount"])))
+
+    if action == "postops_complete":
+        if record["stage"] != "Post-Ops" or record["status"] != "Approved":
+            raise HTTPException(409, "Application is not ready for Post-Ops clearance")
+        agreement = saved_sections.get("agreement")
+        if not agreement or agreement["completion_status"] != "COMPLETE":
+            raise HTTPException(409, "Complete the agreement and KFS checklist first")
+        if not {"agreement", "kfs"}.issubset(set(verified_documents)):
+            raise HTTPException(409, "Upload and verify the agreement and KFS documents")
+        if not data.confirmed:
+            raise HTTPException(409, "Confirm that customer eSign or the approved manual signing evidence is verified")
+        move_case(record, user, "Post-Ops", "Approved", "Disbursement", "Disbursement Request",
+                  "Ready for Disbursement", remarks)
+        return {"stage": "Disbursement", "status": "Ready for Disbursement"}
+
+    if action == "disburse":
+        if record["stage"] != "Disbursement" or record["status"] != "Ready for Disbursement":
+            raise HTTPException(409, "Application is not ready for disbursement")
+        if data.amount is None or not data.reference or not data.reference.strip():
+            raise HTTPException(422, "Enter the disbursed amount and transaction reference")
+        if data.amount > sanctioned_amount:
+            raise HTTPException(422, "Disbursed amount cannot exceed the sanctioned amount")
+        disbursement = saved_sections.get("disbursement", {})
+        payload = dict(disbursement.get("payload", {}))
+        payload.update({"amount": str(data.amount), "reference": data.reference.strip(), "remarks": remarks,
+                        "recorded_by": user, "recorded_at": datetime.now(timezone.utc).isoformat()})
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with database("los").begin() as connection:
+            current = saved_sections.get("disbursement")
+            values = {"payload": payload, "completion_status": "COMPLETE", "updated_by": user, "updated_at": now}
+            if current:
+                connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
+            else:
+                connection.execute(sections.insert().values(application_id=record["id"],
+                    section_code="disbursement", **values))
+        move_case(record, user, "Disbursement", "Ready for Disbursement", "QC", "Quality Check",
+                  "Disbursed", remarks)
+        return {"stage": "QC", "status": "Disbursed"}
+
+    if action == "qc_complete":
+        if record["stage"] != "QC" or record["status"] != "Disbursed":
+            raise HTTPException(409, "Only a disbursed application can pass QC")
+        if not {"agreement", "kfs"}.issubset(set(verified_documents)):
+            raise HTTPException(409, "Agreement and KFS documents must be verified before QC")
+        qc = saved_sections.get("qc")
+        if not qc or qc["completion_status"] != "COMPLETE":
+            raise HTTPException(409, "Complete the QC checklist before passing the application")
+        move_case(record, user, "QC", "Disbursed", "QC", "Completed", "Completed", remarks)
+        return {"stage": "QC", "status": "Completed"}
+
+    if record["stage"] != "QC" or record["status"] != "Disbursed":
+        raise HTTPException(409, "Only a disbursed application can be returned from QC")
+    move_case(record, user, "QC", "Disbursed", "Post-Ops", "Pre-disbursement Clearance",
+              "Rework Required", remarks)
+    return {"stage": "Post-Ops", "status": "Rework Required"}
