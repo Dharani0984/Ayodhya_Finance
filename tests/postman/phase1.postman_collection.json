@@ -1,6 +1,6 @@
 {
   "info": {"name": "Ayodhya Finance Phase 1", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-  "variable": [{"key": "baseUrl", "value": "http://localhost:8000/api"}, {"key": "policyId", "value": "1"}, {"key": "branchId", "value": "1"}],
+  "variable": [{"key": "baseUrl", "value": "http://localhost:8000/api"}, {"key": "policyId", "value": "1"}, {"key": "branchId", "value": "1"}, {"key": "roleId", "value": "1"}, {"key": "employeeId", "value": "1"}, {"key": "batchId", "value": "00000000-0000-0000-0000-000000000000"}],
   "item": [
     {"name": "Auth", "item": [
       {"name": "Login", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"identifier\":\"SUPER01\",\"password\":\"{{demoPassword}}\"}"}, "url": "{{baseUrl}}/login"}},
@@ -8,7 +8,18 @@
     ]},
     {"name": "Org", "item": [
       {"name": "Branches", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches"}},
-      {"name": "Branch SM/BM selectors", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches/{{branchId}}/source-users"}}
+      {"name": "Branch SM/BM selectors", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches/{{branchId}}/source-users"}},
+      {"name": "Create branch", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"branch_code\":\"BR003\",\"name\":\"Branch 3\",\"region\":\"South\",\"cluster\":\"Central\",\"effective_from\":\"2026-12-09\",\"status\":\"active\"}"}, "url": "{{baseUrl}}/org/branches"}},
+      {"name": "List roles and permissions", "request": {"method": "GET", "url": "{{baseUrl}}/org/roles"}},
+      {"name": "Create role", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"code\":\"LEGAL\",\"display_name\":\"Legal\",\"description\":\"Legal review\",\"status\":\"active\"}"}, "url": "{{baseUrl}}/org/roles"}},
+      {"name": "Update role permission matrix", "request": {"method": "PUT", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"permissions\":{\"org.branch.read\":true,\"org.employee.read\":true,\"org.employee.manage\":false}}"}, "url": "{{baseUrl}}/org/roles/{{roleId}}/permissions"}},
+      {"name": "List employees", "request": {"method": "GET", "url": "{{baseUrl}}/org/employees"}},
+      {"name": "Create employee", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"emp_code\":\"EMP003\",\"name\":\"Sample Employee\",\"mobile\":\"+919876543210\",\"email\":\"employee@example.test\",\"role\":\"SM\",\"branch_id\":{{branchId}},\"reporting_to\":\"BM001\",\"status\":\"active\",\"joining_date\":\"2026-12-09\",\"exit_date\":null,\"password\":\"DevelopmentPass123\"}"}, "url": "{{baseUrl}}/org/employees"}},
+      {"name": "Deactivate employee", "request": {"method": "DELETE", "url": "{{baseUrl}}/org/employees/{{employeeId}}"}},
+      {"name": "Branch Excel template", "request": {"method": "GET", "url": "{{baseUrl}}/org/bulk/branch/template.xlsx"}},
+      {"name": "Employee Excel template", "request": {"method": "GET", "url": "{{baseUrl}}/org/bulk/employee/template.xlsx"}},
+      {"name": "Branch import dry run (select workbook form file)", "request": {"method": "POST", "body": {"mode": "formdata", "formdata": [{"key": "file", "type": "file", "src": ""}]}, "url": "{{baseUrl}}/org/bulk/branch/dry-run"}},
+      {"name": "Commit validated import", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"batch_id\":\"{{batchId}}\"}"}, "url": "{{baseUrl}}/org/bulk/branch/commit"}}
     ]},
     {"name": "Policy Master", "item": [
       {"name": "List Personal Employee policies", "request": {"method": "GET", "url": "{{baseUrl}}/policies?product_code=PERSONAL_EMPLOYEE"}},

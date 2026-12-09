@@ -6,6 +6,7 @@ import secrets
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from dotenv import load_dotenv
@@ -74,7 +75,7 @@ def identify(user_id, branch_id=None):
         users, assignments.c.user_id == users.c.id
     )
     query = select(assignments, roles.c.code).select_from(source).where(
-        users.c.id == user_id, users.c.status == "active"
+        users.c.id == user_id, users.c.status == "active", roles.c.status == "active"
     )
     if branch_id is not None:
         query = query.where(assignments.c.branch_id == branch_id)
@@ -90,6 +91,10 @@ def login(data: Login, response: Response):
         user = connection.execute(select(users).where(
             (users.c.employee_code == key.upper()) | (users.c.email == key.lower()) | (users.c.mobile == key)
         )).mappings().one_or_none()
+    if user and user.get("exit_date") and user["exit_date"] <= datetime.now(ZoneInfo("Asia/Kolkata")).date():
+        with database("identity").begin() as connection:
+            connection.execute(users.update().where(users.c.id == user["id"]).values(status="inactive"))
+        raise HTTPException(401, "Employee exit date has passed; login is deactivated")
     stored = user["password_hash"] if user else password_hash("invalid", "00" * 16)
     valid = hmac.compare_digest(stored, password_hash(data.password, stored.split(":")[0]))
     if not user or not valid or user["status"] != "active":
@@ -108,7 +113,7 @@ def login(data: Login, response: Response):
         "stage_roles": [[row["branch_id"], row["code"]] for row in access],
         "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
         "branches": sorted({row["branch_id"] for row in access}),
-        "access_admin": any(row["code"] == "SUPER_ADMIN" for row in access),
+        "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
         "entry_branches": sorted({row["branch_id"] for row in access if row["code"] in {"SM", "BM"}}),
         "preops_branches": sorted({row["branch_id"] for row in access if row["code"] == "PREOPS"}),
     }
@@ -118,9 +123,18 @@ def actor(ay_session: Annotated[str | None, Cookie()] = None):
     if not ay_session:
         raise HTTPException(401, "Sign in required")
     try:
-        return int(jwt.decode(ay_session, secret(), algorithms=["HS256"], options={
+        user_id = int(jwt.decode(ay_session, secret(), algorithms=["HS256"], options={
             "require": ["exp", "sub"]
         })["sub"])
+        users = table("identity", "users")
+        with database("identity").begin() as connection:
+            user = connection.execute(select(users.c.status, users.c.exit_date).where(users.c.id == user_id)).mappings().one_or_none()
+            if not user or user["status"] != "active":
+                raise HTTPException(401, "Employee account is inactive")
+            if user["exit_date"] and user["exit_date"] <= datetime.now(ZoneInfo("Asia/Kolkata")).date():
+                connection.execute(users.update().where(users.c.id == user_id).values(status="inactive"))
+                raise HTTPException(401, "Employee exit date has passed; login is deactivated")
+        return user_id
     except (jwt.InvalidTokenError, ValueError):
         raise HTTPException(401, "Session invalid")
 
@@ -169,6 +183,14 @@ def update_project_checklist(checklist_key: str, data: ChecklistUpdate, user: Ac
 
 
 def branch_access(user, branch, allowed=None):
+    branches = table("identity", "branches")
+    with database("identity").connect() as connection:
+        branch_row = connection.execute(select(branches).where(branches.c.id == branch)).mappings().one_or_none()
+    local_today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    if (branch_row is None or branch_row["status"] != "active" or branch_row["deleted_at"] is not None
+        or (branch_row["effective_from"] and branch_row["effective_from"] > local_today)
+        or (branch_row["effective_to"] and branch_row["effective_to"] < local_today)):
+        raise HTTPException(403, "Branch is inactive or outside its effective dates")
     for assignment in identify(user, branch):
         if allowed is None or assignment["code"] in allowed:
             return assignment

@@ -202,8 +202,13 @@ All routes require the existing secure employee session cookie except login.
 | Auth | `POST /api/login`, `POST /api/logout` | Employee JWT session and role capabilities |
 | Org | `GET /api/org/branches` | Branch selector scoped to employee access |
 | Org | `GET /api/org/branches/{branch_id}/source-users` | Active branch SM/BM selector values |
-| Org | `POST /api/org/branches` | Super Admin creates branch |
-| Org | `POST /api/org/users` | Super Admin creates branch mapped SM/BM employee |
+| Org | `POST/PUT/DELETE /api/org/branches[/{branch_id}]` | Create, edit, or soft-delete effective-dated branches with region and cluster |
+| Org | `GET/POST/PUT/DELETE /api/org/roles[/{role_id}]` | List, create, edit, or deactivate roles |
+| Org | `PUT /api/org/roles/{role_id}/permissions` | Replace the configurable role permission matrix |
+| Org | `GET/POST/PUT/DELETE /api/org/employees[/{employee_id}]` | Admin employee directory and lifecycle; exit dates disable login automatically |
+| Org | `GET /api/org/bulk/{branch|employee}/template.xlsx` | Download the matching Excel template |
+| Org | `POST /api/org/bulk/{branches|employees}/dry-run` | Validate workbook rows without committing and return row-wise errors |
+| Org | `POST /api/org/bulk/{branches|employees}/commit` | Commit a previously validated import batch |
 | Product | `/api/product-versions` | Existing versioned product master; Personal/Employee Standard is seeded as unpublished draft |
 | Policy | `GET /api/policies?product_code=PERSONAL_EMPLOYEE` | Policy versions and maker/checker permissions |
 | Policy | `GET /api/policies/effective/{product_code}?as_of=YYYY-MM-DD` | Approved, effective policy values only |
@@ -215,11 +220,11 @@ Initial Personal/Employee values are seeded by LOS migration `0007` with `DRAFT_
 
 ## Database ownership
 
-- Identity/org: `users`, `roles`, `user_branch_roles`, `branches`, `access_audit`.
+- Identity/org: `users`, `roles`, `role_permission`, `user_branch_roles`, `branches`, `org_bulk_imports`, `access_audit`.
 - Customer: `customers` (existing customer-domain database; staff-only capture remains the goal).
-- LOS: `product_versions`, `policy_master`, application/workflow and project checklist tables.
+- LOS: `branch_references` (local FK target synchronized from Org), `product_versions`, `policy_master`, application/workflow and project checklist tables.
 - Redis is provisioned for future queues/cache; Phase 1 does not send customer data through it.
 
 ## Tests and Postman
 
-Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Policy and Org folders. Migration smoke tests run the identity and LOS chains against temporary SQLite databases; production/staging migrations must still be applied against the target MySQL schema before use.
+Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Policy and Org folders. Migration smoke tests run the identity and LOS chains against temporary SQLite databases; production/staging migrations must still be applied against the target MySQL schema before use. This change adds identity revision `0004_org_admin_masters` and LOS revision `0008_application_branch_reference`.

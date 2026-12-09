@@ -122,10 +122,31 @@ def seed():
                         email=f"demo{index}@example.test", customer_type="INDIVIDUAL", created_at=now)["id"]
             for index, name in enumerate(("Demo Customer", "Demo Retail Applicant", "Demo Business Applicant"), 1)
         ]
+    # LOS owns its branch reference table locally so application_details.branch_id
+    # can have a real FK without coupling the LOS database to Identity's database.
+    identity_branches = table("identity", "branches")
+    with database("identity").connect() as db:
+        branch_rows = db.execute(select(identity_branches)).mappings().all()
     with database("los").begin() as db:
         products, cases, requirements, summary = (table("los", name) for name in (
             "product_versions", "application_details", "loan_requirement", "los_summary"
         ))
+        branch_refs = table("los", "branch_references")
+        for branch in branch_rows:
+            existing = db.execute(select(branch_refs).where(
+                branch_refs.c.branch_id == branch["id"]
+            )).mappings().one_or_none()
+            reference = {
+                "branch_code": branch["branch_code"],
+                "name": branch["name"],
+                "status": branch["status"],
+            }
+            if existing:
+                db.execute(branch_refs.update().where(
+                    branch_refs.c.branch_id == branch["id"]
+                ).values(**reference))
+            else:
+                db.execute(branch_refs.insert().values(branch_id=branch["id"], **reference))
         checklist = table("los", "project_checklist")
         for position, (key, area, title, definition, status, blocking) in enumerate(PROJECT_CHECKLIST, 1):
             find_or_add(
