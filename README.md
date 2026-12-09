@@ -140,3 +140,86 @@ decisions. Post-Ops, Disbursement and QC roles can complete downstream actions.
 The application records transitions and elapsed stage time. Each uploaded file
 is linked to a workflow stage and sub-stage and can be verified by the assigned
 stage role.
+# Ayodhya Finance LOS · Phase 1 foundation
+
+A single staff dashboard and FastAPI runtime are being delivered in phases. Phase 1 establishes a monorepo layout, MySQL/Redis development infrastructure, authentication/RBAC compatibility, branch-scoped SM/BM administration, the 12-product catalog as unpublished drafts (including the Personal/Employee configuration), and a versioned policy master with maker-checker controls.
+
+## Monorepo map
+
+```text
+backend/                 Existing FastAPI runtime and database migrations
+frontend/                React/Vite staff dashboard
+services/identity_org/   Identity and organization ownership boundary
+services/product_config/ Product catalog ownership boundary
+services/policy_master/  Versioned policy ownership boundary
+gateway/                 Current ASGI gateway facade; service extraction target
+shared/python/           Shared event contracts and role vocabulary
+infra/                   Docker Compose, images and MySQL bootstrap
+```
+
+The gateway currently imports the compatible API runtime under `backend/ayodhya`. This lets the team ship useful functionality without breaking the existing screens while later phases extract services behind the same gateway routes.
+
+## Local start (Windows PowerShell)
+
+From repository root, use the repository virtual environment (create it if absent):
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r backend\services\los\requirements.txt
+$env:IDENTITY_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_identity"
+$env:CUSTOMER_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_customer"
+$env:LOS_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_los"
+$env:SESSION_SECRET = "replace-with-at-least-32-random-bytes-before-use"
+$env:DEMO_EMPLOYEE_PASSWORD = "ChooseADevPassword123!"
+.\.venv\Scripts\python.exe -m alembic -c backend\services\identity\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\services\customer\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
+Set-Location backend
+..\.venv\Scripts\python.exe -m ayodhya.seed
+..\.venv\Scripts\python.exe -m uvicorn ayodhya.api:app --reload --port 8000
+```
+
+In a second terminal:
+
+```powershell
+Set-Location frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. Demo employee passwords come from `DEMO_EMPLOYEE_PASSWORD`. Seeded policy-maker and policy-approver accounts are `POLICYMAKER01` and `POLICYAPPROVER01`; Super Admin is `SUPER01`. Do not use the local fallback secrets outside development.
+
+## Docker Compose
+
+From repository root: `docker compose -f infra/compose/docker-compose.yml up --build`. The API container applies identity, customer and LOS migrations, seeds local demo records, then serves port 8000. Vite is available at port 5173; MySQL 8.4 and Redis 7 are included. Set `MYSQL_ROOT_PASSWORD`, `SESSION_SECRET`, and `DEMO_EMPLOYEE_PASSWORD` in the shell or a local Compose `.env` before using a shared environment.
+
+## Phase 1 APIs
+
+All routes require the existing secure employee session cookie except login.
+
+| Area | Route | Purpose |
+|---|---|---|
+| Auth | `POST /api/login`, `POST /api/logout` | Employee JWT session and role capabilities |
+| Org | `GET /api/org/branches` | Branch selector scoped to employee access |
+| Org | `GET /api/org/branches/{branch_id}/source-users` | Active branch SM/BM selector values |
+| Org | `POST /api/org/branches` | Super Admin creates branch |
+| Org | `POST /api/org/users` | Super Admin creates branch mapped SM/BM employee |
+| Product | `/api/product-versions` | Existing versioned product master; Personal/Employee Standard is seeded as unpublished draft |
+| Policy | `GET /api/policies?product_code=PERSONAL_EMPLOYEE` | Policy versions and maker/checker permissions |
+| Policy | `GET /api/policies/effective/{product_code}?as_of=YYYY-MM-DD` | Approved, effective policy values only |
+| Policy | `POST /api/policies` | Maker creates a policy version draft |
+| Policy | `POST /api/policies/{id}/draft`, `PUT /api/policies/{id}` | Maker starts or revises a version; edits create a new version |
+| Policy | `POST /api/policies/{id}/approve`, `/reject` | Approver decision; self-approval is rejected |
+
+Initial Personal/Employee values are seeded by LOS migration `0007` with `DRAFT_PENDING_APPROVAL`, version 1, and effective dates. No effective-policy endpoint returns these until approval. Runtime policy decisions in later phases must read this approved policy endpoint/service rather than embed thresholds in code. Product amounts, pricing, tenure and required documents are in an unpublished product configuration draft.
+
+## Database ownership
+
+- Identity/org: `users`, `roles`, `user_branch_roles`, `branches`, `access_audit`.
+- Customer: `customers` (existing customer-domain database; staff-only capture remains the goal).
+- LOS: `product_versions`, `policy_master`, application/workflow and project checklist tables.
+- Redis is provisioned for future queues/cache; Phase 1 does not send customer data through it.
+
+## Tests and Postman
+
+Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Policy and Org folders. Migration smoke tests run the identity and LOS chains against temporary SQLite databases; production/staging migrations must still be applied against the target MySQL schema before use.

@@ -101,6 +101,10 @@ def login(data: Login, response: Response):
     access = identify(user["id"])
     return {
         "employee_code": user["employee_code"],
+        "full_name": user.get("full_name") if hasattr(user, "get") else user["full_name"],
+        "policy_admin": any(row["code"] in {"SUPER_ADMIN", "POLICY_MAKER", "POLICY_APPROVER"} for row in access),
+        "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "POLICY_MAKER"} for row in access),
+        "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "POLICY_APPROVER"} for row in access),
         "stage_roles": [[row["branch_id"], row["code"]] for row in access],
         "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
         "branches": sorted({row["branch_id"] for row in access}),
@@ -1480,3 +1484,10 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
     move_case(record, user, "QC", "Disbursed", "Post-Ops", workflow_substage("Post-Ops", "rework"),
               "Rework Required", remarks)
     return {"stage": "Post-Ops", "status": "Rework Required"}
+
+# Phase 1 configurable policy and organization APIs.
+from ayodhya.org import create_org_router
+from ayodhya.policy_master import create_policy_router
+
+app.include_router(create_org_router(database, table, actor, identify, password_hash))
+app.include_router(create_policy_router(database, table, actor, identify))

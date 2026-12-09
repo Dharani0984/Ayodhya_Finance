@@ -78,6 +78,10 @@ def seed():
     employees = {}
     with database("identity").begin() as db:
         users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
+        branches = table("identity", "branches")
+        for branch_id, branch_code in ((1, "BR001"), (2, "BR002")):
+            find_or_add(db, branches, ("id",), id=branch_id, branch_code=branch_code, name=f"Branch {branch_id}",
+                        status="active", created_at=now, updated_at=now)
         for code, role, branches, email, mobile in (
             ("SM001", "SM", (1,), "sm@example.test", "+910000000001"),
             ("BM001", "BM", (1, 2), "bm@example.test", "+910000000002"),
@@ -90,15 +94,21 @@ def seed():
             ("QC001", "QC", (1, 2), "qc@example.test", "+910000000011"),
             ("SM002", "SM", (2,), "sm2@example.test", "+910000000004"),
             ("SUPER01", "SUPER_ADMIN", (1, 2), "super@example.test", "+910000000005"),
+            ("POLICYMAKER01", "POLICY_MAKER", (1,), "policy.maker@example.test", "+910000000012"),
+            ("POLICYAPPROVER01", "POLICY_APPROVER", (1,), "policy.approver@example.test", "+910000000013"),
         ):
             role_row = find_or_add(db, roles, ("code",), code=role)
             employee = find_or_add(
                 db, users, ("employee_code",), employee_code=code, email=email, mobile=mobile,
-                password_hash=password_hash(password), status="active",
+                password_hash=password_hash(password), status="active", full_name=code.replace("0", " ").replace("1", "").title(),
             )
             if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
                 db.execute(users.update().where(users.c.id == employee["id"]).values(
                     password_hash=password_hash(password), status="active"
+                ))
+            if not employee.get("full_name"):
+                db.execute(users.update().where(users.c.id == employee["id"]).values(
+                    full_name=code.replace("0", " ").replace("1", "").title()
                 ))
             employees[code] = (employee["id"], role_row["id"])
             for branch in branches:

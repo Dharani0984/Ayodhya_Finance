@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import logo from './assets/ayodhya-finance.webp';
 import EmployeeAccess from './EmployeeAccess';
+import PolicyMaster from './PolicyMaster';
 import './style.css';
 
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
@@ -48,6 +49,7 @@ const iconPaths = {
   checklist: 'M9 6h11 M9 12h11 M9 18h11 M3 6l1 1 2-2 M3 12l1 1 2-2 M3 18l1 1 2-2',
   products: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
   workflow: 'M4 5h16 M4 12h16 M4 19h16 M8 3v4 M16 10v4 M10 17v4',
+  policies: 'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
   calendar: 'M3 6h18v15H3z M7 3v6 M17 3v6 M3 11h18 M7 15h4',
 };
 function WorkspaceIcon({name}) {
@@ -147,7 +149,7 @@ function ProductSetup({request, setError}) {
   function choose(item) {
     setSelected(item);
     const config=item.configuration||{};
-    setForm({min_amount:config.min_amount??'',max_amount:config.max_amount??'',max_tenure_months:config.max_tenure_months??'',
+    setForm({min_amount:config.min_amount??'',max_amount:config.max_amount??'',min_tenure_months:config.min_tenure_months??'',max_tenure_months:config.max_tenure_months??'',min_rate_pa:config.min_rate_pa??'',max_rate_pa:config.max_rate_pa??'',charges_policy_keys:(config.charges_policy_keys||[]).join(', '),
       required_sections:(config.required_sections||[]).join(', '),required_documents:(config.required_documents||[]).join(', '),
       fields_json:JSON.stringify(config.fields||[],null,2),policy_limits_pending:config.policy_limits_pending!==false,
       workflow_requirements_pending_business_approval:config.workflow_requirements_pending_business_approval!==false});
@@ -157,7 +159,7 @@ function ProductSetup({request, setError}) {
     let fields;
     try {fields=JSON.parse(form.fields_json||'[]');} catch {throw new Error('Product fields JSON is invalid.');}
     return {...(selected.configuration||{}),min_amount:form.min_amount===''?null:Number(form.min_amount),
-      max_amount:form.max_amount===''?null:Number(form.max_amount),max_tenure_months:form.max_tenure_months===''?null:Number(form.max_tenure_months),
+      max_amount:form.max_amount===''?null:Number(form.max_amount),min_tenure_months:form.min_tenure_months===''?null:Number(form.min_tenure_months),max_tenure_months:form.max_tenure_months===''?null:Number(form.max_tenure_months),min_rate_pa:form.min_rate_pa===''?null:Number(form.min_rate_pa),max_rate_pa:form.max_rate_pa===''?null:Number(form.max_rate_pa),charges_policy_keys:form.charges_policy_keys.split(',').map(x=>x.trim()).filter(Boolean),
       required_sections:form.required_sections.split(',').map(x=>x.trim()).filter(Boolean),
       required_documents:form.required_documents.split(',').map(x=>x.trim()).filter(Boolean),fields,
       policy_limits_pending:form.policy_limits_pending,
@@ -197,8 +199,12 @@ function ProductSetup({request, setError}) {
         <div className="form-grid product-limit-grid">
           <label>Minimum amount (₹)<input type="number" min="0.01" step="0.01" disabled={Boolean(selected.published_at)} value={form.min_amount} onChange={e=>setForm({...form,min_amount:e.target.value})} /></label>
           <label>Maximum amount (₹)<input type="number" min="0.01" step="0.01" disabled={Boolean(selected.published_at)} value={form.max_amount} onChange={e=>setForm({...form,max_amount:e.target.value})} /></label>
+          <label>Minimum tenure (months)<input type="number" min="1" step="1" disabled={Boolean(selected.published_at)} value={form.min_tenure_months} onChange={e=>setForm({...form,min_tenure_months:e.target.value})} /></label>
           <label>Maximum tenure (months)<input type="number" min="1" step="1" disabled={Boolean(selected.published_at)} value={form.max_tenure_months} onChange={e=>setForm({...form,max_tenure_months:e.target.value})} /></label>
+          <label>Minimum rate (% p.a.)<input type="number" min="0" step="0.01" disabled={Boolean(selected.published_at)} value={form.min_rate_pa} onChange={e=>setForm({...form,min_rate_pa:e.target.value})} /></label>
+          <label>Maximum rate (% p.a.)<input type="number" min="0" step="0.01" disabled={Boolean(selected.published_at)} value={form.max_rate_pa} onChange={e=>setForm({...form,max_rate_pa:e.target.value})} /></label>
           <label>Required sections<input disabled={Boolean(selected.published_at)} value={form.required_sections} onChange={e=>setForm({...form,required_sections:e.target.value})} placeholder="borrower, loan_details" /></label>
+          <label>Charge policy keys<input disabled={Boolean(selected.published_at)} value={form.charges_policy_keys} onChange={e=>setForm({...form,charges_policy_keys:e.target.value})} placeholder="processing_fee, documentation_charge" /></label>
           <label className="field-wide">Required document categories<input disabled={Boolean(selected.published_at)} value={form.required_documents} onChange={e=>setForm({...form,required_documents:e.target.value})} placeholder="borrower_identity, borrower_pan" /></label>
           <label className="field-wide">Dynamic form fields · JSON<textarea className="product-fields-json" spellCheck="false" disabled={Boolean(selected.published_at)} value={form.fields_json} onChange={e=>setForm({...form,fields_json:e.target.value})} /><small>Example: <code>{'[{"key":"property_type","label":"Property type","type":"select","options":["House","Shop"],"required":true}]'}</code></small></label>
         </div>
@@ -630,12 +636,12 @@ function App() {
     </header>
     <div className="branch-layout">
     <aside className="branch-sidebar"><nav aria-label="Branch workspace">
-      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {workflow:'Workflow master',products:'Product setup',access:'Employee access'} : {})}).map(([key,label]) =>
+      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {workflow:'Workflow master',products:'Product setup',access:'Employee access'} : {}), ...(session.policy_admin ? {policies:'Policy master'} : {})}).map(([key,label]) =>
         <button title={label} aria-label={label} key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={key} /><span>{label}</span></button>)}
     </nav></aside>
     <main className="workspace">
       {alert}
-      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && session.access_admin ? <ProductSetup request={request} setError={setError} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && session.access_admin ? <ProductSetup request={request} setError={setError} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session.policy_admin ? <PolicyMaster request={request} session={session} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{stageLabels[detail.stage]||detail.stage}</strong></div>
@@ -651,7 +657,7 @@ function App() {
         </nav><div className="workflow-quick-actions">
           <details className="workflow-ribbon-popover"><summary aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><section className="workflow-ribbon-panel"><h3>Notifications</h3>{notificationItems.length?notificationItems.map(item=><article key={item.key}><strong>{item.title}</strong><span>{item.detail}</span><small>{item.time||'—'}</small></article>):<p>No open queries or rejected documents for this application.</p>}</section></details>
           <details className="workflow-ribbon-popover"><summary aria-label="Application audit log" title="Application audit log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5" /></svg></summary><section className="workflow-ribbon-panel"><h3>Application audit log</h3>{applicationAudit.length?applicationAudit.slice(0,30).map(item=><article key={item.key}><strong>{item.action}</strong><span>{item.detail}</span><small>{item.time||'—'} · {item.actor}</small></article>):<p>No application activity is recorded yet.</p>}</section></details>
-          <details className="workflow-ribbon-popover"><summary aria-label="Workflow settings" title="Workflow settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 3.1-.2-.1a1.7 1.7 0 0 0-1.9.3l-.1.1h-3.6l-.1-.2a1.7 1.7 0 0 0-1.5-1h-.3l-3.1-1.8.1-.2a1.7 1.7 0 0 0-.3-1.9l-.1-.1v-3.6l.2-.1a1.7 1.7 0 0 0 1-1.5v-.3l1.8-3.1.2.1a1.7 1.7 0 0 0 1.9-.3l.1-.1h3.6l.1.2a1.7 1.7 0 0 0 1.5 1h.3l3.1 1.8-.1.2a1.7 1.7 0 0 0 .3 1.9l.1.1v3.6z" /></svg></summary><section className="workflow-ribbon-panel workflow-settings-panel"><h3>Settings</h3>{session.access_admin&&<><button type="button" onClick={()=>openWorkspacePage('workflow')}>Workflow master</button><button type="button" onClick={()=>openWorkspacePage('access')}>Employee access & audit</button><button type="button" onClick={()=>openWorkspacePage('products')}>Product setup</button></>}<button type="button" onClick={signOut}>Sign out</button></section></details>
+          <details className="workflow-ribbon-popover"><summary aria-label="Workflow settings" title="Workflow settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 3.1-.2-.1a1.7 1.7 0 0 0-1.9.3l-.1.1h-3.6l-.1-.2a1.7 1.7 0 0 0-1.5-1h-.3l-3.1-1.8.1-.2a1.7 1.7 0 0 0-.3-1.9l-.1-.1v-3.6l.2-.1a1.7 1.7 0 0 0 1-1.5v-.3l1.8-3.1.2.1a1.7 1.7 0 0 0 1.9-.3l.1-.1h3.6l.1.2a1.7 1.7 0 0 0 1.5 1h.3l3.1 1.8-.1.2a1.7 1.7 0 0 0 .3 1.9l.1.1v3.6z" /></svg></summary><section className="workflow-ribbon-panel workflow-settings-panel"><h3>Settings</h3>{session.access_admin&&<><button type="button" onClick={()=>openWorkspacePage('workflow')}>Workflow master</button><button type="button" onClick={()=>openWorkspacePage('access')}>Employee access & audit</button><button type="button" onClick={()=>openWorkspacePage('products')}>Product setup</button><button type="button" onClick={()=>openWorkspacePage('policies')}>Policy master</button></>}<button type="button" onClick={signOut}>Sign out</button></section></details>
         </div></div>
         <div className="application-tabs" aria-label={`${stageLabels[viewedStage]||viewedStage} sections`}>
           {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)?'selected':''} type="button" aria-pressed={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');if(menu.screen_key==='Custom'){setSelectedCustomMenu(menu.code);setCustomSubTab(menu.submenus?.find(item=>item.active)?.code||'');}}}>{menu.label}</button>)}

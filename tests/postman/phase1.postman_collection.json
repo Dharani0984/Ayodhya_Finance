@@ -1,0 +1,20 @@
+{
+  "info": {"name": "Ayodhya Finance Phase 1", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+  "variable": [{"key": "baseUrl", "value": "http://localhost:8000/api"}, {"key": "policyId", "value": "1"}, {"key": "branchId", "value": "1"}],
+  "item": [
+    {"name": "Auth", "item": [
+      {"name": "Login", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"identifier\":\"SUPER01\",\"password\":\"{{demoPassword}}\"}"}, "url": "{{baseUrl}}/login"}},
+      {"name": "Logout", "request": {"method": "POST", "url": "{{baseUrl}}/logout"}}
+    ]},
+    {"name": "Org", "item": [
+      {"name": "Branches", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches"}},
+      {"name": "Branch SM/BM selectors", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches/{{branchId}}/source-users"}}
+    ]},
+    {"name": "Policy Master", "item": [
+      {"name": "List Personal Employee policies", "request": {"method": "GET", "url": "{{baseUrl}}/policies?product_code=PERSONAL_EMPLOYEE"}},
+      {"name": "Effective policy values", "request": {"method": "GET", "url": "{{baseUrl}}/policies/effective/PERSONAL_EMPLOYEE"}},
+      {"name": "Create draft", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"product_code\":\"PERSONAL_EMPLOYEE\",\"policy_key\":\"example_rule\",\"policy_value\":true,\"description\":\"Example rule\",\"effective_from\":\"2026-12-09\",\"change_reason\":\"Business policy proposal\"}"}, "url": "{{baseUrl}}/policies"}},
+      {"name": "Approve (checker login required)", "request": {"method": "POST", "url": "{{baseUrl}}/policies/{{policyId}}/approve", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"remarks\":\"Reviewed and approved\"}"}}}
+    ]}
+  ]
+}

@@ -1,0 +1,49 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ../mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    environment:
+      IDENTITY_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_identity
+      CUSTOMER_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_customer
+      LOS_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_los
+      SESSION_SECRET: ${SESSION_SECRET:-local_dev_session_secret_change_this_32_bytes}
+      DEMO_EMPLOYEE_PASSWORD: ${DEMO_EMPLOYEE_PASSWORD:-LocalDevPassword123!}
+      SESSION_COOKIE_SECURE: "0"
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    ports: ["8000:8000"]
+  frontend:
+    image: node:22-alpine
+    working_dir: /app/frontend
+    volumes:
+      - ../../frontend:/app/frontend
+      - frontend_node_modules:/app/frontend/node_modules
+    environment:
+      VITE_API_PROXY_TARGET: http://api:8000
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    depends_on: [api]
+    ports: ["5173:5173"]
+volumes:
+  mysql_data:
+  frontend_node_modules:
