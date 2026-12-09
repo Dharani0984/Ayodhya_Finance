@@ -669,7 +669,6 @@ function App() {
         <div className="application-tabs" aria-label={`${stageLabels[viewedStage]||viewedStage} sections`}>
           {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)?'selected':''} type="button" aria-pressed={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');if(menu.screen_key==='Custom'){setSelectedCustomMenu(menu.code);setCustomSubTab(menu.submenus?.find(item=>item.active)?.code||'');}}}>{menu.label}</button>)}
           {viewedStage && (stageSubstages[viewedStage] || []).length>0 && <>
-            <span className="ribbon-divider" aria-hidden="true" />
             {(stageSubstages[viewedStage] || []).map(label=>{
               const current=viewedStage===detail.stage&&detail.sub_stage.toLowerCase()===label.toLowerCase();
               const selected=(viewedSubstage|| (viewedStage===detail.stage?detail.sub_stage:stageSubstages[viewedStage]?.[0]))===label;
