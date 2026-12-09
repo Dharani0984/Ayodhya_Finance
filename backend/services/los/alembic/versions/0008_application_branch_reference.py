@@ -2,7 +2,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0008_application_branch_reference"
+revision = "0008_app_branch_ref"
 down_revision = "0007_personal_employee_policy"
 branch_labels = None
 depends_on = None
