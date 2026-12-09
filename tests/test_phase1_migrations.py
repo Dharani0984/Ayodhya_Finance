@@ -12,18 +12,18 @@ def test_phase1_migrations_create_org_and_pending_policy_seed(tmp_path, monkeypa
     command.upgrade(Config("backend/services/identity/alembic.ini"), "head")
     command.upgrade(Config("backend/services/los/alembic.ini"), "head")
     with create_engine(identity_url).connect() as connection:
-        assert connection.execute(text("select count(*) from branches")).scalar_one() == 0
-        roles = set(connection.execute(text("select code from roles")).scalars())
+        assert connection.execute(text("select count(*) from identity_branches")).scalar_one() == 0
+        roles = set(connection.execute(text("select code from identity_roles")).scalars())
         assert {"POLICY_MAKER", "POLICY_APPROVER"}.issubset(roles)
-        user_columns = {row[1] for row in connection.execute(text("pragma table_info(users)"))}
+        user_columns = {row[1] for row in connection.execute(text("pragma table_info(identity_users)"))}
         assert {"full_name", "joining_date", "exit_date", "reporting_to_user_id"}.issubset(user_columns)
-        branch_columns = {row[1] for row in connection.execute(text("pragma table_info(branches)"))}
+        branch_columns = {row[1] for row in connection.execute(text("pragma table_info(identity_branches)"))}
         assert {"region", "cluster", "effective_from", "effective_to", "deleted_at"}.issubset(branch_columns)
         role_codes = {"SM", "BM", "OPS", "CREDIT", "QC", "ACCOUNTS", "COLLECTIONS", "LEGAL", "ADMIN"}
         assert role_codes.issubset(roles)
-        assert connection.execute(text("select count(*) from role_permission")).scalar_one() > 0
-        user_branch_fk = {row[2] for row in connection.execute(text("pragma foreign_key_list(user_branch_roles)"))}
-        assert "branches" in user_branch_fk
+        assert connection.execute(text("select count(*) from identity_role_permission")).scalar_one() > 0
+        user_branch_fk = {row[2] for row in connection.execute(text("pragma foreign_key_list(identity_user_branch_roles)"))}
+        assert "identity_branches" in user_branch_fk
     with create_engine(los_url).connect() as connection:
         rows = connection.execute(text("select policy_key, policy_value, status from policy_master")).all()
         assert len(rows) > 20

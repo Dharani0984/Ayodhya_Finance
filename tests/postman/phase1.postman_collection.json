@@ -1,7 +1,8 @@
 {
   "info": {
     "name": "Ayodhya Finance Phase 1",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Backward-compatible staff LOS APIs. Identity and organization routes are implemented in backend/app/modules/identity_org and exposed through its public router. Other areas remain on the legacy LOS runtime until their module extraction phase. baseUrl should be http://localhost:8000/api."
   },
   "variable": [
     {

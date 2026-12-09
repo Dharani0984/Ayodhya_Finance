@@ -1,0 +1,19 @@
+.PHONY: up down test migrate lint
+
+up:
+	docker compose -f infra/compose/docker-compose.yml up --build
+
+down:
+	docker compose -f infra/compose/docker-compose.yml down
+
+test:
+	python -m pytest -q
+
+migrate:
+	python -m alembic -c backend/services/identity/alembic.ini upgrade head
+	python -m alembic -c backend/services/customer/alembic.ini upgrade head
+	python -m alembic -c backend/services/los/alembic.ini upgrade head
+
+lint:
+	python -m compileall -q backend/app backend/ayodhya gateway
+	python -m pytest -q tests/test_architecture_boundaries.py

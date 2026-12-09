@@ -8,9 +8,12 @@ from sqlalchemy import BigInteger, Boolean, Column, Date, DateTime, Integer, JSO
 from sqlalchemy.pool import StaticPool
 
 from backend.ayodhya.org import create_org_router
+from app.shared.events.bus import event_bus
+from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
 
 
 def org_client():
+    event_bus.clear()
     identity = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     los = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     metadata = MetaData()
@@ -24,6 +27,15 @@ def org_client():
     los_meta = MetaData()
     refs = Table("branch_references", los_meta, Column("branch_id", Integer, primary_key=True), Column("branch_code", String, unique=True), Column("name", String), Column("status", String))
     los_meta.create_all(los)
+    def on_branch_changed(event):
+        with los.begin() as connection:
+            current = connection.execute(select(refs).where(refs.c.branch_id == event.branch_id)).mappings().one_or_none()
+            values = {"branch_code": event.branch_code, "name": event.name, "status": event.status}
+            if current:
+                connection.execute(refs.update().where(refs.c.branch_id == event.branch_id).values(**values))
+            else:
+                connection.execute(refs.insert().values(branch_id=event.branch_id, **values))
+    event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, on_branch_changed)
     with identity.begin() as db:
         db.execute(branches.insert().values(id=1, branch_code="BR001", name="Branch 1", region="R1", cluster="C1", status="active", effective_from=date.today(), created_at=datetime.now(), updated_at=datetime.now()))
         db.execute(roles.insert(), [

@@ -6,6 +6,9 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from .api import database, password_hash, table
+from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
+from app.shared.events.bus import event_bus
+from app.shared.events.contracts import BranchChangedV1
 
 
 PROJECT_CHECKLIST = [
@@ -122,31 +125,19 @@ def seed():
                         email=f"demo{index}@example.test", customer_type="INDIVIDUAL", created_at=now)["id"]
             for index, name in enumerate(("Demo Customer", "Demo Retail Applicant", "Demo Business Applicant"), 1)
         ]
-    # LOS owns its branch reference table locally so application_details.branch_id
-    # can have a real FK without coupling the LOS database to Identity's database.
+    # Seed snapshots are distributed through the same versioned branch event as
+    # the live Identity API; the LOS module owns and updates its local reference.
     identity_branches = table("identity", "branches")
     with database("identity").connect() as db:
         branch_rows = db.execute(select(identity_branches)).mappings().all()
+    for branch in branch_rows:
+        event_bus.publish(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, BranchChangedV1(
+            branch_id=branch["id"], branch_code=branch["branch_code"], name=branch["name"], status=branch["status"],
+        ))
     with database("los").begin() as db:
         products, cases, requirements, summary = (table("los", name) for name in (
             "product_versions", "application_details", "loan_requirement", "los_summary"
         ))
-        branch_refs = table("los", "branch_references")
-        for branch in branch_rows:
-            existing = db.execute(select(branch_refs).where(
-                branch_refs.c.branch_id == branch["id"]
-            )).mappings().one_or_none()
-            reference = {
-                "branch_code": branch["branch_code"],
-                "name": branch["name"],
-                "status": branch["status"],
-            }
-            if existing:
-                db.execute(branch_refs.update().where(
-                    branch_refs.c.branch_id == branch["id"]
-                ).values(**reference))
-            else:
-                db.execute(branch_refs.insert().values(branch_id=branch["id"], **reference))
         checklist = table("los", "project_checklist")
         for position, (key, area, title, definition, status, blocking) in enumerate(PROJECT_CHECKLIST, 1):
             find_or_add(

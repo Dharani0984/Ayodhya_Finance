@@ -7,7 +7,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 
-load_dotenv(Path(__file__).resolve().parents[3] / '.env')
+load_dotenv(Path(__file__).resolve().parents[4] / '.env')
 
 url = os.environ["IDENTITY_DATABASE_URL"]
 if context.is_offline_mode():

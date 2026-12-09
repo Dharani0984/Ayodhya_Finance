@@ -1,5 +1,39 @@
 # Ayodhya Finance
 
+## Modular monolith boundaries
+
+The runtime is being moved one module at a time while preserving the existing
+React routes and API payloads. The first completed boundary is `identity_org`.
+The remaining modules are scaffolded and their current behavior stays in the
+legacy LOS runtime until their own extraction step is completed. Legacy
+Identity, Customer and LOS database URLs remain supported during this
+backward-compatible transition; the identity migration now uses `identity_`
+table names. Do not treat the not-yet-migrated modules as completed boundaries.
+
+| Module | Current table ownership | Public functions | Events published / consumed |
+|---|---|---|---|
+| `identity_org` | `identity_users`, `identity_roles`, `identity_user_branch_roles`, `identity_branches`, `identity_role_permission`, `identity_access_audit`, `identity_org_bulk_imports` | `Actor`, `branch_access`, `create_router`, `current_actor`, `has_role`, `identify`, `require_access_admin`, `require_master_role`, `require_super_admin`, `role_codes` | Publishes `identity.branch.changed` v1; consumes none |
+| `product_policy` | Product/policy/charge/document tables are still owned by the legacy LOS migration/runtime; module migration is pending | No cross-module functions published yet | None |
+| `los` | Existing case, customer snapshot, application, document, query, stage history, workflow, sanction and project-checklist tables remain in the legacy LOS schema; module migration is pending | `handle_branch_changed_v1` (event handler) | Consumes `identity.branch.changed` v1 to update its local branch snapshot; publishes none |
+| `audit` | Central audit module extraction is pending; employee-access audit remains `identity_access_audit` | No cross-module functions published yet | None |
+| `notification` | No notification tables yet; placeholder module only | No cross-module functions published yet | No event consumers registered yet |
+
+Cross-module imports inside `backend/app/modules` are checked by
+`tests/test_architecture_boundaries.py`; imports are allowed only from another
+module's `public.py`. `backend/ayodhya/api.py` is the composition root: it wires
+routers and the in-process event bus. The branch event contract lives in
+`backend/app/shared/events/contracts.py`. The bus has the same `subscribe` and
+`publish` interface intended for a later Redis Streams adapter.
+
+Identity table prefix migration is incremental: existing rows and IDs are
+renamed in place by identity migration `0005_identity_table_prefixes`. The
+legacy Customer and LOS migration configurations remain in place until those
+modules are extracted; migrations must be applied before starting the API.
+
+Use `make up`, `make down`, `make test`, `make migrate`, and `make lint` from
+the repository root. Docker Compose starts the app, MySQL, Redis, Celery worker,
+and the React development server.
+
 React, FastAPI services and MySQL. Each service owns its database and migration history.
 
 ## LOS schema

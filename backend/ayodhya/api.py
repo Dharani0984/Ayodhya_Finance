@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from dotenv import load_dotenv
 from functools import lru_cache
 from typing import Annotated
 
@@ -17,40 +16,21 @@ import jwt
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import MetaData, Table, create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+from app.shared.db import database, table
+from app.shared.security import password_hash, session_secret as secret
+from app.shared.events.bus import event_bus
+from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
+from app.modules.identity_org.public import (
+    Actor, branch_access, create_router as create_identity_router, current_actor as actor, identify,
+    require_access_admin, require_master_role, require_super_admin,
+)
+from app.modules.los.public import handle_branch_changed_v1
 
 app = FastAPI(title="Ayodhya Finance LOS")
-
-
-@lru_cache
-def database(service):
-    return create_engine(os.environ[f"{service.upper()}_DATABASE_URL"], pool_pre_ping=True)
-
-
-@lru_cache
-def table(service, name):
-    return Table(name, MetaData(), autoload_with=database(service))
-
-
-def secret():
-    value = os.environ.get("SESSION_SECRET", "")
-    if len(value.encode()) < 32:
-        raise RuntimeError("SESSION_SECRET must have at least 32 bytes")
-    return value
-
-
-def password_hash(password, salt=None):
-    salt = salt or secrets.token_hex(16)
-    digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1)
-    return f"{salt}:{digest.hex()}"
-
-
-class Login(BaseModel):
-    identifier: str
-    password: str
+event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)
 
 
 class CaseInput(BaseModel):
@@ -67,85 +47,6 @@ class CaseInput(BaseModel):
     product_fields: dict[str, object] = Field(default_factory=dict)
     latitude: Decimal | None = Field(default=None, ge=-90, le=90, decimal_places=6)
     longitude: Decimal | None = Field(default=None, ge=-180, le=180, decimal_places=6)
-
-
-def identify(user_id, branch_id=None):
-    users, roles, assignments = (table("identity", n) for n in ("users", "roles", "user_branch_roles"))
-    source = assignments.join(roles, assignments.c.role_id == roles.c.id).join(
-        users, assignments.c.user_id == users.c.id
-    )
-    query = select(assignments, roles.c.code).select_from(source).where(
-        users.c.id == user_id, users.c.status == "active", roles.c.status == "active"
-    )
-    if branch_id is not None:
-        query = query.where(assignments.c.branch_id == branch_id)
-    with database("identity").connect() as connection:
-        return connection.execute(query).mappings().all()
-
-
-@app.post("/api/login")
-def login(data: Login, response: Response):
-    users = table("identity", "users")
-    key = data.identifier.strip()
-    with database("identity").connect() as connection:
-        user = connection.execute(select(users).where(
-            (users.c.employee_code == key.upper()) | (users.c.email == key.lower()) | (users.c.mobile == key)
-        )).mappings().one_or_none()
-    if user and user.get("exit_date") and user["exit_date"] <= datetime.now(ZoneInfo("Asia/Kolkata")).date():
-        with database("identity").begin() as connection:
-            connection.execute(users.update().where(users.c.id == user["id"]).values(status="inactive"))
-        raise HTTPException(401, "Employee exit date has passed; login is deactivated")
-    stored = user["password_hash"] if user else password_hash("invalid", "00" * 16)
-    valid = hmac.compare_digest(stored, password_hash(data.password, stored.split(":")[0]))
-    if not user or not valid or user["status"] != "active":
-        raise HTTPException(401, "Invalid credentials")
-    expires = datetime.now(timezone.utc) + timedelta(hours=2)
-    token = jwt.encode({"sub": str(user["id"]), "exp": expires}, secret(), algorithm="HS256")
-    response.set_cookie("ay_session", token, httponly=True, samesite="strict", max_age=7200,
-                        secure=os.environ.get("SESSION_COOKIE_SECURE") == "1")
-    access = identify(user["id"])
-    return {
-        "employee_code": user["employee_code"],
-        "full_name": user.get("full_name") if hasattr(user, "get") else user["full_name"],
-        "policy_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER", "POLICY_APPROVER"} for row in access),
-        "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"} for row in access),
-        "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"} for row in access),
-        "stage_roles": [[row["branch_id"], row["code"]] for row in access],
-        "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
-        "branches": sorted({row["branch_id"] for row in access}),
-        "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
-        "entry_branches": sorted({row["branch_id"] for row in access if row["code"] in {"SM", "BM"}}),
-        "preops_branches": sorted({row["branch_id"] for row in access if row["code"] == "PREOPS"}),
-    }
-
-
-def actor(ay_session: Annotated[str | None, Cookie()] = None):
-    if not ay_session:
-        raise HTTPException(401, "Sign in required")
-    try:
-        user_id = int(jwt.decode(ay_session, secret(), algorithms=["HS256"], options={
-            "require": ["exp", "sub"]
-        })["sub"])
-        users = table("identity", "users")
-        with database("identity").begin() as connection:
-            user = connection.execute(select(users.c.status, users.c.exit_date).where(users.c.id == user_id)).mappings().one_or_none()
-            if not user or user["status"] != "active":
-                raise HTTPException(401, "Employee account is inactive")
-            if user["exit_date"] and user["exit_date"] <= datetime.now(ZoneInfo("Asia/Kolkata")).date():
-                connection.execute(users.update().where(users.c.id == user_id).values(status="inactive"))
-                raise HTTPException(401, "Employee exit date has passed; login is deactivated")
-        return user_id
-    except (jwt.InvalidTokenError, ValueError):
-        raise HTTPException(401, "Session invalid")
-
-
-Actor = Annotated[int, Depends(actor)]
-
-
-@app.post("/api/logout")
-def logout(response: Response):
-    response.delete_cookie("ay_session")
-    return {"signed_out": True}
 
 
 @app.get("/api/project-checklist")
@@ -180,35 +81,6 @@ def update_project_checklist(checklist_key: str, data: ChecklistUpdate, user: Ac
         row = connection.execute(select(items).where(items.c.checklist_key == checklist_key)).mappings().one()
     return dict(row)
 
-
-
-def branch_access(user, branch, allowed=None):
-    branches = table("identity", "branches")
-    with database("identity").connect() as connection:
-        branch_row = connection.execute(select(branches).where(branches.c.id == branch)).mappings().one_or_none()
-    local_today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    if (branch_row is None or branch_row["status"] != "active" or branch_row["deleted_at"] is not None
-        or (branch_row["effective_from"] and branch_row["effective_from"] > local_today)
-        or (branch_row["effective_to"] and branch_row["effective_to"] < local_today)):
-        raise HTTPException(403, "Branch is inactive or outside its effective dates")
-    for assignment in identify(user, branch):
-        if allowed is None or assignment["code"] in allowed:
-            return assignment
-    raise HTTPException(403, "Branch or action access denied")
-
-
-def require_access_admin(user, branch):
-    branch_access(user, branch, {"SUPER_ADMIN"})
-
-
-def require_super_admin(user):
-    if not any(row["code"] == "SUPER_ADMIN" for row in identify(user)):
-        raise HTTPException(403, "Super Admin access required")
-
-
-def require_master_role(user, allowed):
-    if not {row["code"] for row in identify(user)}.intersection(allowed):
-        raise HTTPException(403, "Product master access denied")
 
 
 WORKFLOW_STAGE_SUBSTAGES = {
@@ -613,69 +485,6 @@ def publish_product_version(version_id: int, user: Actor):
             configuration=configuration
         ))
         return dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
-
-
-@app.get("/api/branches/{branch}/employee-access")
-def employee_access(branch: int, user: Actor):
-    require_access_admin(user, branch)
-    users, roles, assignments, audit = (table("identity", name) for name in (
-        "users", "roles", "user_branch_roles", "access_audit"
-    ))
-    with database("identity").connect() as connection:
-        employees = connection.execute(
-            select(users.c.id, users.c.employee_code, users.c.status).order_by(users.c.employee_code)
-        ).mappings().all()
-        role_options = connection.execute(select(roles.c.id, roles.c.code).order_by(roles.c.code)).mappings().all()
-        mappings = connection.execute(select(assignments).where(
-            assignments.c.branch_id == branch
-        )).mappings().all()
-        changes = connection.execute(select(audit).where(
-            audit.c.branch_id == branch
-        ).order_by(audit.c.id.desc()).limit(50)).mappings().all()
-    return {"employees": employees, "roles": role_options, "assignments": mappings, "audit": changes}
-
-
-class RoleAssignment(BaseModel):
-    employee_id: int = Field(gt=0)
-    role_id: int = Field(gt=0)
-    grant: bool
-
-
-@app.post("/api/branches/{branch}/employee-access")
-def change_employee_access(branch: int, data: RoleAssignment, user: Actor):
-    require_access_admin(user, branch)
-    users, roles, assignments, audit = (table("identity", name) for name in (
-        "users", "roles", "user_branch_roles", "access_audit"
-    ))
-    values = {"user_id": data.employee_id, "branch_id": branch, "role_id": data.role_id}
-    try:
-        with database("identity").begin() as connection:
-            role = connection.scalar(select(roles.c.code).where(roles.c.id == data.role_id))
-            if not role or not connection.scalar(select(users.c.id).where(users.c.id == data.employee_id)):
-                raise HTTPException(404, "Employee or role unavailable")
-            if role == "SUPER_ADMIN" or data.employee_id == user:
-                raise HTTPException(403, "This assignment is managed separately")
-            lookup = select(assignments).filter_by(**values)
-            if data.grant:
-                if connection.execute(lookup).first():
-                    return {"changed": False}
-                connection.execute(assignments.insert().values(**values))
-            else:
-                removed = connection.execute(assignments.delete().where(
-                    assignments.c.user_id == data.employee_id,
-                    assignments.c.role_id == data.role_id,
-                    assignments.c.branch_id == branch,
-                ))
-                if removed.rowcount == 0:
-                    return {"changed": False}
-            connection.execute(audit.insert().values(
-                actor_id=user, employee_id=data.employee_id, branch_id=branch, role_id=data.role_id,
-                action="Granted" if data.grant else "Revoked",
-                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            ))
-    except IntegrityError as failure:
-        raise HTTPException(409, "Access changed concurrently. Reload and try again.") from failure
-    return {"changed": True}
 
 
 def case_query():
@@ -1275,11 +1084,7 @@ def list_application_queries(branch: int, number: str, user: Actor):
 def raise_application_query(branch: int, number: str, data: ApplicationQueryInput, user: Actor):
     record = case_detail(branch, number, user)
     branch_access(user, branch)
-    assignments, role_table = table("identity", "user_branch_roles"), table("identity", "roles")
-    with database("identity").connect() as connection:
-        available = connection.scalar(select(role_table.c.code).select_from(
-            assignments.join(role_table, assignments.c.role_id == role_table.c.id)
-        ).where(assignments.c.branch_id == branch, role_table.c.code == data.assigned_role))
+    available = any(row["code"] == data.assigned_role for row in identify(user, branch))
     if not available:
         raise HTTPException(422, "Assigned role is unavailable")
     queries = table("los", "application_queries")
@@ -1563,11 +1368,10 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
               "Rework Required", remarks)
     return {"stage": "Post-Ops", "status": "Rework Required"}
 
-# Phase 1 configurable policy and organization APIs.
-from ayodhya.org import create_org_router
+# Remaining compatibility routers are composed here until their module refactors.
 from ayodhya.policy_master import create_policy_router
 from ayodhya.product_masters import create_product_master_router
 
-app.include_router(create_org_router(database, table, actor, identify, password_hash))
+app.include_router(create_identity_router(database, table, password_hash))
 app.include_router(create_policy_router(database, table, actor, identify))
 app.include_router(create_product_master_router(database, table, actor, identify))

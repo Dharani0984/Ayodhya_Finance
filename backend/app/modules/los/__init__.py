@@ -1,0 +1,1 @@
+"""Loan origination bounded context."""
