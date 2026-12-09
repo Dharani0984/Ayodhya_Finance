@@ -214,11 +214,13 @@ function ProductSetup({request, setError}) {
 function WorkflowMaster({request,data,onSaved,setError}) {
   const [draft,setDraft]=useState(data?.configuration||null);
   const [selectedStage,setSelectedStage]=useState('Pre-Ops');
+  const [newMenuLabel,setNewMenuLabel]=useState('');
+  const [submenuDrafts,setSubmenuDrafts]=useState({});
   const [saving,setSaving]=useState(false);
   useEffect(()=>{if(data?.configuration)setDraft(data.configuration);},[data]);
   const stages=(draft?.stages||[]).slice().sort((a,b)=>a.sort_order-b.sort_order);
   const current=stages.find(item=>item.code===selectedStage);
-  const catalog=data?.menu_catalog||[];
+  const catalog=[...(data?.menu_catalog||[]),...(draft?.custom_menus||[]).filter(item=>!(data?.menu_catalog||[]).some(entry=>entry.code===item.code)).map(item=>({...item,screen_key:'Custom',custom:true}))];
   const assigned=current?.menus||[];
   function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===selectedStage?next:item)}));}
   function toggleMenu(entry,checked) {
@@ -237,6 +239,35 @@ function WorkflowMaster({request,data,onSaved,setError}) {
     const children=menu.submenus||[];
     const next=checked?[...children,{...child,sort_order:Math.max(0,...children.map(item=>item.sort_order||0))+1,active:true}]:children.filter(item=>item.code!==child.code);
     updateMenu(menu.code,{submenus:next});
+  }
+  function createCustomMenu(event) {
+    event.preventDefault();
+    const label=newMenuLabel.trim();
+    const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,25);
+    if(!label||!slug){setError('Enter a menu name using English letters or numbers.');return;}
+    const code='custom_'+slug;
+    if([...(draft.custom_menus||[])].some(item=>item.code===code)){setError('A menu with this name already exists.');return;}
+    const entry={code,label,screen_key:'Custom',custom:true};
+    const menus=[...assigned,{...entry,sort_order:Math.max(0,...assigned.map(item=>item.sort_order||0))+1,active:true,submenus:[]}];
+    setDraft(old=>({...old,custom_menus:[...(old.custom_menus||[]),{code,label}],stages:old.stages.map(item=>item.code===selectedStage?{...item,menus}:item)}));
+    setNewMenuLabel('');
+  }
+  function addCustomSubmenu(menu) {
+    const label=(submenuDrafts[menu.code]||'').trim();
+    const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,15);
+    if(!slug){setError('Enter a sub-menu name using English letters or numbers.');return;}
+    if((menu.submenus||[]).some(child=>child.code===slug)){setError('This sub-menu already exists in this stage.');return;}
+    const children=[...(menu.submenus||[]),{code:slug,label,sort_order:(menu.submenus||[]).length+1,active:true,fields:[]}];
+    updateMenu(menu.code,{submenus:children});setSubmenuDrafts({...submenuDrafts,[menu.code]:''});
+  }
+  function updateCustomSubmenu(menu,code,changes) {
+    updateMenu(menu.code,{submenus:(menu.submenus||[]).map(child=>child.code===code?{...child,...changes}:child)});
+  }
+  function addCustomField(menu,submenu) {
+    const label=window.prompt('New field label');if(!label?.trim())return;
+    const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40);
+    if(!slug||(submenu.fields||[]).some(field=>field.key===slug)){setError('Enter a unique field label.');return;}
+    updateCustomSubmenu(menu,submenu.code,{fields:[...(submenu.fields||[]),{key:slug,label:label.trim(),type:'text',required:false}]});
   }
   async function save(event) {
     event.preventDefault();setSaving(true);setError('');
@@ -257,11 +288,20 @@ function WorkflowMaster({request,data,onSaved,setError}) {
           {Object.entries(current.outcome_substages||{}).map(([outcome,value])=><label key={outcome}>{({declined:'Declined decision',rework:'Rework destination',completed:'Completed outcome'}[outcome]||outcome)}<select value={value} onChange={event=>replaceStage({...current,outcome_substages:{...current.outcome_substages,[outcome]:event.target.value}})}>{current.sub_stages.map(label=><option key={label} value={label}>{label}</option>)}</select></label>)}
           <small>Sub-stage order and names drive the ribbon sub-menu, application register filters, uploads, and configured workflow transitions. Existing applications cannot be stranded by removing a sub-stage they use.</small></div>
         <h3>Assign main menus</h3>
+        <div className="workflow-create-menu"><label>Create custom main menu<input maxLength="80" value={newMenuLabel} onChange={event=>setNewMenuLabel(event.target.value)} placeholder="Example: Property Valuation" /></label><button type="button" className="secondary" onClick={createCustomMenu}>Create and assign to {current.label}</button></div>
         <div className="workflow-menu-catalog">{catalog.map(entry=>{
           const menu=assigned.find(item=>item.code===entry.code);
           return <article className={`workflow-menu-card ${menu?'assigned':''}`} key={entry.code}>
             <label className="workflow-menu-toggle"><input type="checkbox" checked={Boolean(menu?.active)} disabled={entry.screen_key==='Stage'} onChange={event=>toggleMenu(entry,event.target.checked)} /><span><strong>{entry.label}</strong><small>{entry.screen_key==='Stage'?'Required workflow navigation':menu?'Assigned to '+current.label:'Available menu'}</small></span></label>
             {menu&&<div className="workflow-menu-settings"><label>Menu label<input maxLength="80" value={menu.label} onChange={event=>updateMenu(menu.code,{label:event.target.value})} /></label><label>Display order<input type="number" min="1" value={menu.sort_order} onChange={event=>updateMenu(menu.code,{sort_order:Number(event.target.value)||1})} /></label>
+              {entry.custom&&<div className="workflow-submenu-settings"><strong>Custom sub-menus and fields</strong>
+                {(menu.submenus||[]).map(child=><div className="workflow-custom-submenu" key={child.code}>
+                  <div className="workflow-custom-submenu-head"><label>Sub-menu label<input maxLength="80" value={child.label} onChange={event=>updateCustomSubmenu(menu,child.code,{label:event.target.value})} /></label><button type="button" className="secondary" onClick={()=>updateMenu(menu.code,{submenus:menu.submenus.filter(item=>item.code!==child.code)})}>Remove</button></div>
+                  {(child.fields||[]).map(field=><div className="workflow-custom-field" key={field.key}><input aria-label="Field label" maxLength="100" value={field.label} onChange={event=>updateCustomSubmenu(menu,child.code,{fields:child.fields.map(item=>item.key===field.key?{...item,label:event.target.value}:item)})} /><select aria-label="Field type" value={field.type||'text'} onChange={event=>updateCustomSubmenu(menu,child.code,{fields:child.fields.map(item=>item.key===field.key?{...item,type:event.target.value}:item)})}><option value="text">Text</option><option value="number">Number</option><option value="date">Date</option><option value="textarea">Long text</option></select><label><input type="checkbox" checked={Boolean(field.required)} onChange={event=>updateCustomSubmenu(menu,child.code,{fields:child.fields.map(item=>item.key===field.key?{...item,required:event.target.checked}:item)})} /> Required</label><button type="button" className="secondary" onClick={()=>updateCustomSubmenu(menu,child.code,{fields:child.fields.filter(item=>item.key!==field.key)})}>×</button></div>)}
+                  <button type="button" className="secondary" onClick={()=>addCustomField(menu,child)}>Add field</button>
+                </div>)}
+                <div className="workflow-create-menu"><label>Add sub-menu<input maxLength="80" value={submenuDrafts[menu.code]||''} onChange={event=>setSubmenuDrafts({...submenuDrafts,[menu.code]:event.target.value})} placeholder="Example: Valuation Report" /></label><button type="button" className="secondary" onClick={()=>addCustomSubmenu(menu)}>Add sub-menu</button></div>
+              </div>}
               {entry.submenus?.length>0&&<div className="workflow-submenu-settings"><strong>{entry.label} sub-menus</strong>{entry.submenus.map(child=>{
                 const selected=(menu.submenus||[]).find(item=>item.code===child.code);
                 const required=['business','residence','address'].includes(child.code);
@@ -301,6 +341,8 @@ function App() {
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
   const [detailTab, setDetailTab] = useState('Borrower');
   const [psrSubTab, setPsrSubTab] = useState('business');
+  const [customSubTab, setCustomSubTab] = useState('');
+  const [selectedCustomMenu,setSelectedCustomMenu]=useState('');
   const [viewedSubstage, setViewedSubstage] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [subProductFilter, setSubProductFilter] = useState('');
@@ -432,9 +474,20 @@ function App() {
   }));
   const currentStageConfig=stageDefinitions.find(item=>item.code===viewedStage);
   const visibleStageMenus=(currentStageConfig?.menus||fallbackStageMenus).filter(item=>item.active).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key===detailTab);
+  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key===detailTab&&(detailTab!=='Custom'||item.code===selectedCustomMenu))||visibleStageMenus.find(item=>item.screen_key===detailTab);
   const visiblePsrSubmenus=(selectedDetailMenu?.submenus||PSR_SUBMENU_FALLBACK).filter(item=>item.active).slice().sort((a,b)=>a.sort_order-b.sort_order);
+  const visibleCustomSubmenus=(selectedDetailMenu?.screen_key==='Custom'?(selectedDetailMenu.submenus||[]):[]).filter(item=>item.active).slice().sort((a,b)=>a.sort_order-b.sort_order);
+  const activeCustomSubmenu=visibleCustomSubmenus.find(item=>item.code===customSubTab)||visibleCustomSubmenus[0];
   const stageHistory = history.filter(item => item.from_stage === viewedStage || item.to_stage === viewedStage);
+  const notificationItems=[
+    ...queries.filter(item=>item.status==='OPEN').map(item=>({key:'query-'+item.id,title:'Open query · '+item.subject,detail:'Assigned to '+item.assigned_role,time:item.created_at})),
+    ...documents.filter(item=>item.review_status==='REJECTED').map(item=>({key:'document-'+item.id,title:'Document rejected · '+item.file_name,detail:item.review_remarks||item.stage+' / '+item.sub_stage,time:item.reviewed_at||item.uploaded_at})),
+  ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
+  const applicationAudit=[
+    ...history.map(item=>({key:'movement-'+item.id,time:item.created_at,actor:'Employee '+item.actor_id,action:`Moved ${item.from_stage}${item.from_sub_stage?' / '+item.from_sub_stage:''} → ${item.to_stage}${item.to_sub_stage?' / '+item.to_sub_stage:''}`,detail:item.remarks||`${item.from_status||''} → ${item.to_status||''}`})),
+    ...Object.entries(sections).filter(([,item])=>item.updated_at).map(([code,item])=>({key:'section-'+code,time:item.updated_at,actor:'Employee '+item.updated_by,action:'Saved section · '+code.replaceAll('_',' '),detail:item.completion_status})),
+    ...documents.flatMap(item=>[{key:'upload-'+item.id,time:item.uploaded_at,actor:'Employee '+item.uploaded_by,action:'Uploaded · '+item.file_name,detail:item.stage+' / '+item.sub_stage},...(item.reviewed_at?[{key:'review-'+item.id,time:item.reviewed_at,actor:'Employee '+item.reviewed_by,action:'Document '+item.review_status.toLowerCase()+' · '+item.file_name,detail:item.review_remarks||item.category}]:[])]),
+  ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
   const activeSubstage = viewedStage && detail
     ? viewedSubstage || (viewedStage === detail.stage ? detail.sub_stage : stageSubstages[viewedStage]?.[0])
     : '';
@@ -518,6 +571,11 @@ function App() {
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/workflow-action?action=' + action, values); await load();}
     catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
+  function openWorkspacePage(target) {
+    const params=new URLSearchParams();if(branch)params.set('branch',String(branch));
+    window.history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));
+    setPage(target);
+  }
 
   const sectionDefinitions = {
     Borrower: ['borrower', [
@@ -577,22 +635,26 @@ function App() {
     </nav></aside>
     <main className="workspace">
       {alert}
-      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && session.access_admin ? <ProductSetup request={request} setError={setError} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && session.access_admin ? <ProductSetup request={request} setError={setError} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{stageLabels[detail.stage]||detail.stage}</strong></div>
           <div><span>Status</span><strong>{detail.status}</strong></div><div className="meta-app-id"><span>Application</span><strong>{detail.application_number}</strong></div>
         </div>
-        <nav className="workflow-ribbon" aria-label="Application workflow stages">
+        <div className="workflow-ribbon-wrap"><nav className="workflow-ribbon" aria-label="Application workflow stages">
           {stages.map((stageName,index)=>{
             const label=stageLabels[stageName]||(stageName==='Sales'?'Application':stageName==='Disbursement'?'Disbursal':stageName);
             const tooltip=`${label}${detail.stage===stageName?' · Current stage':''}. Sub-stages: ${(stageSubstages[stageName]||[]).join(', ')}`;
             const state=detail.stage===stageName?'current':stages.indexOf(detail.stage)>index?'completed':'';
             return <button type="button" key={stageName} className={`workflow-step ${state} ${viewedStage===stageName?'inspected':''}`} title={tooltip} aria-label={tooltip} aria-current={detail.stage===stageName?'step':undefined} onClick={()=>openWorkflowStage(stageName)}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{label}</span></button>;
           })}
-        </nav>
+        </nav><div className="workflow-quick-actions">
+          <details className="workflow-ribbon-popover"><summary aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><section className="workflow-ribbon-panel"><h3>Notifications</h3>{notificationItems.length?notificationItems.map(item=><article key={item.key}><strong>{item.title}</strong><span>{item.detail}</span><small>{item.time||'—'}</small></article>):<p>No open queries or rejected documents for this application.</p>}</section></details>
+          <details className="workflow-ribbon-popover"><summary aria-label="Application audit log" title="Application audit log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5" /></svg></summary><section className="workflow-ribbon-panel"><h3>Application audit log</h3>{applicationAudit.length?applicationAudit.slice(0,30).map(item=><article key={item.key}><strong>{item.action}</strong><span>{item.detail}</span><small>{item.time||'—'} · {item.actor}</small></article>):<p>No application activity is recorded yet.</p>}</section></details>
+          <details className="workflow-ribbon-popover"><summary aria-label="Workflow settings" title="Workflow settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 3.1-.2-.1a1.7 1.7 0 0 0-1.9.3l-.1.1h-3.6l-.1-.2a1.7 1.7 0 0 0-1.5-1h-.3l-3.1-1.8.1-.2a1.7 1.7 0 0 0-.3-1.9l-.1-.1v-3.6l.2-.1a1.7 1.7 0 0 0 1-1.5v-.3l1.8-3.1.2.1a1.7 1.7 0 0 0 1.9-.3l.1-.1h3.6l.1.2a1.7 1.7 0 0 0 1.5 1h.3l3.1 1.8-.1.2a1.7 1.7 0 0 0 .3 1.9l.1.1v3.6z" /></svg></summary><section className="workflow-ribbon-panel workflow-settings-panel"><h3>Settings</h3>{session.access_admin&&<><button type="button" onClick={()=>openWorkspacePage('workflow')}>Workflow master</button><button type="button" onClick={()=>openWorkspacePage('access')}>Employee access & audit</button><button type="button" onClick={()=>openWorkspacePage('products')}>Product setup</button></>}<button type="button" onClick={signOut}>Sign out</button></section></details>
+        </div></div>
         <div className="application-tabs" aria-label={`${stageLabels[viewedStage]||viewedStage} sections`}>
-          {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key ? 'selected' : ''} type="button" aria-pressed={detailTab === menu.screen_key} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');}}>{menu.label}</button>)}
+          {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)?'selected':''} type="button" aria-pressed={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');if(menu.screen_key==='Custom'){setSelectedCustomMenu(menu.code);setCustomSubTab(menu.submenus?.find(item=>item.active)?.code||'');}}}>{menu.label}</button>)}
         </div>
         <div className="application-layout">
           {detailTab === 'Stage' && <nav className="stage-substage-nav" aria-label={`${viewedStage} sub-stages`}>
@@ -606,6 +668,7 @@ function App() {
           </nav>}
           <div className="application-content">
         {detailTab === 'PSR' && visiblePsrSubmenus.length>0 && <nav className="psr-subtabs" aria-label="PSR sections">{visiblePsrSubmenus.map(item=><button type="button" key={item.code} className={psrSubTab===item.code?'selected':''} aria-pressed={psrSubTab===item.code} onClick={()=>setPsrSubTab(item.code)}>{item.label}</button>)}</nav>}
+        {detailTab === 'Custom' && visibleCustomSubmenus.length>0 && <nav className="psr-subtabs" aria-label={`${selectedDetailMenu?.label} sections`}>{visibleCustomSubmenus.map(item=><button type="button" key={item.code} className={(activeCustomSubmenu?.code===item.code)?'selected':''} aria-pressed={activeCustomSubmenu?.code===item.code} onClick={()=>setCustomSubTab(item.code)}>{item.label}</button>)}</nav>}
         {detailTab === 'Stage' && <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
@@ -693,6 +756,12 @@ function App() {
             </form>
           </section>;
         })()}
+        {detailTab === 'Custom' && selectedDetailMenu && activeCustomSubmenu && (()=>{
+          const code=`custom_${selectedDetailMenu.code.slice(7)}_${activeCustomSubmenu.code}`;
+          const saved=sections[code]?.payload||{};
+          const fields=activeCustomSubmenu.fields||[];
+          return <section className="panel entry"><div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage} · CUSTOM WORKFLOW</span><h2>{selectedDetailMenu.label} / {activeCustomSubmenu.label}</h2></div><span className="status-pill">{sections[code]?.completion_status||'Not entered'}</span></div>{viewedStage!==detail.stage&&<p className="integration-note">Read-only view: custom workflow data can be entered in the application’s current stage.</p>}{!fields.length&&<p className="muted-copy">No fields configured. Super Admin can add fields in Workflow master.</p>}<form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>{fields.map(field=>{const value=sectionDraft[field.key]??saved[field.key]??'';return <label className={field.type==='textarea'?'field-wide':''} key={field.key}>{field.label}{field.type==='textarea'?<textarea name={field.key} required={field.required} disabled={viewedStage!==detail.stage} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>:<input name={field.key} type={field.type||'text'} required={field.required} disabled={viewedStage!==detail.stage} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>}</label>})}{fields.length>0&&<button className="accent" disabled={busy||viewedStage!==detail.stage}>Save {activeCustomSubmenu.label}</button>}</form></section>;
+        })()}
         {detailTab === 'Financial' && (() => {
           const [code, fields] = sectionDefinitions['Product details'];
           const saved = sections[code]?.payload || {};
@@ -726,7 +795,7 @@ function App() {
         </section>}
           </div>
         </div>
-      </> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : <>
+      </> : <>
         <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
         {page === 'dashboard' && <div className="reference-dashboard">
           <section className="dashboard-toolbar" aria-label="Dashboard filters">

@@ -114,12 +114,17 @@ assigned branches. APIs enforce branch access separately on every request.
 
 Super Admins can open **Workflow master** to assign the supported application
 sections to each workflow stage, change their display labels/order, configure
-PSR sub-menu labels, and edit the operational sub-stage sequence and entry/outcome
-sub-stages. The same stage ribbon and section menu design is used from Pre-Ops
-through QC. Workflow transitions, application filters and document stage selection
-read the saved LOS master. A save is rejected if it would remove a sub-stage still
-used by a live application. The supported main-stage/action codes remain fixed so
-role checks and approval controls cannot be bypassed by configuration.
+PSR sub-menu labels, edit operational sub-stages, and create custom main menus,
+sub-menus, and form fields. Custom values are stored in the LOS master and custom
+form data is saved per application with the current stage role checks. The same
+stage ribbon and section menu design is used from Pre-Ops through QC. Workflow
+transitions, application filters and document stage selection read the saved LOS
+master. A save is rejected if it would remove a sub-stage still used by a live
+application. The supported main-stage/action codes remain fixed so role checks
+and approval controls cannot be bypassed by configuration. On an application,
+the ribbon quick actions show open-query/rejected-document notifications and an
+audit timeline from stage movements, section saves and document events. The gear
+menu links Super Admins to workflow, product and employee access/audit setup.
 
 Super Admins can open **Product setup** to create a draft product/sub-product
 version, enter approved amount/tenure limits, configure dynamic fields and set

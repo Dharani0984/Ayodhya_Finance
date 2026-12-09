@@ -192,7 +192,7 @@ WORKFLOW_STAGE_SUBSTAGES = {
 }
 WORKFLOW_MENU_SCREENS = {
     "Borrower", "Guarantor", "PSR", "Bureau", "Bank summary", "Deviation", "Query",
-    "Stage", "Financial", "Agreement", "Disbursement", "QC", "Rejected Docs", "TAT",
+    "Stage", "Financial", "Agreement", "Disbursement", "QC", "Rejected Docs", "TAT", "Custom",
 }
 WORKFLOW_MENU_CATALOG = [
     {"code": "borrower", "label": "Borrower", "screen_key": "Borrower"},
@@ -223,6 +223,19 @@ def validate_workflow_master(configuration):
     stages = configuration.get("stages") if isinstance(configuration, dict) else None
     if not isinstance(stages, list) or len(stages) != len(WORKFLOW_STAGE_SUBSTAGES):
         raise HTTPException(422, "Workflow master must include all eight supported stages")
+    custom_menus = configuration.get("custom_menus", [])
+    if not isinstance(custom_menus, list) or len(custom_menus) > 40:
+        raise HTTPException(422, "Custom menu catalog must contain at most 40 entries")
+    custom_codes = set()
+    for custom in custom_menus:
+        if not isinstance(custom, dict):
+            raise HTTPException(422, "Each custom menu must be an object")
+        code = custom.get("code")
+        if not isinstance(code, str) or not re.fullmatch(r"custom_[a-z0-9_]{1,25}", code) or code in custom_codes:
+            raise HTTPException(422, "Custom menu codes must be unique custom_ identifiers")
+        custom_codes.add(code)
+        if not isinstance(custom.get("label"), str) or not custom["label"].strip() or len(custom["label"]) > 80:
+            raise HTTPException(422, f"Custom menu {code} needs a display label up to 80 characters")
     stage_codes = set()
     for stage in stages:
         if not isinstance(stage, dict):
@@ -265,9 +278,12 @@ def validate_workflow_master(configuration):
             menu_codes.add(menu_code)
             if not isinstance(screen, str) or screen not in WORKFLOW_MENU_SCREENS:
                 raise HTTPException(422, f"Menu {menu_code} uses an unsupported screen")
-            if screen in menu_screens:
+            if screen == "Custom" and menu_code not in custom_codes:
+                raise HTTPException(422, f"Custom menu {menu_code} must exist in the master catalog")
+            screen_identity = menu_code if screen == "Custom" else screen
+            if screen_identity in menu_screens:
                 raise HTTPException(422, f"Stage {code} cannot assign the same screen more than once")
-            menu_screens.add(screen)
+            menu_screens.add(screen_identity)
             if not isinstance(menu.get("label"), str) or not menu["label"].strip() or len(menu["label"]) > 80:
                 raise HTTPException(422, f"Menu {menu_code} needs a display label up to 80 characters")
             if not isinstance(menu.get("sort_order"), int) or menu["sort_order"] < 1 or not isinstance(menu.get("active"), bool):
@@ -285,6 +301,8 @@ def validate_workflow_master(configuration):
                 subcode = submenu.get("code")
                 if not isinstance(subcode, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", subcode) or subcode in submenu_codes:
                     raise HTTPException(422, f"Sub-menu codes in {menu_code} must be unique lowercase identifiers")
+                if screen == "Custom" and not re.fullmatch(r"[a-z][a-z0-9_]{1,14}", subcode):
+                    raise HTTPException(422, f"Custom sub-menu code {subcode} is too long")
                 submenu_codes.add(subcode)
                 if not isinstance(submenu.get("active"), bool):
                     raise HTTPException(422, f"Sub-menu {subcode} needs a valid active flag")
@@ -293,6 +311,24 @@ def validate_workflow_master(configuration):
                     raise HTTPException(422, f"Sub-menu {subcode} needs a display label up to 80 characters")
                 if not isinstance(submenu.get("sort_order"), int) or submenu["sort_order"] < 1 or not isinstance(submenu.get("active"), bool):
                     raise HTTPException(422, f"Sub-menu {subcode} needs a valid order and active flag")
+                if screen == "Custom":
+                    fields = submenu.get("fields", [])
+                    if not isinstance(fields, list) or len(fields) > 40:
+                        raise HTTPException(422, f"Sub-menu {subcode} can define at most 40 fields")
+                    field_codes = set()
+                    for field in fields:
+                        if not isinstance(field, dict):
+                            raise HTTPException(422, f"Fields in {subcode} must be objects")
+                        key = field.get("key")
+                        if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", key) or key in field_codes:
+                            raise HTTPException(422, f"Fields in {subcode} need unique lowercase identifiers")
+                        field_codes.add(key)
+                        if not isinstance(field.get("label"), str) or not field["label"].strip() or len(field["label"]) > 100:
+                            raise HTTPException(422, f"Field {key} needs a label up to 100 characters")
+                        if field.get("type", "text") not in {"text", "number", "date", "textarea"}:
+                            raise HTTPException(422, f"Field {key} has an unsupported type")
+                        if not isinstance(field.get("required", False), bool):
+                            raise HTTPException(422, f"Field {key} required must be true or false")
             if screen == "PSR" and not {"business", "residence", "address"}.issubset(active_submenu_codes):
                 raise HTTPException(422, "PSR must keep Business, Residence and Address sections assigned")
         if "Stage" not in active_screens:
@@ -318,6 +354,21 @@ def workflow_substage(code, outcome=None):
     return stage.get("outcome_substages", {}).get(outcome) if outcome else stage["entry_substage"]
 
 
+def custom_application_field(record, section_code):
+    """Find an active custom menu sub-menu assigned to the application's current stage."""
+    stage = workflow_stage_config(record["stage"])
+    if stage is None:
+        return None
+    for menu in stage.get("menus", []):
+        if menu.get("screen_key") != "Custom" or not menu.get("active"):
+            continue
+        for submenu in menu.get("submenus", []):
+            expected = f"custom_{menu['code'][7:]}_{submenu['code']}"
+            if expected == section_code and submenu.get("active"):
+                return menu, submenu
+    return None
+
+
 @app.get("/api/workflow-master")
 def get_workflow_master(user: Actor):
     master = table("los", "workflow_master")
@@ -325,7 +376,9 @@ def get_workflow_master(user: Actor):
         row = connection.execute(select(master).where(master.c.id == 1)).mappings().one_or_none()
     if row is None:
         raise HTTPException(503, "Workflow master has not been initialized; apply LOS database migrations")
-    return {"configuration": row["configuration"], "menu_catalog": WORKFLOW_MENU_CATALOG, "revision": row["revision"],
+    custom_catalog = [{"code": item["code"], "label": item["label"], "screen_key": "Custom", "custom": True}
+                      for item in (row["configuration"].get("custom_menus", []) or [])]
+    return {"configuration": row["configuration"], "menu_catalog": WORKFLOW_MENU_CATALOG + custom_catalog, "revision": row["revision"],
             "can_edit": any(item["code"] == "SUPER_ADMIN" for item in identify(user))}
 
 
@@ -353,7 +406,9 @@ def save_workflow_master(data: WorkflowMasterUpdate, user: Actor):
             configuration=data.configuration, revision=revision, updated_by=user,
             updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
         ))
-    return {"configuration": data.configuration, "revision": revision}
+    custom_catalog = [{"code": item["code"], "label": item["label"], "screen_key": "Custom", "custom": True}
+                      for item in (data.configuration.get("custom_menus", []) or [])]
+    return {"configuration": data.configuration, "menu_catalog": WORKFLOW_MENU_CATALOG + custom_catalog, "revision": revision}
 
 
 class ProductVersionInput(BaseModel):
@@ -865,14 +920,28 @@ def list_application_sections(branch: int, number: str, user: Actor):
 def save_application_section(branch: int, number: str, section_code: str,
                              data: ApplicationSectionInput, user: Actor):
     record = case_detail(branch, number, user)
-    assignment = require_section_role(user, branch, section_code)
-    if (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code]:
+    custom_field = custom_application_field(record, section_code) if section_code.startswith("custom_") else None
+    if section_code.startswith("custom_"):
+        if custom_field is None:
+            raise HTTPException(404, "Custom workflow section is not assigned to this stage")
+        custom_roles = {"Sales": {"SM", "BM"}, "Pre-Ops": {"PREOPS"}, "Credit": {"CREDIT"},
+                        "Pre-Sanction": {"PRESANCTION"}, "Sanction": {"SANCTION"},
+                        "Post-Ops": {"POSTOPS"}, "Disbursement": {"DISBURSEMENT"}, "QC": {"QC"}}
+        assignment = branch_access(user, branch, custom_roles[record["stage"]] | {"SUPER_ADMIN"})
+        if record["status"] in {"Completed", "Declined"}:
+            raise HTTPException(409, "Completed or declined applications are read-only")
+        if not re.fullmatch(r"custom_[a-z0-9_]{1,41}", section_code):
+            raise HTTPException(422, "Custom section code is invalid")
+    else:
+        assignment = require_section_role(user, branch, section_code)
+    if not section_code.startswith("custom_") and (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code]:
         raise HTTPException(409, f"{section_code.replace('_', ' ').title()} cannot be edited at this workflow stage")
     if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
         raise HTTPException(413, "Application section data exceeds 200 KB")
     payload = dict(data.payload)
     if data.completion_status == "COMPLETE":
-        required = SECTION_REQUIRED_FIELDS.get(section_code, ())
+        required = ([field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]
+                    if custom_field else SECTION_REQUIRED_FIELDS.get(section_code, ()))
         missing = [key for key in required if payload.get(key) is None or not str(payload[key]).strip()]
         if missing:
             raise HTTPException(422, "Complete these required fields: " + ", ".join(missing))
