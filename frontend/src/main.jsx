@@ -664,14 +664,13 @@ function App() {
         </div></div>
         <div className="application-tabs" aria-label={`${stageLabels[viewedStage]||viewedStage} sections`}>
           {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)?'selected':''} type="button" aria-pressed={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');if(menu.screen_key==='Custom'){setSelectedCustomMenu(menu.code);setCustomSubTab(menu.submenus?.find(item=>item.active)?.code||'');}}}>{menu.label}</button>)}
-          {detailTab === 'Stage' && <>
+          {viewedStage && (stageSubstages[viewedStage] || []).length>0 && <>
             <span className="ribbon-divider" aria-hidden="true" />
             <span className="ribbon-substage-heading">{(stageLabels[viewedStage]||viewedStage).toUpperCase()} SUB-STAGES</span>
             {(stageSubstages[viewedStage] || []).map(label=>{
-              const count=matchingCases.filter(row=>row.stage===viewedStage&&row.sub_stage.toLowerCase()===label.toLowerCase()).length;
               const current=viewedStage===detail.stage&&detail.sub_stage.toLowerCase()===label.toLowerCase();
               const selected=(viewedSubstage|| (viewedStage===detail.stage?detail.sub_stage:stageSubstages[viewedStage]?.[0]))===label;
-              return <button key={`${viewedStage}-${label}`} type="button" className={`ribbon-substage ${selected?'selected':''}`} aria-current={current?'step':undefined} onClick={()=>setViewedSubstage(label)}><span>{label}</span><small>{count}</small></button>;
+              return <button key={`${viewedStage}-${label}`} type="button" className={`ribbon-substage ${selected?'selected':''}`} aria-current={current?'step':undefined} onClick={()=>setViewedSubstage(label)}>{label}</button>;
             })}
           </>}
           {detailTab === 'Custom' && visibleCustomSubmenus.length>0 && <>
