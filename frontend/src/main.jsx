@@ -607,9 +607,13 @@ function App() {
   const detailTabSection = detailTab === 'PSR' && psrFormTab ? psrFormTab :
     {'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursement':'Disbursement','QC':'QC','Financial':'Loan details'}[detailTab];
   const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
-  const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detail?.stage || 'Sales');
+  const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Sales');
   const documentSubstages = activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
-  const visibleEvidence = detailTab === 'PSR' ? documents.filter(file=>file.stage==='PSR') : documents;
+  const visibleEvidence = detailTab === 'PSR'
+    ? documents.filter(file=>file.stage==='PSR')
+    : detailTab === 'Stage'
+      ? documents.filter(file=>file.stage===viewedStage&&file.sub_stage?.toLowerCase()===activeSubstage?.toLowerCase())
+      : documents;
 
   if (!session) return <main className="login-layout">
     <div className="login-masthead">
@@ -666,11 +670,10 @@ function App() {
           {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)?'selected':''} type="button" aria-pressed={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');if(menu.screen_key==='Custom'){setSelectedCustomMenu(menu.code);setCustomSubTab(menu.submenus?.find(item=>item.active)?.code||'');}}}>{menu.label}</button>)}
           {viewedStage && (stageSubstages[viewedStage] || []).length>0 && <>
             <span className="ribbon-divider" aria-hidden="true" />
-            <span className="ribbon-substage-heading">{(stageLabels[viewedStage]||viewedStage).toUpperCase()} SUB-STAGES</span>
             {(stageSubstages[viewedStage] || []).map(label=>{
               const current=viewedStage===detail.stage&&detail.sub_stage.toLowerCase()===label.toLowerCase();
               const selected=(viewedSubstage|| (viewedStage===detail.stage?detail.sub_stage:stageSubstages[viewedStage]?.[0]))===label;
-              return <button key={`${viewedStage}-${label}`} type="button" className={`ribbon-substage ${selected?'selected':''}`} aria-current={current?'step':undefined} onClick={()=>setViewedSubstage(label)}>{label}</button>;
+              return <button key={`${viewedStage}-${label}`} type="button" className={`ribbon-substage ${selected?'selected':''}`} aria-current={current?'step':undefined} aria-pressed={selected} onClick={()=>{setViewedSubstage(label);setDetailTab('Stage');setDocumentStage(viewedStage);setDocumentSubstage(label);}}>{label}</button>;
             })}
           </>}
           {detailTab === 'Custom' && visibleCustomSubmenus.length>0 && <>
