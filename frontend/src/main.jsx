@@ -664,20 +664,24 @@ function App() {
         </div></div>
         <div className="application-tabs" aria-label={`${stageLabels[viewedStage]||viewedStage} sections`}>
           {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)?'selected':''} type="button" aria-pressed={detailTab === menu.screen_key&&(menu.screen_key!=='Custom'||menu.code===selectedCustomMenu)} onClick={()=>{setDetailTab(menu.screen_key);if(menu.screen_key==='PSR')setPsrSubTab(menu.submenus?.find(item=>item.active)?.code||'business');if(menu.screen_key==='Custom'){setSelectedCustomMenu(menu.code);setCustomSubTab(menu.submenus?.find(item=>item.active)?.code||'');}}}>{menu.label}</button>)}
-        </div>
-        <div className="application-layout">
-          {detailTab === 'Stage' && <nav className="stage-substage-nav" aria-label={`${viewedStage} sub-stages`}>
-            <span className="substage-heading">{stageLabels[viewedStage]||viewedStage} sub-stages</span>
+          {detailTab === 'Stage' && <>
+            <span className="ribbon-divider" aria-hidden="true" />
+            <span className="ribbon-substage-heading">{(stageLabels[viewedStage]||viewedStage).toUpperCase()} SUB-STAGES</span>
             {(stageSubstages[viewedStage] || []).map(label=>{
               const count=matchingCases.filter(row=>row.stage===viewedStage&&row.sub_stage.toLowerCase()===label.toLowerCase()).length;
               const current=viewedStage===detail.stage&&detail.sub_stage.toLowerCase()===label.toLowerCase();
               const selected=(viewedSubstage|| (viewedStage===detail.stage?detail.sub_stage:stageSubstages[viewedStage]?.[0]))===label;
-              return <button key={label} type="button" className={selected?'selected':''} aria-current={current?'step':undefined} onClick={()=>setViewedSubstage(label)}><span>{label}</span><small>{count}</small></button>;
+              return <button key={`${viewedStage}-${label}`} type="button" className={`ribbon-substage ${selected?'selected':''}`} aria-current={current?'step':undefined} onClick={()=>setViewedSubstage(label)}><span>{label}</span><small>{count}</small></button>;
             })}
-          </nav>}
+          </>}
+          {detailTab === 'Custom' && visibleCustomSubmenus.length>0 && <>
+            <span className="ribbon-divider" aria-hidden="true" />
+            {visibleCustomSubmenus.map(item=><button type="button" key={item.code} className={`ribbon-substage ${(activeCustomSubmenu?.code===item.code)?'selected':''}`} aria-pressed={activeCustomSubmenu?.code===item.code} onClick={()=>setCustomSubTab(item.code)}>{item.label}</button>)}
+          </>}
+        </div>
+        <div className="application-layout">
           <div className="application-content">
         {detailTab === 'PSR' && visiblePsrSubmenus.length>0 && <nav className="psr-subtabs" aria-label="PSR sections">{visiblePsrSubmenus.map(item=><button type="button" key={item.code} className={psrSubTab===item.code?'selected':''} aria-pressed={psrSubTab===item.code} onClick={()=>setPsrSubTab(item.code)}>{item.label}</button>)}</nav>}
-        {detailTab === 'Custom' && visibleCustomSubmenus.length>0 && <nav className="psr-subtabs" aria-label={`${selectedDetailMenu?.label} sections`}>{visibleCustomSubmenus.map(item=><button type="button" key={item.code} className={(activeCustomSubmenu?.code===item.code)?'selected':''} aria-pressed={activeCustomSubmenu?.code===item.code} onClick={()=>setCustomSubTab(item.code)}>{item.label}</button>)}</nav>}
         {detailTab === 'Stage' && <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
