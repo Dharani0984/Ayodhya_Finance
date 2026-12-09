@@ -488,9 +488,9 @@ function App() {
             return <button type="button" key={stageName} className={`workflow-step ${state} ${viewedStage===stageName?'inspected':''}`} title={tooltip} aria-label={tooltip} aria-current={detail.stage===stageName?'step':undefined} onClick={()=>openWorkflowStage(stageName)}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{label}</span></button>;
           })}
         </nav>
-        <div className="application-tabs" aria-label="Application sections">
+        {viewedStage === 'Pre-Ops' && <div className="application-tabs" aria-label="Pre-Ops sections">
           {['Borrower','Guarantor','PSR','Bureau','Deviation','Query','Stage','Financial','Rejected Docs','TAT'].map(label=><button key={label} className={detailTab === label ? 'selected' : ''} type="button" aria-pressed={detailTab === label} onClick={()=>setDetailTab(label)}>{label}</button>)}
-        </div>
+        </div>}
         <div className="application-layout">
           {detailTab === 'Stage' && <nav className="stage-substage-nav" aria-label={`${viewedStage} sub-stages`}>
             <span className="substage-heading">{viewedStage} sub-stages</span>
