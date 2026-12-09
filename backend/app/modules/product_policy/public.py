@@ -1,2 +1,138 @@
-"""Stable product_policy module interface."""
-__all__: list[str] = []
+"""Supported product-policy queries and decisions for other modules."""
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from app.shared.db import database, table
+from app.shared.events.bus import event_bus
+from app.shared.events.contracts import (
+    POLICY_DECISION_RECORDED, POLICY_DECISION_RECORDED_VERSION,
+    PRODUCT_POLICY_SNAPSHOT_UPDATED, PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION,
+    PolicyDecisionRecordedV1, ProductPolicySnapshotUpdatedV1,
+)
+from fastapi.encoders import jsonable_encoder
+from app.modules.audit.public import make_event, publish_event
+from app.modules.product_policy.services.policy_engine import (
+    _resolve, calculate_emi_schedule, calculate_fees, calculate_tat, evaluate_eligibility,
+)
+
+def check_eligibility(application, test_mode=False, actor_id=None):
+    result = evaluate_eligibility(application, test_mode)
+    record_decision(application, "ELIGIBILITY", result, actor_id)
+    return result
+
+def calculate_application_fees(application, test_mode=False, actor_id=None):
+    result = calculate_fees(application, test_mode)
+    record_decision(application, "FEES", result, actor_id)
+    return result
+
+def calculate_schedule(principal, annual_rate_pct, tenure_months, repayment_type="EMI", application=None, actor_id=None):
+    policies = {}
+    product = None
+    if application is not None:
+        if application.get("product_code"):
+            product, policies, _ = _resolve(application)
+            rate = Decimal(str(annual_rate_pct))
+            if product.get("rate_min_pa") is not None and rate < Decimal(str(product["rate_min_pa"])):
+                raise ValueError("Annual rate is below the product's approved minimum")
+            if product.get("rate_max_pa") is not None and rate > Decimal(str(product["rate_max_pa"])):
+                raise ValueError("Annual rate exceeds the product's approved maximum")
+            repayment_type = product.get("repayment_type") or repayment_type
+    apr_initial_amount = None
+    if application is not None and application.get("product_code"):
+        fee_snapshot = calculate_fees(application)
+        apr_initial_amount = Decimal(str(principal)) - Decimal(str(fee_snapshot["total_charges"]))
+        if apr_initial_amount <= 0:
+            raise ValueError("Policy charges leave no net amount for the APR calculation")
+    result = calculate_emi_schedule(principal, annual_rate_pct, tenure_months, repayment_type, apr_initial_amount)
+    if product:
+        result["policy_versions"] = {"product": product["version"], **{key: row["version"] for key, row in policies.items()}}
+        result["is_draft"] = product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())
+    if application is not None:
+        record_decision(application, "SCHEDULE", result, actor_id)
+    return result
+
+def calculate_stage_tat(start, hours, branch_id, application=None, actor_id=None):
+    result = calculate_tat(start, hours, branch_id)
+    if application is not None:
+        record_decision(application, "TAT", {"due_at": result.isoformat(), "hours": hours, "branch_id": branch_id}, actor_id)
+    return result
+
+def record_decision(application, decision_type, output, actor_id=None):
+    target = table("product_policy", "decisions")
+    snapshot = dict(application)
+    versions = output.get("policy_versions", {}) if isinstance(output, dict) else {}
+    draft = bool(output.get("is_draft", False)) if isinstance(output, dict) else False
+    with database("product_policy").begin() as connection:
+        result = connection.execute(target.insert().values(
+            application_id=application.get("application_id") or application.get("id"), decision_type=decision_type,
+            input_snapshot=snapshot, output=output, policy_versions=versions, is_draft=draft,
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None), created_by=actor_id,
+        ))
+        decision_id = result.inserted_primary_key[0]
+    application_id = application.get("application_id") or application.get("id")
+    if application_id is not None:
+        event_bus.publish(POLICY_DECISION_RECORDED, POLICY_DECISION_RECORDED_VERSION, PolicyDecisionRecordedV1(
+            decision_id=str(decision_id), application_id=int(application_id), decision_type=decision_type,
+            policy_version=str(versions), result=output))
+    publish_event(make_event(event_id=f"policy-decision-{decision_id}", actor_id=actor_id,
+        actor_name=f"Employee {actor_id}" if actor_id is not None else "System", actor_role="POLICY_ENGINE",
+        occurred_at=datetime.now(timezone.utc).isoformat(), module="product_policy", entity="policy_decision",
+        entity_id=str(decision_id), action=decision_type, new_value={"policy_versions": versions, "result": output}))
+    return decision_id
+
+def publish_snapshot(resource, payload):
+    """Publish a versioned catalog snapshot for the policy-owned read store."""
+    event_bus.publish(PRODUCT_POLICY_SNAPSHOT_UPDATED, PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION,
+        ProductPolicySnapshotUpdatedV1(resource=resource, payload=jsonable_encoder(payload)))
+
+def consume_snapshot(event):
+    """Apply an owner-published product, charge, mapping or policy snapshot."""
+    resource = event.resource
+    payload = event.payload
+    if resource == "charge_mappings":
+        target = table("product_policy", "charge_mappings")
+        product_id = int(payload["product_version_id"])
+        with database("product_policy").begin() as connection:
+            connection.execute(target.delete().where(target.c.product_version_id == product_id))
+            for mapping in payload.get("items", []):
+                connection.execute(target.insert().values(product_version_id=product_id,
+                    charge_version_id=int(mapping["charge_version_id"]), is_applicable=bool(mapping.get("is_applicable", True))))
+        return
+    target_name = {"product":"products", "charge":"charges", "policy":"policies"}.get(resource)
+    if not target_name:
+        raise ValueError(f"Unsupported product-policy snapshot resource: {resource}")
+    target = table("product_policy", target_name)
+    values = {key: value for key, value in payload.items() if key in target.c}
+    if not values:
+        return
+    if resource == "product": lookup = target.c.id == values["id"]
+    elif resource == "charge": lookup = target.c.id == values["id"]
+    else: lookup = target.c.id == values["id"]
+    with database("product_policy").begin() as connection:
+        exists = connection.scalar(select(target.c.id).where(lookup))
+        if exists:
+            connection.execute(target.update().where(lookup).values(**{key:value for key,value in values.items() if key != "id"}))
+        else:
+            connection.execute(target.insert().values(**values))
+
+def subscribe_snapshot_consumer():
+    event_bus.subscribe(PRODUCT_POLICY_SNAPSHOT_UPDATED, PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION, consume_snapshot)
+
+def get_product(product_code, sub_product_code="STANDARD", version=None):
+    products = table("product_policy", "products")
+    query = select(products).where(products.c.product_code == product_code,
+        products.c.sub_product_code == sub_product_code, products.c.is_active.is_(True))
+    if version is not None: query = query.where(products.c.version == version)
+    else: query = query.order_by(products.c.version.desc())
+    with database("product_policy").connect() as connection:
+        row = connection.execute(query).first()
+    return dict(row._mapping) if row else None
+
+def create_router(actor_dependency):
+    from app.modules.product_policy.api.router import create_router as build
+    return build(actor_dependency)
+
+__all__ = ["calculate_application_fees", "calculate_emi_schedule", "calculate_schedule",
+           "calculate_stage_tat", "check_eligibility", "consume_snapshot", "create_router", "get_product",
+           "publish_snapshot", "record_decision", "subscribe_snapshot_consumer"]

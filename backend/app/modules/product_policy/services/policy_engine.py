@@ -1,0 +1,218 @@
+"""Config-driven product policy calculations; no business thresholds are embedded here."""
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+import calendar
+import math
+
+from sqlalchemy import and_, or_, select
+
+from app.shared.db import database, table
+
+CENT = Decimal("0.01")
+
+def _money(value):
+    return Decimal(str(value or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+def _effective(row, day, test_mode):
+    status = row.get("approval_status", row.get("status"))
+    allowed = {"APPROVED"}
+    if test_mode:
+        allowed |= {"DRAFT", "DRAFT_PENDING_APPROVAL", "PENDING_APPROVAL"}
+    start, end = row.get("effective_from"), row.get("effective_to")
+    return status in allowed and (start is None or start <= day) and (end is None or end >= day)
+
+def _resolve(application, test_mode=False):
+    today = application.get("as_of_date") or date.today()
+    if isinstance(today, str): today = date.fromisoformat(today)
+    products, policies = table("product_policy", "products"), table("product_policy", "policies")
+    code = application.get("product_code")
+    subcode = application.get("sub_product_code") or "STANDARD"
+    with database("product_policy").connect() as connection:
+        product_rows = connection.execute(select(products).where(products.c.product_code == code,
+            products.c.sub_product_code == subcode, products.c.is_active.is_(True))).mappings().all()
+        product_rows = [dict(row) for row in product_rows if _effective(dict(row), today, test_mode)]
+        if not product_rows and subcode != "STANDARD":
+            product_rows = connection.execute(select(products).where(products.c.product_code == code,
+                products.c.sub_product_code == "STANDARD", products.c.is_active.is_(True))).mappings().all()
+            product_rows = [dict(row) for row in product_rows if _effective(dict(row), today, test_mode)]
+        if not product_rows:
+            raise LookupError(f"No effective approved product configuration for {code}/{subcode}")
+        product = max(product_rows, key=lambda item: item["version"])
+        rows = connection.execute(select(policies).where(
+            policies.c.product_code.in_([code, "GLOBAL", "GLOBAL_DEFAULT"]))).mappings().all()
+    effective = [dict(row) for row in rows if _effective(dict(row), today, test_mode)]
+    resolved = {}
+    for row in effective:
+        previous = resolved.get(row["policy_key"])
+        # Product-specific policy wins over GLOBAL; within a scope latest version wins.
+        rank = (row["product_code"] == code, row["version"])
+        if previous is None or rank > previous[0]:
+            resolved[row["policy_key"]] = (rank, row)
+    return product, {key: row for key, (_, row) in resolved.items()}, today
+
+def _policy_value(row):
+    value = row["policy_value"]
+    if isinstance(value, dict) and "value" in value: return value["value"]
+    return value
+
+def _age_on(birth_date, on_date):
+    if isinstance(birth_date, str): birth_date = date.fromisoformat(birth_date)
+    return on_date.year - birth_date.year - ((on_date.month, on_date.day) < (birth_date.month, birth_date.day))
+
+def evaluate_eligibility(application, test_mode=False):
+    product, policies, today = _resolve(application, test_mode)
+    config = product.get("configuration") or {}
+    values = {key: _policy_value(row) for key, row in policies.items()}
+    # Product-specific policy overrides may also be stored on product configuration.
+    rules = []
+    def check(code, actual, threshold, passed, operator):
+        rules.append({"rule_code": code, "actual_value": actual, "threshold": threshold,
+                      "operator": operator, "passed": bool(passed)})
+    required_policy_keys = set(config.get("required_policy_keys", []))
+    required_policy_keys.update({"age_min_at_application_years", "age_max_at_application_years",
+        "age_max_at_maturity_years", "foir_max_pct", "bureau_min_score"})
+    if product.get("category") in {"SECURED", "VEHICLE"}:
+        required_policy_keys.add("ltv_max_pct")
+    if application.get("employment_type") is not None or application.get("months_with_current_employer") is not None:
+        required_policy_keys.add("employer_min_months")
+    for key in sorted(required_policy_keys):
+        if key not in values:
+            check("POLICY_REQUIRED_" + key.upper(), None, "APPROVED_POLICY_REQUIRED", False, "configured")
+    dob = application.get("date_of_birth")
+    if dob:
+        age = _age_on(dob, today)
+        min_age = values.get("age_min_at_application_years")
+        max_age = values.get("age_max_at_application_years")
+        if min_age is not None: check("AGE_MIN", age, min_age, age >= int(min_age), ">=")
+        if max_age is not None: check("AGE_MAX_AT_APPLICATION", age, max_age, age <= int(max_age), "<=")
+        maturity = application.get("maturity_date")
+        if maturity is None and application.get("tenure_months") is not None:
+            month_index = today.year * 12 + today.month - 1 + int(application["tenure_months"])
+            maturity_month = month_index % 12 + 1
+            maturity_year = month_index // 12
+            maturity_day = min(today.day, calendar.monthrange(maturity_year, maturity_month)[1])
+            maturity = date(maturity_year, maturity_month, maturity_day)
+        if maturity:
+            if isinstance(maturity, str): maturity = date.fromisoformat(maturity)
+            maturity_age = _age_on(dob, maturity)
+            max_maturity = values.get("age_max_at_maturity_years")
+            if max_maturity is not None:
+                check("AGE_MAX_AT_MATURITY", maturity_age, max_maturity, maturity_age <= int(max_maturity), "<=")
+    elif any(values.get(key) is not None for key in ("age_min_at_application_years", "age_max_at_application_years", "age_max_at_maturity_years")):
+        check("DATE_OF_BIRTH_REQUIRED", None, "date_of_birth", False, "required")
+    amount = Decimal(str(application.get("requested_amount", 0)))
+    if product.get("amount_min") is not None: check("AMOUNT_MIN", str(amount), str(product["amount_min"]), amount >= Decimal(str(product["amount_min"])), ">=")
+    if product.get("amount_max") is not None: check("AMOUNT_MAX", str(amount), str(product["amount_max"]), amount <= Decimal(str(product["amount_max"])), "<=")
+    tenure = application.get("tenure_months")
+    if tenure is not None:
+        if product.get("tenure_min") is not None: check("TENURE_MIN", tenure, product["tenure_min"], int(tenure) >= product["tenure_min"], ">=")
+        if product.get("tenure_max") is not None: check("TENURE_MAX", tenure, product["tenure_max"], int(tenure) <= product["tenure_max"], "<=")
+    for key, actual, code in (("foir_max_pct", application.get("foir_pct"), "FOIR_MAX"),
+                              ("bureau_min_score", application.get("bureau_score"), "BUREAU_MIN_SCORE"),
+                              ("ltv_max_pct", application.get("ltv_pct"), "LTV_MAX")):
+        if key == "ltv_max_pct" and product.get("category") not in {"SECURED", "VEHICLE"}:
+            continue
+        threshold = values.get(key)
+        if threshold is not None:
+            if actual is None:
+                check(code, None, threshold, False, "<=" if key != "bureau_min_score" else ">=")
+            else:
+                numeric = Decimal(str(actual)); bound = Decimal(str(threshold))
+                check(code, str(numeric), str(bound), numeric <= bound if key != "bureau_min_score" else numeric >= bound,
+                      "<=" if key != "bureau_min_score" else ">=")
+    employer_rule = values.get("employer_min_months")
+    if employer_rule is not None:
+        months = application.get("months_with_current_employer")
+        salaried = application.get("employment_type") == "SALARIED"
+        check("EMPLOYMENT_TYPE", application.get("employment_type"), "SALARIED", salaried, "==")
+        check("EMPLOYER_TENURE_MIN", months, employer_rule,
+              months is not None and int(months) >= int(employer_rule), ">=")
+    return {"eligible": all(row["passed"] for row in rules), "rules": rules,
+            "policy_versions": {"product": product["version"], **{key: row["version"] for key, row in policies.items()}},
+            "is_draft": product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())}
+
+def _charge_rows(product, application, test_mode):
+    maps, charges = table("product_policy", "charge_mappings"), table("product_policy", "charges")
+    with database("product_policy").connect() as connection:
+        ids = connection.execute(select(maps.c.charge_version_id).where(
+            maps.c.product_version_id == product["id"], maps.c.is_applicable.is_(True))).scalars().all()
+        if not ids: return []
+        rows = connection.execute(select(charges).where(charges.c.id.in_(ids))).mappings().all()
+    day = application.get("as_of_date") or date.today()
+    if isinstance(day, str): day = date.fromisoformat(day)
+    return [dict(row) for row in rows if _effective(dict(row), day, test_mode)]
+
+def calculate_fees(application, test_mode=False):
+    product, policies, _ = _resolve(application, test_mode)
+    charge_rows = _charge_rows(product, application, test_mode)
+    principal = Decimal(str(application.get("sanctioned_amount", application.get("requested_amount", 0))))
+    gst_rate = Decimal("0")
+    for row in charge_rows:
+        if row["charge_code"] == "GST_RATE": gst_rate = Decimal(str(row["value"] or 0)) / 100
+    charges = []
+    total_deductions = Decimal("0")
+    upfront_collected = Decimal("0")
+    actuals = application.get("actuals", {}) or {}
+    for row in charge_rows:
+        if row["charge_code"] == "GST_RATE": continue
+        stage, calc = row["payable_stage"], row["calc_type"]
+        if stage not in {"LOGIN", "DISBURSAL"}: continue
+        if calc == "ACTUALS": base = Decimal(str(actuals.get(row["charge_code"], 0)))
+        elif calc == "PERCENT": base = principal * Decimal(str(row["value"] or 0)) / 100
+        else: base = Decimal(str(row["value"] or 0))
+        if row["max_cap"] is not None: base = min(base, Decimal(str(row["max_cap"])))
+        tax = Decimal("0") if not row["gst_applicable"] else (base * gst_rate if not row["gst_inclusive"] else base - base / (1 + gst_rate) if gst_rate else Decimal("0"))
+        total = _money(base + tax if not row["gst_inclusive"] else base)
+        charges.append({"charge_code": row["charge_code"], "stage": stage, "base": str(_money(base)), "gst": str(_money(tax)), "total": str(total)})
+        total_deductions += total
+        if stage == "LOGIN": upfront_collected += total
+    return {"charges": charges, "total_charges": str(_money(total_deductions)),
+            "upfront_login_collected": str(_money(upfront_collected)),
+            "net_disbursal": str(_money(principal - total_deductions + upfront_collected)),
+            "policy_versions": {"product": product["version"], **{key: row["version"] for key, row in policies.items()}},
+            "is_draft": product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())}
+
+def calculate_emi_schedule(principal, annual_rate_pct, tenure_months, repayment_type="EMI", apr_initial_amount=None):
+    principal, rate, months = Decimal(str(principal)), Decimal(str(annual_rate_pct)) / 1200, int(tenure_months)
+    if principal <= 0 or months <= 0 or rate < 0: raise ValueError("Principal and tenure must be positive; rate cannot be negative")
+    monthly = rate
+    if repayment_type == "EMI":
+        emi = principal / months if monthly == 0 else principal * monthly * (1 + monthly) ** months / ((1 + monthly) ** months - 1)
+        schedule=[]; balance=principal
+        for period in range(1, months + 1):
+            interest=balance*monthly; pay=emi if period < months else balance + interest
+            principal_component=pay-interest; balance=max(Decimal("0"), balance-principal_component)
+            schedule.append({"period": period, "payment": str(_money(pay)), "principal": str(_money(principal_component)),
+                             "interest": str(_money(interest)), "balance": str(_money(balance))})
+    elif repayment_type in {"BULLET", "INTEREST_ONLY"}:
+        schedule=[]
+        for period in range(1, months + 1):
+            if repayment_type == "BULLET":
+                interest = principal * monthly * months if period == months else Decimal("0")
+                principal_component = principal if period == months else Decimal("0")
+                payment = interest + principal_component
+            else:
+                interest = principal * monthly
+                principal_component = principal if period == months else Decimal("0")
+                payment = interest + principal_component
+            schedule.append({"period":period,"payment":str(_money(payment)),"principal":str(_money(principal_component)),
+                             "interest":str(_money(interest)),"balance":str(_money(principal-principal_component))})
+        emi=schedule[0]["payment"]
+    else: raise ValueError("Repayment type must be EMI, BULLET or INTEREST_ONLY")
+    # Annualized effective APR from equal monthly cash-flow periods.
+    def npv(candidate):
+        initial_amount = principal if apr_initial_amount is None else Decimal(str(apr_initial_amount))
+        return -float(initial_amount) + sum(float(Decimal(row["payment"])) / ((1 + candidate) ** row["period"]) for row in schedule)
+    lo, hi = 0.0, 1.0
+    while npv(hi) > 0 and hi < 100: hi *= 2
+    for _ in range(100):
+        mid=(lo+hi)/2
+        if npv(mid) > 0: lo=mid
+        else: hi=mid
+    apr=(1+(lo+hi)/2)**12-1
+    return {"repayment_type": repayment_type, "emi": str(emi if isinstance(emi,str) else _money(emi)),
+            "schedule": schedule, "apr_pct": round(apr*100, 6)}
+
+def calculate_tat(start, hours, branch_id):
+    from app.modules.masters.public import add_working_hours
+    return add_working_hours(start, hours, branch_id)

@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "Ayodhya Finance Phase 1",
+    "name": "Ayodhya Finance - LOS, Audit and Policy Engine",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Backward-compatible staff LOS APIs. Identity and organization routes are implemented in backend/app/modules/identity_org and exposed through its public router. Other areas remain on the legacy LOS runtime until their module extraction phase. baseUrl should be http://localhost:8000/api."
+    "description": "Staff LOS APIs including audit/approval inbox and the product-policy engine. Set baseUrl, authenticate, and use a distinct checker employee for approval requests."
   },
   "variable": [
     {
@@ -43,6 +43,10 @@
     },
     {
       "key": "templateId",
+      "value": "1"
+    },
+    {
+      "key": "pendingChangeId",
       "value": "1"
     }
   ],
@@ -774,6 +778,139 @@
           "request": {
             "method": "DELETE",
             "url": "{{baseUrl}}/notification/templates/{{templateId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Audit & Maker-Checker",
+      "item": [
+        {
+          "name": "List audit events",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/audit/events?module=identity_org&page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Export audit CSV",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/audit/events/export.csv?module=identity_org"
+          }
+        },
+        {
+          "name": "Pending approvals",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/audit/pending-changes?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Approve pending change as different checker",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/audit/pending-changes/{{pendingChangeId}}/decision",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"approved\": true, \"reason\": \"Reviewed and approved\"}"
+            }
+          }
+        },
+        {
+          "name": "Reject pending change",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/audit/pending-changes/{{pendingChangeId}}/decision",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"approved\": false, \"reason\": \"Please correct and resubmit\"}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Policy Engine",
+      "item": [
+        {
+          "name": "Evaluate application eligibility",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/policy-engine/eligibility",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"application\": {\"application_id\": 1001, \"product_code\": \"PERSONAL_EMPLOYEE\", \"sub_product_code\": \"STANDARD\", \"requested_amount\": 200000, \"tenure_months\": 24, \"date_of_birth\": \"1990-01-01\", \"maturity_date\": \"2028-01-01\", \"foir_pct\": 42, \"bureau_score\": 730, \"employment_type\": \"SALARIED\", \"months_with_current_employer\": 18}}"
+            }
+          }
+        },
+        {
+          "name": "Test draft eligibility (Policy Admin only)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/policy-engine/eligibility",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"test_mode\": true, \"application\": {\"application_id\": 1001, \"product_code\": \"PERSONAL_EMPLOYEE\", \"sub_product_code\": \"STANDARD\", \"requested_amount\": 200000, \"tenure_months\": 24}}"
+            }
+          }
+        },
+        {
+          "name": "Calculate fees",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/policy-engine/fees",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"application\": {\"application_id\": 1001, \"product_code\": \"PERSONAL_EMPLOYEE\", \"sub_product_code\": \"STANDARD\", \"requested_amount\": 200000, \"sanctioned_amount\": 180000, \"actuals\": {}}}"
+            }
+          }
+        },
+        {
+          "name": "Calculate EMI / APR schedule",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/policy-engine/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"application\": {\"application_id\": 1001}, \"principal\": 180000, \"annual_rate_pct\": 28, \"tenure_months\": 36, \"repayment_type\": \"EMI\"}"
+            }
           }
         }
       ]

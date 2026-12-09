@@ -15,6 +15,9 @@ from app.modules.identity_org.events.branch_events import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, BranchChangedV1,
 )
 from app.shared.events.bus import event_bus
+from app.shared.maker_checker import request_change
+from app.modules.audit.public import list_events
+from app.modules.audit.public import make_event, publish_event
 
 
 def create_org_router(database, table, actor_dependency, identify, password_hash):
@@ -40,6 +43,20 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
     def require_permission(user_id, permission):
         if not has_permission(user_id, permission):
             raise HTTPException(403, f"Permission required: {permission}")
+
+    def maker_context(user_id):
+        users = table("identity", "users")
+        with database("identity").connect() as connection:
+            name = connection.scalar(select(users.c.full_name).where(users.c.id == user_id))
+        roles = sorted(role_codes(user_id))
+        return name or f"Employee {user_id}", ",".join(roles) or "UNKNOWN"
+
+    def audit_change(user_id, entity, entity_id, action, branch_id=None, old_value=None, new_value=None):
+        name, roles = maker_context(user_id)
+        publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user_id, actor_name=name,
+            actor_role=roles, branch_id=branch_id, occurred_at=datetime.now(timezone.utc).isoformat(),
+            module="identity_org", entity=entity, entity_id=str(entity_id), action=action,
+            old_value=old_value, new_value=new_value))
 
     def branch_assignment(user_id, branch_id):
         if "SUPER_ADMIN" in role_codes(user_id):
@@ -113,6 +130,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                 result = connection.execute(target.insert().values(**data.model_dump(), created_at=stamp, updated_at=stamp))
                 row = connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one()
             synchronize_branch(row["id"], row["branch_code"], row["name"], row["status"])
+            audit_change(user, "branch", row["id"], "CREATE", row["id"], None, branch_payload(row))
         except Exception as exc:
             if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
                 raise HTTPException(409, "Branch code already exists") from exc
@@ -133,6 +151,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                 raise HTTPException(404, "Branch not found")
             row = connection.execute(select(branches).where(branches.c.id == branch_id)).mappings().one()
         synchronize_branch(branch_id, row["branch_code"], row["name"], row["status"])
+        audit_change(user, "branch", branch_id, "UPDATE", branch_id, None, branch_payload(row))
         return branch_payload(row)
 
     @router.delete("/branches/{branch_id}")
@@ -146,6 +165,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                 raise HTTPException(404, "Active branch not found")
             row = connection.execute(select(branches).where(branches.c.id == branch_id)).mappings().one()
         synchronize_branch(branch_id, row["branch_code"], row["name"], "inactive")
+        audit_change(user, "branch", branch_id, "DELETE", branch_id, {"status":"active"}, {"status":"inactive"})
         return {"id": branch_id, "status": "inactive", "deleted_at": row["deleted_at"]}
 
     @router.get("/branches/{branch_id}/source-users")
@@ -188,36 +208,41 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
     def create_role(data: RoleInput, user: int = Depends(actor_dependency)):
         require_permission(user, "org.role.manage")
         roles = table("identity", "roles")
-        try:
-            with database("identity").begin() as connection:
-                result = connection.execute(roles.insert().values(code=data.code, display_name=data.display_name,
-                    description=data.description, status=data.status))
-                row = connection.execute(select(roles).where(roles.c.id == result.inserted_primary_key[0])).mappings().one()
-        except Exception as exc:
-            if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
-                raise HTTPException(409, "Role code already exists") from exc
-            raise
-        return dict(row)
+        with database("identity").connect() as connection:
+            if connection.scalar(select(roles.c.id).where(roles.c.code == data.code)):
+                raise HTTPException(409, "Role code already exists")
+        name, role = maker_context(user)
+        return request_change(module="identity_org", entity="role", operation="CREATE", maker_id=user,
+            maker_name=name, maker_role=role, request_data=data.model_dump(), new_value=data.model_dump(),
+            approval_url="/api/org/roles", reason="Role master change")
 
     @router.put("/roles/{role_id}")
     def update_role(role_id: int, data: RoleInput, user: int = Depends(actor_dependency)):
         require_permission(user, "org.role.manage")
         roles = table("identity", "roles")
-        with database("identity").begin() as connection:
-            result = connection.execute(roles.update().where(roles.c.id == role_id).values(**data.model_dump()))
-            if not result.rowcount:
-                raise HTTPException(404, "Role not found")
-            return dict(connection.execute(select(roles).where(roles.c.id == role_id)).mappings().one())
+        with database("identity").connect() as connection:
+            current = connection.execute(select(roles).where(roles.c.id == role_id)).mappings().one_or_none()
+        if not current:
+            raise HTTPException(404, "Role not found")
+        name, role = maker_context(user)
+        proposed = data.model_dump()
+        return request_change(module="identity_org", entity="role", operation="UPDATE", maker_id=user,
+            maker_name=name, maker_role=role, entity_id=role_id,
+            request_data={"id": role_id, "values": proposed}, old_value=dict(current), new_value=proposed,
+            approval_url=f"/api/org/roles/{role_id}", reason="Role master change")
 
     @router.delete("/roles/{role_id}")
     def deactivate_role(role_id: int, user: int = Depends(actor_dependency)):
         require_permission(user, "org.role.manage")
         roles = table("identity", "roles")
-        with database("identity").begin() as connection:
-            result = connection.execute(roles.update().where(roles.c.id == role_id).values(status="inactive"))
-            if not result.rowcount:
-                raise HTTPException(404, "Role not found")
-        return {"id": role_id, "status": "inactive"}
+        with database("identity").connect() as connection:
+            current = connection.execute(select(roles).where(roles.c.id == role_id)).mappings().one_or_none()
+        if not current:
+            raise HTTPException(404, "Role not found")
+        name, role = maker_context(user)
+        return request_change(module="identity_org", entity="role", entity_id=role_id, operation="DEACTIVATE",
+            maker_id=user, maker_name=name, maker_role=role, request_data={"id": role_id}, old_value=dict(current),
+            new_value={"status": "inactive"}, approval_url=f"/api/org/roles/{role_id}", reason="Role deactivation")
 
     class PermissionMatrixInput(BaseModel):
         permissions: dict[str, bool]
@@ -226,25 +251,24 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
     def save_role_permissions(role_id: int, data: PermissionMatrixInput, user: int = Depends(actor_dependency)):
         require_permission(user, "org.role.manage")
         roles, matrix = table("identity", "roles"), table("identity", "role_permission")
-        with database("identity").begin() as connection:
+        with database("identity").connect() as connection:
             role = connection.execute(select(roles).where(roles.c.id == role_id)).mappings().one_or_none()
             if role is None:
                 raise HTTPException(404, "Role not found")
             if role["code"] in {"SUPER_ADMIN", "ADMIN"} and "SUPER_ADMIN" not in role_codes(user):
                 raise HTTPException(403, "Only Super Admin can change Admin permissions")
-            stamp = now()
+            old_permissions = {}
             for code, allowed in data.permissions.items():
                 if not re.fullmatch(r"[a-z][a-z0-9_.]{2,99}", code):
                     raise HTTPException(422, f"Invalid permission code: {code}")
                 current = connection.execute(select(matrix).where(matrix.c.role_id == role_id,
                     matrix.c.permission_code == code)).mappings().one_or_none()
-                values = {"is_allowed": allowed, "updated_by": user, "updated_at": stamp}
-                if current:
-                    connection.execute(matrix.update().where(matrix.c.role_id == role_id,
-                        matrix.c.permission_code == code).values(**values))
-                else:
-                    connection.execute(matrix.insert().values(role_id=role_id, permission_code=code, **values))
-        return {"role_id": role_id, "permissions": data.permissions}
+                old_permissions[code] = bool(current["is_allowed"]) if current else False
+        name, role = maker_context(user)
+        return request_change(module="identity_org", entity="role_permissions", entity_id=role_id,
+            operation="UPDATE", maker_id=user, maker_name=name, maker_role=role,
+            request_data={"role_id": role_id, "permissions": data.permissions}, old_value=old_permissions,
+            new_value=data.permissions, approval_url=f"/api/org/roles/{role_id}/permissions", reason="Permission matrix change")
 
     class EmployeeInput(BaseModel):
         emp_code: str = Field(min_length=2, max_length=40, pattern="^[A-Za-z0-9_-]+$")
@@ -340,6 +364,8 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             employee_id = result.inserted_primary_key[0]
             connection.execute(assignments.insert().values(user_id=employee_id, branch_id=data.branch_id, role_id=role["id"]))
             row = connection.execute(select(users).where(users.c.id == employee_id)).mappings().one()
+        audit_change(user, "employee", employee_id, "CREATE", data.branch_id, None,
+            {"emp_code": data.emp_code.upper(), "name": data.name.strip(), "role": data.role, "branch_id": data.branch_id, "status": row["status"]})
         return {**employee_payload(row), "emp_code": data.emp_code.upper(), "name": data.name.strip(),
                 "role": data.role, "branch_id": data.branch_id, "reporting_to": data.reporting_to}
 
@@ -368,6 +394,8 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             connection.execute(assignments.delete().where(assignments.c.user_id == employee_id))
             connection.execute(assignments.insert().values(user_id=employee_id, branch_id=data.branch_id, role_id=role["id"]))
             row = connection.execute(select(users).where(users.c.id == employee_id)).mappings().one()
+        audit_change(user, "employee", employee_id, "UPDATE", data.branch_id, None,
+            {"emp_code": data.emp_code.upper(), "name": data.name.strip(), "role": data.role, "branch_id": data.branch_id, "status": row["status"]})
         return {**employee_payload(row), "emp_code": data.emp_code.upper(), "name": data.name.strip(),
                 "role": data.role, "branch_id": data.branch_id, "reporting_to": data.reporting_to}
 
@@ -380,6 +408,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                 .values(status="inactive", exit_date=today()))
             if result.rowcount != 1:
                 raise HTTPException(404, "Active employee not found")
+        audit_change(user, "employee", employee_id, "DEACTIVATE", None, {"status":"active"}, {"status":"inactive"})
         return {"id": employee_id, "status": "inactive", "exit_date": today()}
 
     TEMPLATE_HEADERS = {
@@ -572,51 +601,44 @@ def create_employee_access_router(database, table, actor_dependency, branch_acce
     @router.get("/api/branches/{branch}/employee-access")
     def employee_access(branch: int, user: int = Depends(actor_dependency)):
         branch_access(user, branch, {"SUPER_ADMIN"})
-        users, roles, assignments, audit = (table("identity", name) for name in (
-            "users", "roles", "user_branch_roles", "access_audit"
+        users, roles, assignments = (table("identity", name) for name in (
+            "users", "roles", "user_branch_roles"
         ))
         with database("identity").connect() as connection:
             employees = connection.execute(select(users.c.id, users.c.employee_code, users.c.status)
                 .order_by(users.c.employee_code)).mappings().all()
             role_options = connection.execute(select(roles.c.id, roles.c.code).order_by(roles.c.code)).mappings().all()
             mappings = connection.execute(select(assignments).where(assignments.c.branch_id == branch)).mappings().all()
-            changes = connection.execute(select(audit).where(audit.c.branch_id == branch)
-                .order_by(audit.c.id.desc()).limit(50)).mappings().all()
+        changes, _ = list_events({"branch_id": branch, "module": "identity_org", "entity": "employee_access"}, 1, 50)
+        changes = [{"id": item["id"], "created_at": item["occurred_at"],
+            "employee_id": (item.get("new_value") or {}).get("employee_id"),
+            "role_id": (item.get("new_value") or {}).get("role_id"),
+            "actor_id": item.get("actor_id"), "action": item["action"]} for item in changes]
         return {"employees": employees, "roles": role_options, "assignments": mappings, "audit": changes}
 
     @router.post("/api/branches/{branch}/employee-access")
     def change_employee_access(branch: int, data: RoleAssignment, user: int = Depends(actor_dependency)):
         branch_access(user, branch, {"SUPER_ADMIN"})
-        users, roles, assignments, audit = (table("identity", name) for name in (
-            "users", "roles", "user_branch_roles", "access_audit"
+        users, roles, assignments = (table("identity", name) for name in (
+            "users", "roles", "user_branch_roles"
         ))
         values = {"user_id": data.employee_id, "branch_id": branch, "role_id": data.role_id}
-        try:
-            with database("identity").begin() as connection:
-                role = connection.scalar(select(roles.c.code).where(roles.c.id == data.role_id))
-                if not role or not connection.scalar(select(users.c.id).where(users.c.id == data.employee_id)):
-                    raise HTTPException(404, "Employee or role unavailable")
-                if role == "SUPER_ADMIN" or data.employee_id == user:
-                    raise HTTPException(403, "This assignment is managed separately")
-                lookup = select(assignments).filter_by(**values)
-                if data.grant:
-                    if connection.execute(lookup).first():
-                        return {"changed": False}
-                    connection.execute(assignments.insert().values(**values))
-                else:
-                    removed = connection.execute(assignments.delete().where(
-                        assignments.c.user_id == data.employee_id, assignments.c.role_id == data.role_id,
-                        assignments.c.branch_id == branch,
-                    ))
-                    if removed.rowcount == 0:
-                        return {"changed": False}
-                connection.execute(audit.insert().values(
-                    actor_id=user, employee_id=data.employee_id, branch_id=branch, role_id=data.role_id,
-                    action="Granted" if data.grant else "Revoked",
-                    created_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                ))
-        except IntegrityError as failure:
-            raise HTTPException(409, "Access changed concurrently. Reload and try again.") from failure
-        return {"changed": True}
+        with database("identity").connect() as connection:
+            role = connection.scalar(select(roles.c.code).where(roles.c.id == data.role_id))
+            employee = connection.execute(select(users.c.id, users.c.full_name).where(users.c.id == data.employee_id)).mappings().one_or_none()
+            exists = connection.execute(select(assignments).filter_by(**values)).first()
+        if not role or not employee:
+            raise HTTPException(404, "Employee or role unavailable")
+        if role == "SUPER_ADMIN" or data.employee_id == user:
+            raise HTTPException(403, "This assignment is managed separately")
+        if data.grant == bool(exists):
+            return {"changed": False}
+        name, maker_role = maker_context(user)
+        return request_change(module="identity_org", entity="employee_access", entity_id=data.employee_id,
+            operation="GRANT" if data.grant else "REVOKE", maker_id=user, maker_name=name, maker_role=maker_role,
+            branch_id=branch, request_data={"employee_id": data.employee_id, "role_id": data.role_id,
+                "branch_id": branch, "grant": data.grant},
+            old_value={"assigned": bool(exists)}, new_value={"assigned": data.grant, "role": role},
+            approval_url=f"/api/branches/{branch}/employee-access", reason="Employee access change")
 
     return router

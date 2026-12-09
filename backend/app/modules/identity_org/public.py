@@ -37,7 +37,13 @@ def require_access_admin(user_id: int, branch_id: int):
     return branch_access(user_id, branch_id, {"SUPER_ADMIN"})
 
 
+def register_approval_handlers():
+    from app.modules.identity_org.services.approval_service import apply_identity_change
+    from app.shared.maker_checker import register_approval_handler
+    register_approval_handler("identity_org", apply_identity_change)
+
+
 __all__ = [
     "Actor", "branch_access", "create_router", "current_actor", "has_role", "identify",
-    "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
+    "register_approval_handlers", "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
 ]

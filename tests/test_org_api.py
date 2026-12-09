@@ -1,5 +1,7 @@
 from datetime import date, datetime
 import io
+import os
+import tempfile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -16,6 +18,16 @@ def org_client():
     event_bus.clear()
     identity = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     los = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    audit_path = tempfile.mktemp(suffix="-audit.db")
+    os.environ["AUDIT_DATABASE_URL"] = f"sqlite:///{audit_path}"
+    from app.shared.db import database as db_cache, table as table_cache
+    db_cache.cache_clear(); table_cache.cache_clear()
+    audit_engine = create_engine(f"sqlite:///{audit_path}")
+    audit_meta = MetaData()
+    Table("audit_events", audit_meta, Column("id", Integer, primary_key=True), Column("event_id", String, unique=True), Column("actor_id", BigInteger), Column("actor_name", String), Column("actor_role", String), Column("branch_id", BigInteger), Column("occurred_at", DateTime), Column("module", String), Column("entity", String), Column("entity_id", String), Column("action", String), Column("old_value", JSON), Column("new_value", JSON), Column("ip_address", String), Column("request_id", String), Column("reason", String))
+    Table("audit_pending_changes", audit_meta, Column("id", Integer, primary_key=True), Column("request_id", String, unique=True), Column("module", String), Column("entity", String), Column("entity_id", String), Column("operation", String), Column("maker_id", BigInteger), Column("maker_name", String), Column("maker_role", String), Column("branch_id", BigInteger), Column("old_value", JSON), Column("new_value", JSON), Column("request_data", JSON), Column("approval_url", String), Column("status", String), Column("checker_id", BigInteger), Column("checker_role", String), Column("reason", String), Column("created_at", DateTime), Column("decided_at", DateTime))
+    audit_meta.create_all(audit_engine)
+    audit_engine.dispose()
     metadata = MetaData()
     branches = Table("branches", metadata, Column("id", Integer, primary_key=True), Column("branch_code", String, unique=True), Column("name", String), Column("region", String), Column("cluster", String), Column("status", String), Column("effective_from", Date), Column("effective_to", Date), Column("deleted_at", DateTime), Column("created_at", DateTime), Column("updated_at", DateTime))
     users = Table("users", metadata, Column("id", Integer, primary_key=True), Column("employee_code", String, unique=True), Column("full_name", String), Column("email", String, unique=True), Column("mobile", String, unique=True), Column("password_hash", String), Column("status", String), Column("joining_date", Date), Column("exit_date", Date), Column("reporting_to_user_id", Integer))
@@ -62,7 +74,7 @@ def org_client():
         "assignments": assignments, "permissions": permissions, "refs": refs, "imports": imports}
 
 
-def test_source_users_role_permission_and_employee_manager_rule():
+def test_source_users_role_permission_and_employee_manager_rule(monkeypatch):
     client, identity, los, tables = org_client()
     result = client.get("/api/org/branches/1/source-users")
     assert result.status_code == 200
@@ -70,9 +82,21 @@ def test_source_users_role_permission_and_employee_manager_rule():
 
     role = client.post("/api/org/roles", json={"code": "LEGAL", "display_name": "Legal", "status": "active"})
     assert role.status_code == 201
-    role_id = role.json()["id"]
+    assert role.json()["status"] == "PENDING"
+    from app.modules.identity_org.services.approval_service import apply_identity_change
+    from app.modules.identity_org.services import approval_service
+    from app.modules.audit.repositories.audit_repository import get_pending_change
+    from app.shared.maker_checker import apply_pending_change, register_approval_handler
+    monkeypatch.setattr(approval_service, "database", lambda _service: identity)
+    monkeypatch.setattr(approval_service, "table", lambda _service, name: tables["permissions"] if name == "role_permission" else tables[name])
+    register_approval_handler("identity_org", apply_identity_change)
+    apply_pending_change(role.json()["id"], 2, True, "Approved by BM")
+    with identity.connect() as connection:
+        role_id = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.code == "LEGAL"))
     matrix = client.put(f"/api/org/roles/{role_id}/permissions", json={"permissions": {"org.employee.read": True}})
-    assert matrix.status_code == 200
+    assert matrix.status_code == 200 and matrix.json()["status"] == "PENDING"
+    pending = get_pending_change(matrix.json()["id"])
+    apply_pending_change(pending["id"], 2, True, "Permission reviewed")
 
     bad = client.post("/api/org/employees", json={"emp_code":"SM001", "name":"Sales Manager", "mobile":"+919999999999", "email":"sm@example.test", "role":"SM", "branch_id":1, "reporting_to":"NOPE", "status":"active", "joining_date":date.today().isoformat(), "password":"A_secure_password_1"})
     assert bad.status_code == 422

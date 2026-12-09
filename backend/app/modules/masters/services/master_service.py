@@ -6,12 +6,14 @@ import uuid
 
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
 from app.modules.masters.repositories.master_repository import audit, list_records
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import MASTERS_AUDIT_RECORDED, MASTERS_AUDIT_RECORDED_VERSION, MasterAuditRecordedV1
+from app.shared.events.contracts import AuditEventV1, AUDIT_EVENT_RECORDED, AUDIT_EVENT_RECORDED_VERSION
 
 
 RESOURCE_FIELDS = {
@@ -135,16 +137,23 @@ def _mask_vendor(row):
     return result
 
 
-def _record_audit(connection, resource, record_id, action, actor_id, payload):
+def _record_audit(connection, resource, record_id, action, actor_id, payload, old_value=None, new_value=None):
     event_id = str(uuid.uuid4())
     occurred_at = datetime.now(timezone.utc).replace(tzinfo=None)
     audit(connection, resource, record_id, action, actor_id, payload, event_id, occurred_at)
     return MasterAuditRecordedV1(event_id=event_id, entity=resource, entity_id=record_id,
-                                 action=action, actor_id=actor_id, occurred_at=occurred_at.isoformat())
+        action=action, actor_id=actor_id, occurred_at=occurred_at.isoformat(),
+        old_value=old_value, new_value=new_value if new_value is not None else payload)
 
 
 def _emit(event):
     event_bus.publish(MASTERS_AUDIT_RECORDED, MASTERS_AUDIT_RECORDED_VERSION, event)
+    event_bus.publish(AUDIT_EVENT_RECORDED, AUDIT_EVENT_RECORDED_VERSION, AuditEventV1(
+        event_id=event.event_id, actor_id=event.actor_id, actor_name=event.actor_name or f"Employee {event.actor_id}",
+        actor_role=event.actor_role, branch_id=event.branch_id, occurred_at=event.occurred_at or datetime.now(timezone.utc).isoformat(),
+        module="masters", entity=event.entity, entity_id=str(event.entity_id), action=event.action,
+        old_value=jsonable_encoder(event.old_value), new_value=jsonable_encoder(event.new_value), ip_address=event.ip_address,
+        request_id=event.request_id, reason=event.reason))
 
 
 def _resolve_vendor_mappings(connection, vendor_id, values, actor_id, stamp):
@@ -286,7 +295,9 @@ def update_master(resource, record_id, data, actor_id):
         if resource == "vendors" and mappings:
             _resolve_vendor_mappings(connection, record_id, mappings, actor_id, now)
         row = connection.execute(select(target).where(target.c.id == record_id)).mappings().one()
-        event = _record_audit(connection, resource, record_id, "UPDATE", actor_id, {"fields": sorted(data)})
+        safe_old = {key: current[key] for key in data if key in current and key not in {"bank_details", "bank_details_encrypted"}}
+        safe_new = {key: value for key, value in data.items() if key not in {"bank_details", "bank_details_encrypted"}}
+        event = _record_audit(connection, resource, record_id, "UPDATE", actor_id, {"fields": sorted(data)}, safe_old, safe_new)
         output = _serialize(connection, resource, row)
     _emit(event)
     return output

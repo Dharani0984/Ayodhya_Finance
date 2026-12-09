@@ -4,19 +4,18 @@
 
 The runtime is being moved one module at a time while preserving the existing
 React routes and API payloads. The completed boundaries are `identity_org`,
-`masters`, and `notification`. The `product_policy`, `los`, and `audit` modules
-are still scaffolded; their behavior remains in the legacy runtime until their
-own extraction step is completed. Legacy
+`masters`, `notification`, `audit`, and the policy-engine decision services.
+Legacy
 Identity, Customer and LOS database URLs remain supported during this
 backward-compatible transition; the identity migration now uses `identity_`
 table names. Do not treat the not-yet-migrated modules as completed boundaries.
 
 | Module | Current table ownership | Public functions | Events published / consumed |
 |---|---|---|---|
-| `identity_org` | `identity_users`, `identity_roles`, `identity_user_branch_roles`, `identity_branches`, `identity_role_permission`, `identity_access_audit`, `identity_org_bulk_imports` | `Actor`, `branch_access`, `create_router`, `current_actor`, `has_role`, `identify`, `require_access_admin`, `require_master_role`, `require_super_admin`, `role_codes` | Publishes `identity.branch.changed` v1; consumes none |
-| `product_policy` | Product/policy/charge/document tables are still owned by the legacy LOS migration/runtime; module migration is pending | No cross-module functions published yet | None |
+| `identity_org` | `identity_users`, `identity_roles`, `identity_user_branch_roles`, `identity_branches`, `identity_role_permission`, `identity_org_bulk_imports` | `Actor`, `branch_access`, `create_router`, `current_actor`, `has_role`, `identify`, `require_access_admin`, `require_master_role`, `require_super_admin`, `role_codes` | Publishes `identity.branch.changed` v1; consumes none |
+| `product_policy` | `product_policy_products`, `product_policy_charges`, `product_policy_charge_mappings`, `product_policy_policies`, `product_policy_decisions` | `calculate_application_fees`, `calculate_schedule`, `calculate_stage_tat`, `check_eligibility`, `get_product`, `publish_snapshot`, `record_decision` | Consumes `product_policy.snapshot.updated` v1; publishes `product_policy.decision.recorded` v1 |
 | `los` | Existing case, customer snapshot, application, document, query, stage history, workflow, sanction and project-checklist tables remain in the legacy LOS schema; module migration is pending | `handle_branch_changed_v1` (event handler) | Consumes `identity.branch.changed` v1 to update its local branch snapshot; publishes none |
-| `audit` | Central audit module extraction is pending; employee-access audit remains `identity_access_audit` | No cross-module functions published yet | None |
+| `audit` | `audit_events`, `audit_pending_changes`; legacy identity access-audit rows are count-verified before removal | `create_pending_change`, `decide_pending_change`, `get_pending_change`, `list_events`, `make_event`, `publish_event`, `subscribe_audit_consumer` | Consumes `audit.event.recorded` v1 |
 | `notification` | `notification_templates`, `notification_audit_events`, `notification_deliveries` | `create_router`, `consume_notification_requested` | Consumes `notification.requested` v1; publishes `notification.audit.recorded` v1 |
 | `masters` | `masters_vendors`, `masters_vendor_branches`, `masters_vendor_cities`, `masters_banks`, `masters_lenders`, `masters_states`, `masters_cities`, `masters_pincodes`, `masters_branch_serviceability`, `masters_reason_codes`, `masters_holidays`, `masters_weekly_offs`, `masters_working_hours`, `masters_audit_events`, `masters_bulk_imports` | `add_working_hours`, `create_router`, `get_bank_by_ifsc`, `get_city_by_pincode`, `get_lender`, `get_reason_code`, `get_vendor`, `is_working_day` | Publishes `masters.audit.recorded` v1 |
 
@@ -28,7 +27,10 @@ routers and the in-process event bus. The branch event contract lives in
 `publish` interface intended for a later Redis Streams adapter.
 
 Identity table prefix migration is incremental: existing rows and IDs are
-renamed in place by identity migration `0005_identity_table_prefixes`. Masters
+renamed in place by identity migration `0005_identity_table_prefixes`. Audit
+copies and verifies legacy access-log rows before removing the identity copy.
+Product-policy copies catalog snapshots into its own DB while retaining the
+legacy source for current catalog writers. Masters
 and notification each have their own migration folder and Alembic version
 table; their URLs default to the current LOS schema unless
 `MASTERS_DATABASE_URL` or `NOTIFICATION_DATABASE_URL` is set. Seed geography and
@@ -36,7 +38,8 @@ table; their URLs default to the current LOS schema unless
 Seed calendar entries are marked `needs_review=true`; calendar helpers ignore
 those entries until an administrator reviews them. Generate
 `MASTER_ENCRYPTION_KEY` with Fernet before creating vendor bank details; APIs
-return masked values and persist only encrypted bank JSON.
+return masked values and persist only encrypted bank JSON. Configure
+`AUDIT_DATABASE_URL` and `PRODUCT_POLICY_DATABASE_URL` for their dedicated databases.
 
 Use `make up`, `make down`, `make test`, `make migrate`, and `make lint` from
 the repository root. Docker Compose starts the app, MySQL, Redis, Celery worker,
@@ -106,6 +109,8 @@ python -m pip install -r backend/requirements.txt
 python -m alembic -c backend/services/identity/alembic.ini upgrade head
 python -m alembic -c backend/services/customer/alembic.ini upgrade head
 python -m alembic -c backend/services/los/alembic.ini upgrade head
+python -m alembic -c backend/app/modules/audit/alembic.ini upgrade head
+python -m alembic -c backend/app/modules/product_policy/alembic.ini upgrade head
 python -m alembic -c backend/app/modules/masters/alembic.ini upgrade head
 python -m alembic -c backend/app/modules/notification/alembic.ini upgrade head
 PYTHONPATH=backend python -m app.modules.masters.seed
@@ -233,11 +238,15 @@ py -3.12 -m venv .venv
 $env:IDENTITY_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_identity"
 $env:CUSTOMER_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_customer"
 $env:LOS_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_los"
+$env:AUDIT_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_audit"
+$env:PRODUCT_POLICY_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_product_policy"
 $env:SESSION_SECRET = "replace-with-at-least-32-random-bytes-before-use"
 $env:DEMO_EMPLOYEE_PASSWORD = "ChooseADevPassword123!"
 .\.venv\Scripts\python.exe -m alembic -c backend\services\identity\alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m alembic -c backend\services\customer\alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\audit\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\product_policy\alembic.ini upgrade head
 Set-Location backend
 ..\.venv\Scripts\python.exe -m ayodhya.seed
 ..\.venv\Scripts\python.exe -m uvicorn ayodhya.api:app --reload --port 8000
@@ -298,11 +307,26 @@ Initial product, charge, checklist and policy master changes are seeded by LOS m
 
 ## Database ownership
 
-- Identity/org: `users`, `roles`, `role_permission`, `user_branch_roles`, `branches`, `org_bulk_imports`, `access_audit`.
-- Customer: `customers` (existing customer-domain database; staff-only capture remains the goal).
-- LOS: `branch_references` (local FK target synchronized from Org), `product_versions`, `charge_versions`, `product_charge_mappings`, `document_checklist_versions`, `product_document_mappings`, `policy_master`, application/workflow and project checklist tables.
-- Redis is provisioned for future queues/cache; Phase 1 does not send customer data through it.
+- Identity/org: `identity_users`, `identity_roles`, `identity_role_permission`, `identity_user_branch_roles`, `identity_branches`, employee and import tables.
+- Audit: `audit_events` (append-only) and `audit_pending_changes` in `ayodhya_audit`; `identity_access_audit` is copied/count-verified then dropped.
+- Product-policy: `product_policy_products`, `product_policy_charges`, `product_policy_charge_mappings`, `product_policy_policies`, and `product_policy_decisions` in `ayodhya_product_policy`. The original LOS catalog remains during the compatibility transition; new policy-engine reads use only the product-policy-owned snapshot.
+- Customer: `customers` in the customer database.
+- LOS: branch references, applications, sections, documents, queries, stage history, workflow, sanctions, and project checklist.
+- Masters and notification continue to own their reference and template tables in their configured databases.
 
 ## Tests and Postman
 
-Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Org, Product, Charge, Document and Policy folders. Migration smoke tests run the identity and LOS chains against temporary SQLite databases; production/staging migrations must still be applied against the target MySQL schema before use. This change adds LOS revision `0009_product_charge_document_masters`.
+Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Org, Product, Charge, Document, Policy, Audit and Policy Engine folders. Migration smoke tests cover the audit copy/drop and policy snapshot copy on temporary SQLite databases. Production migrations must still be applied against the target MySQL databases before use.
+
+## Audit, approvals and policy engine
+
+| Area | APIs | Behavior |
+|---|---|---|
+| Audit viewer | `GET /api/audit/events`; `GET /api/audit/events/export.csv` | Filters by user, module, entity, action and date; read-only CSV export |
+| Approval inbox | `GET /api/audit/pending-changes`; `POST /api/audit/pending-changes/{id}/decision` | Maker/checker records; self-approval is rejected; rejection requires a reason |
+| Eligibility | `POST /api/policy-engine/eligibility` | Age at application/maturity, amount, tenure, FOIR, bureau, employer and LTV checks against approved effective rows. `test_mode` is policy-admin-only and marks draft results |
+| Fees | `POST /api/policy-engine/fees` | Product-mapped approved charges, GST, actuals and net disbursal |
+| Schedule | `POST /api/policy-engine/schedule` | EMI, bullet, interest-only cash flows and annualized APR |
+| Workflow | Pre-Ops and Credit run eligibility; Sanction and Disbursement persist fee decisions | Each policy decision stores input, output and policy/product versions in `product_policy_decisions` |
+
+The shared maker-checker utility is used for role/permission/access and disbursement changes. Existing versioned product, charge, and policy master routes continue to enforce maker/checker separation in their owner flows. Disbursement now waits for an independent checker before moving the application to QC.

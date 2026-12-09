@@ -5,6 +5,10 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
+import uuid
+
+from app.modules.audit.public import make_event, publish_event
+from app.modules.product_policy.public import publish_snapshot
 
 
 DRAFT = "DRAFT_PENDING_APPROVAL"
@@ -32,6 +36,21 @@ def create_product_master_router(database, table, actor_dependency, identify):
 
     def row_dict(row):
         return {key: row[key] for key in row.keys()}
+
+    def audit_master(user, entity, entity_id, action, old_value=None, new_value=None):
+        if entity in {"product", "charge"}:
+            resource_table = read_table("product_versions" if entity == "product" else "charge_versions")
+            if new_value is None or "version" not in new_value:
+                with database("los").connect() as connection:
+                    snapshot = connection.execute(select(resource_table).where(resource_table.c.id == entity_id)).mappings().one_or_none()
+                if snapshot is not None:
+                    new_value = row_dict(snapshot)
+            if new_value:
+                publish_snapshot(entity, new_value)
+        roles = ",".join(sorted({item["code"] for item in identify(user)})) or "UNKNOWN"
+        publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user, actor_name=f"Employee {user}",
+            actor_role=roles, occurred_at=now().isoformat(), module="product_policy", entity=entity,
+            entity_id=str(entity_id), action=action, old_value=old_value, new_value=new_value))
 
     def check_date_window(start, end):
         if end and end < start:
@@ -144,6 +163,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
                 products.c.sub_product_code == data.sub_product_code)) or 0
             result = connection.execute(products.insert().values(**product_values(data, user, version + 1)))
             row = connection.execute(select(products).where(products.c.id == result.inserted_primary_key[0])).mappings().one()
+        audit_master(user, "product", row["id"], "CREATE", new_value=row_dict(row))
         return row_dict(row)
 
     @router.put("/products/{version_id}")
@@ -170,6 +190,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
                 connection.execute(doc_map.insert().values(product_version_id=new_id,
                     document_version_id=mapping["document_version_id"], needs_review=mapping["needs_review"], created_at=now()))
             row = connection.execute(select(products).where(products.c.id == new_id)).mappings().one()
+        audit_master(user, "product", row["id"], "UPDATE", old_value={"source_version_id": version_id}, new_value=row_dict(row))
         return row_dict(row)
 
     @router.delete("/products/{version_id}")
@@ -181,6 +202,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
                 products.c.is_active.is_(True)).values(is_active=False, decision_reason="Deactivated by product administrator"))
             if result.rowcount != 1:
                 raise HTTPException(404, "Active product version not found")
+        audit_master(user, "product", version_id, "DELETE", new_value={"is_active": False})
         return {"id": version_id, "is_active": False}
 
     @router.post("/products/{version_id}/approve")
@@ -221,7 +243,9 @@ def create_product_master_router(database, table, actor_dependency, identify):
             connection.execute(products.update().where(products.c.id == version_id).values(
                 approval_status=APPROVED, approved_by=user, approved_at=stamp, published_at=stamp,
                 decision_reason=data.remarks or row["decision_reason"], configuration=configuration))
-            return row_dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
+            approved = row_dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
+        audit_master(user, "product", version_id, "APPROVE_PUBLISH", old_value={"approval_status": DRAFT}, new_value=approved)
+        return approved
 
     @router.post("/products/{version_id}/reject")
     def reject_product(version_id: int, data: DecisionInput, user: int = Depends(actor_dependency)):
@@ -255,6 +279,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
                     raise HTTPException(422, "Each charge mapping needs an existing charge version")
                 connection.execute(mappings.insert().values(product_version_id=version_id, charge_version_id=charge_id,
                     is_applicable=bool(item.get("is_applicable", True)), created_at=now()))
+        publish_snapshot("charge_mappings", {"product_version_id": version_id, "items": data.items})
         return {"product_version_id": version_id, "items": data.items}
 
     class DocumentMappingsInput(BaseModel):
@@ -288,7 +313,10 @@ def create_product_master_router(database, table, actor_dependency, identify):
             if not remarks.strip(): raise HTTPException(422, "Enter approval or rejection remarks")
             connection.execute(target.update().where(target.c.id == version_id).values(
                 status=APPROVED if approve else REJECTED, approved_by=user, approved_at=now(), change_reason=remarks))
-            return row_dict(connection.execute(select(target).where(target.c.id == version_id)).mappings().one())
+            decided = row_dict(connection.execute(select(target).where(target.c.id == version_id)).mappings().one())
+        audit_master(user, "charge" if table_name == "charge_versions" else "document_checklist", version_id,
+            "APPROVE" if approve else "REJECT", old_value={"status": DRAFT}, new_value=decided)
+        return decided
 
     @router.get("/charges")
     def list_charges(user: int = Depends(actor_dependency)):
@@ -347,7 +375,9 @@ def create_product_master_router(database, table, actor_dependency, identify):
         with database("los").begin() as connection:
             values = charge_values(data, user, next_version(connection, target, target.c.charge_code, data.charge_code))
             result = connection.execute(target.insert().values(**values))
-            return row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+            created = row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+        audit_master(user, "charge", created["id"], "CREATE", new_value=created)
+        return created
 
     @router.put("/charges/{version_id}")
     def revise_charge(version_id: int, data: ChargeInput, user: int = Depends(actor_dependency)):
@@ -361,7 +391,9 @@ def create_product_master_router(database, table, actor_dependency, identify):
             result = connection.execute(target.insert().values(**values))
             if source["status"] == DRAFT:
                 connection.execute(target.update().where(target.c.id == version_id).values(status=SUPERSEDED))
-            return row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+            revised = row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+        audit_master(user, "charge", revised["id"], "UPDATE", old_value={"source_version_id": version_id}, new_value=revised)
+        return revised
 
     @router.delete("/charges/{version_id}")
     def deactivate_charge(version_id: int, user: int = Depends(actor_dependency)):
@@ -371,6 +403,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
             result = connection.execute(target.update().where(target.c.id == version_id,
                 target.c.status != "INACTIVE").values(status="INACTIVE"))
             if not result.rowcount: raise HTTPException(404, "Charge version not found")
+        audit_master(user, "charge", version_id, "DELETE", new_value={"status": "INACTIVE"})
         return {"id": version_id, "status": "INACTIVE"}
 
     @router.post("/charges/{version_id}/approve")
@@ -435,7 +468,9 @@ def create_product_master_router(database, table, actor_dependency, identify):
         with database("los").begin() as connection:
             version = next_version(connection, target, target.c.document_type, data.document_type)
             result = connection.execute(target.insert().values(**document_values(data, user, version)))
-            return row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+            created = row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+        audit_master(user, "document_checklist", created["id"], "CREATE", new_value=created)
+        return created
 
     @router.put("/documents/{version_id}")
     def revise_document(version_id: int, data: DocumentInput, user: int = Depends(actor_dependency)):
@@ -449,7 +484,9 @@ def create_product_master_router(database, table, actor_dependency, identify):
             result = connection.execute(target.insert().values(**document_values(data, user, version)))
             if source["status"] == DRAFT:
                 connection.execute(target.update().where(target.c.id == version_id).values(status=SUPERSEDED))
-            return row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+            revised = row_dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+        audit_master(user, "document_checklist", revised["id"], "UPDATE", old_value={"source_version_id": version_id}, new_value=revised)
+        return revised
 
     @router.delete("/documents/{version_id}")
     def deactivate_document(version_id: int, user: int = Depends(actor_dependency)):
@@ -459,6 +496,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
             result = connection.execute(target.update().where(target.c.id == version_id,
                 target.c.status != "INACTIVE").values(status="INACTIVE"))
             if not result.rowcount: raise HTTPException(404, "Document checklist version not found")
+        audit_master(user, "document_checklist", version_id, "DELETE", new_value={"status":"INACTIVE"})
         return {"id": version_id, "status": "INACTIVE"}
 
     @router.post("/documents/{version_id}/approve")

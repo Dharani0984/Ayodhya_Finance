@@ -1,5 +1,7 @@
 """Versioned event contracts exchanged across modules."""
-from pydantic import BaseModel, ConfigDict
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BranchChangedV1(BaseModel):
@@ -20,6 +22,14 @@ class MasterAuditRecordedV1(BaseModel):
     action: str
     actor_id: int
     occurred_at: str | None = None
+    actor_name: str | None = None
+    actor_role: str = "UNKNOWN"
+    branch_id: int | None = None
+    old_value: dict[str, Any] | None = None
+    new_value: dict[str, Any] | None = None
+    ip_address: str | None = None
+    request_id: str | None = None
+    reason: str | None = None
 
 
 class NotificationRequestedV1(BaseModel):
@@ -33,6 +43,45 @@ class NotificationRequestedV1(BaseModel):
     variables: dict[str, str]
 
 
+class AuditEventV1(BaseModel):
+    """Append-only business audit event; sensitive values must be redacted by producers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    actor_id: int | None = None
+    actor_name: str = "system"
+    actor_role: str = "UNKNOWN"
+    branch_id: int | None = None
+    occurred_at: str
+    module: str
+    entity: str
+    entity_id: str | None = None
+    action: str
+    old_value: dict[str, Any] | None = None
+    new_value: dict[str, Any] | None = None
+    ip_address: str | None = None
+    request_id: str | None = None
+    reason: str | None = None
+
+
+class PolicyDecisionRecordedV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    application_id: int
+    decision_type: str
+    policy_version: str
+    result: dict[str, Any]
+
+
+class ProductPolicySnapshotUpdatedV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    resource: str
+    payload: dict[str, Any]
+
+
 BRANCH_CHANGED = "identity.branch.changed"
 BRANCH_CHANGED_VERSION = 1
 MASTERS_AUDIT_RECORDED = "masters.audit.recorded"
@@ -41,3 +90,9 @@ NOTIFICATION_AUDIT_RECORDED = "notification.audit.recorded"
 NOTIFICATION_AUDIT_RECORDED_VERSION = 1
 NOTIFICATION_REQUESTED = "notification.requested"
 NOTIFICATION_REQUESTED_VERSION = 1
+AUDIT_EVENT_RECORDED = "audit.event.recorded"
+AUDIT_EVENT_RECORDED_VERSION = 1
+POLICY_DECISION_RECORDED = "product_policy.decision.recorded"
+POLICY_DECISION_RECORDED_VERSION = 1
+PRODUCT_POLICY_SNAPSHOT_UPDATED = "product_policy.snapshot.updated"
+PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION = 1

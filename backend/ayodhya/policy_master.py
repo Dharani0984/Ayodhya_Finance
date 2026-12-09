@@ -1,10 +1,14 @@
 """Policy-master API and versioned maker-checker service."""
 
 from datetime import date, datetime, timezone
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
+from app.modules.audit.public import make_event, publish_event
+from app.modules.product_policy.public import publish_snapshot
 
 
 DRAFT = "DRAFT_PENDING_APPROVAL"
@@ -54,6 +58,13 @@ def create_policy_router(database, table, actor_dependency, identify):
 
     def policy_dict(row):
         return {key: row[key] for key in row.keys()}
+
+    def audit_policy(user_id, policy_id, action, row):
+        publish_snapshot("policy", row)
+        roles = ",".join(sorted({item["code"] for item in identify(user_id)})) or "UNKNOWN"
+        publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user_id, actor_name=f"Employee {user_id}",
+            actor_role=roles, occurred_at=datetime.now(timezone.utc).isoformat(), module="product_policy",
+            entity="policy", entity_id=str(policy_id), action=action, new_value=jsonable_encoder(row)))
 
     @router.get("")
     def list_policies(user: int = Depends(actor_dependency), product_code: str | None = None,
@@ -119,6 +130,7 @@ def create_policy_router(database, table, actor_dependency, identify):
                 change_reason=data.change_reason, created_by=user, created_at=now,
             ))
             row = connection.execute(select(policies).where(policies.c.id == result.inserted_primary_key[0])).mappings().one()
+        audit_policy(user, row["id"], "CREATE", policy_dict(row))
         return policy_dict(row)
 
     @router.post("/{policy_id}/draft", status_code=201)
@@ -140,6 +152,7 @@ def create_policy_router(database, table, actor_dependency, identify):
                 change_reason=f"Draft from version {current['version']}", created_by=user, created_at=now,
             ))
             row = connection.execute(select(policies).where(policies.c.id == result.inserted_primary_key[0])).mappings().one()
+        audit_policy(user, row["id"], "CREATE_DRAFT", policy_dict(row))
         return policy_dict(row)
 
     @router.put("/{policy_id}", status_code=201)
@@ -166,6 +179,7 @@ def create_policy_router(database, table, actor_dependency, identify):
                 change_reason=data.change_reason, created_by=user, created_at=now,
             ))
             row = connection.execute(select(policies).where(policies.c.id == result.inserted_primary_key[0])).mappings().one()
+        audit_policy(user, row["id"], "UPDATE_DRAFT", policy_dict(row))
         return policy_dict(row)
 
     @router.post("/{policy_id}/approve")
@@ -199,6 +213,7 @@ def create_policy_router(database, table, actor_dependency, identify):
                 approved_by=user, approved_at=now,
             ))
             row = connection.execute(select(policies).where(policies.c.id == policy_id)).mappings().one()
+        audit_policy(user, policy_id, "APPROVE", policy_dict(row))
         return policy_dict(row)
 
     @router.post("/{policy_id}/reject")
@@ -218,6 +233,7 @@ def create_policy_router(database, table, actor_dependency, identify):
                 change_reason=(current["change_reason"] or "") + (" | Rejection: " + data.remarks if data.remarks else ""),
             ))
             row = connection.execute(select(policies).where(policies.c.id == policy_id)).mappings().one()
+        audit_policy(user, policy_id, "REJECT", policy_dict(row))
         return policy_dict(row)
 
     @router.delete("/{policy_id}")
@@ -231,6 +247,7 @@ def create_policy_router(database, table, actor_dependency, identify):
             if result.rowcount != 1:
                 raise HTTPException(404, "Policy version not found or already inactive")
             row = connection.execute(select(policies).where(policies.c.id == policy_id)).mappings().one()
+        audit_policy(user, policy_id, "DELETE", policy_dict(row))
         return policy_dict(row)
 
     return router

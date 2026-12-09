@@ -12,17 +12,19 @@ IDENTITY_TABLES = {
     name: f"identity_{name}"
     for name in (
         "users", "roles", "user_branch_roles", "branches", "role_permission",
-        "access_audit", "org_bulk_imports",
+        "org_bulk_imports",
     )
 }
 
 MODULE_TABLES = {
+    "audit": ("events", "pending_changes"),
     "masters": (
         "vendors", "vendor_branches", "vendor_cities", "banks", "lenders", "states",
         "cities", "pincodes", "branch_serviceability", "reason_codes", "holidays",
         "weekly_offs", "working_hours", "audit_events", "bulk_imports",
     ),
     "notification": ("templates", "audit_events", "deliveries"),
+    "product_policy": ("products", "charges", "charge_mappings", "policies", "decisions"),
 }
 PREFIXED_TABLES = {
     (module, name): f"{module}_{name}"

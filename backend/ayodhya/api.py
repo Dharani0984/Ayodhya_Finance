@@ -27,16 +27,25 @@ from app.shared.events.contracts import (
 )
 from app.modules.identity_org.public import (
     Actor, branch_access, create_router as create_identity_router, current_actor as actor, identify,
-    require_access_admin, require_master_role, require_super_admin,
+    register_approval_handlers, require_access_admin, require_master_role, require_super_admin,
 )
 from app.modules.los.public import handle_branch_changed_v1
-from app.modules.masters.public import create_router as create_masters_router
+from app.modules.masters.public import create_router as create_masters_router, get_reason_code
 from app.modules.notification.public import create_router as create_notification_router
 from app.modules.notification.public import consume_notification_requested
+from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer
+from app.modules.product_policy.public import (
+    calculate_application_fees, calculate_schedule, check_eligibility, create_router as create_policy_engine_router,
+    subscribe_snapshot_consumer,
+)
+from app.shared.maker_checker import register_approval_handler, request_change
 
 app = FastAPI(title="Ayodhya Finance LOS")
 event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)
 event_bus.subscribe(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, consume_notification_requested)
+subscribe_audit_consumer()
+subscribe_snapshot_consumer()
+register_approval_handlers()
 
 
 class CaseInput(BaseModel):
@@ -588,6 +597,26 @@ def require_approved_product_policy(record):
         raise HTTPException(409, "Super Admin must publish business-approved document and section rules before workflow progression")
 
 
+def evaluate_case_policy(record, user):
+    """Run shared policy rules against the LOS snapshot; rule inputs come from saved fields."""
+    product_fields = record.get("product_fields") or {}
+    snapshot = {
+        "application_id": record["id"], "product_code": record["product_code"],
+        "sub_product_code": record.get("sub_product_code") or "STANDARD",
+        "requested_amount": str(record["requested_amount"]), "tenure_months": record.get("tenure_months"),
+        "date_of_birth": product_fields.get("date_of_birth") or record.get("date_of_birth"),
+        "maturity_date": product_fields.get("maturity_date"), "foir_pct": product_fields.get("foir_pct"),
+        "bureau_score": product_fields.get("bureau_score"), "employment_type": product_fields.get("employment_type"),
+        "months_with_current_employer": product_fields.get("months_with_current_employer"),
+        "ltv_pct": product_fields.get("ltv_pct"), "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+    }
+    try:
+        result = check_eligibility(snapshot, actor_id=user)
+    except LookupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return snapshot, result
+
+
 def include_customer_names(rows):
     if not rows:
         return rows
@@ -754,7 +783,7 @@ SECTION_REQUIRED_FIELDS = {
     "guarantor": ("full_name", "mobile"),
     "psr_business": ("business_name", "business_address"),
     "psr_residence": ("residence_address",), "psr_address": ("address", "city", "pincode"),
-    "deviation": ("deviation_type", "justification", "policy_reference", "decision"),
+    "deviation": ("deviation_type", "justification", "policy_reference", "reason_code", "decision"),
     "agreement": ("sanction_terms_verified", "kfs_verified", "consent_recorded", "esign_reference"),
     "disbursement": ("beneficiary_name", "bank_account_last_four", "ifsc", "payment_mode"),
     "qc": ("identity_verified", "loan_documents_verified", "disbursement_verified", "review_remarks"),
@@ -878,6 +907,11 @@ def save_application_section(branch: int, number: str, section_code: str,
             raise HTTPException(403, "Only Pre-Sanction can record the deviation decision")
         if payload.get("decision") in {"Approved", "Declined"} and assignment["code"] != "PRESANCTION":
             raise HTTPException(403, "Deviation approval or decline requires Pre-Sanction access")
+        reason_code = str(payload.get("reason_code", "")).strip().upper()
+        if data.completion_status == "COMPLETE" and not get_reason_code(reason_code, "DEVIATION", record["stage"]):
+            raise HTTPException(422, "Select an active deviation reason code for this stage")
+        if payload.get("decision") in {"Approved", "Declined"} and assignment["code"] != "PRESANCTION":
+            raise HTTPException(403, "Only an independent Pre-Sanction approver may decide a deviation")
     if section_code == "product_details":
         validate_product_fields(record.get("configuration") or {}, payload,
                                 require_required=data.completion_status == "COMPLETE")
@@ -1177,6 +1211,9 @@ def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
         raise HTTPException(422, "Enter review remarks")
     record = case_detail(branch, number, user)
     require_approved_product_policy(record)
+    _, eligibility = evaluate_case_policy(record, user)
+    if not eligibility["eligible"]:
+        raise HTTPException(409, {"message": "Policy eligibility failed", "decision": eligibility})
     if record["stage"] != "Pre-Ops" or record["status"] != "Submitted":
         raise HTTPException(409, "Application is not awaiting Pre-Ops review")
     require_no_open_queries(record["id"], "Pre-Ops clearance")
@@ -1218,6 +1255,10 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     require_no_open_queries(record["id"], stage + " review")
     if step == "conditions-review" and deviation_decision(record["id"]) == "Pending":
         raise HTTPException(409, "Resolve the application deviation before sending it to Sanction")
+    if step == "credit-recommendation":
+        _, eligibility = evaluate_case_policy(record, user)
+        if not eligibility["eligible"]:
+            raise HTTPException(409, {"message": "Policy eligibility failed", "decision": eligibility})
     move_case(record, user, stage, status, destination, workflow_substage(destination), next_status, remarks)
     return {"stage": destination}
 
@@ -1259,6 +1300,17 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
             raise HTTPException(422, "Enter sanctioned amount, annual interest rate and tenure")
         if data.sanctioned_amount > record["requested_amount"]:
             raise HTTPException(422, "Sanctioned amount cannot exceed the requested amount")
+        fee_snapshot = {"application_id": record["id"], "product_code": record["product_code"],
+            "sub_product_code": record.get("sub_product_code") or "STANDARD", "requested_amount": str(record["requested_amount"]),
+            "sanctioned_amount": str(data.sanctioned_amount), "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
+        try:
+            calculate_application_fees(fee_snapshot, actor_id=user)
+            calculate_schedule(data.sanctioned_amount, data.annual_interest_rate, data.tenure_months,
+                application=fee_snapshot | {"requested_amount": str(data.sanctioned_amount)}, actor_id=user)
+        except LookupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         def save_sanction_terms(connection):
             existing = connection.execute(select(requirement.c.product_fields).where(
                 requirement.c.application_id == record["id"]
@@ -1344,18 +1396,22 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
         payload = dict(disbursement.get("payload", {}))
         payload.update({"amount": str(data.amount), "reference": data.reference.strip(), "remarks": remarks,
                         "recorded_by": user, "recorded_at": datetime.now(timezone.utc).isoformat()})
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        def save_disbursement(connection):
-            current = saved_sections.get("disbursement")
-            values = {"payload": payload, "completion_status": "COMPLETE", "updated_by": user, "updated_at": now}
-            if current:
-                connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
-            else:
-                connection.execute(sections.insert().values(application_id=record["id"],
-                    section_code="disbursement", **values))
-        move_case(record, user, "Disbursement", "Ready for Disbursement", "QC", workflow_substage("QC"),
-                  "Disbursed", remarks, write_extra=save_disbursement)
-        return {"stage": "QC", "status": "Disbursed"}
+        fee_snapshot = {"application_id": record["id"], "product_code": record["product_code"],
+            "sub_product_code": record.get("sub_product_code") or "STANDARD", "requested_amount": str(record["requested_amount"]),
+            "sanctioned_amount": str(sanctioned_amount), "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
+        try:
+            fees = calculate_application_fees(fee_snapshot, actor_id=user)
+        except LookupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        payload["policy_fee_snapshot"] = fees
+        pending = request_change(module="los", entity="disbursement", entity_id=record["id"],
+            operation="APPROVE_DISBURSEMENT", maker_id=user, maker_name=f"Employee {user}", maker_role="DISBURSEMENT",
+            branch_id=branch, old_value={"stage": record["stage"], "status": record["status"]},
+            new_value={"amount": str(data.amount), "reference": data.reference.strip()},
+            request_data={"branch_id": branch, "application_number": number, "payload": payload, "remarks": remarks},
+            approval_url=f"/api/branches/{branch}/cases/{number}/workflow-action?action=disburse",
+            reason=remarks)
+        return {"status": "PENDING_APPROVAL", "approval_request_id": pending["id"]}
 
     if action == "qc_complete":
         if record["stage"] != "QC" or record["status"] != "Disbursed":
@@ -1374,6 +1430,33 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
               "Rework Required", remarks)
     return {"stage": "Post-Ops", "status": "Rework Required"}
 
+
+def _approve_disbursement(change, checker_id, reason):
+    data = change["request_data"]
+    branch, number = int(data["branch_id"]), data["application_number"]
+    record = case_detail(branch, number, checker_id)
+    if record["stage"] != "Disbursement" or record["status"] != "Ready for Disbursement":
+        raise ValueError("Application is no longer ready for disbursement")
+    sections = table("los", "application_sections")
+    with database("los").connect() as connection:
+        current = connection.execute(select(sections).where(sections.c.application_id == record["id"],
+            sections.c.section_code == "disbursement")).mappings().one_or_none()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    payload = dict(data["payload"])
+    payload["approved_by"] = checker_id
+    payload["approved_at"] = now.isoformat()
+    def save_disbursement(connection):
+        values = {"payload": payload, "completion_status": "COMPLETE", "updated_by": checker_id, "updated_at": now}
+        if current:
+            connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
+        else:
+            connection.execute(sections.insert().values(application_id=record["id"], section_code="disbursement", **values))
+    move_case(record, checker_id, "Disbursement", "Ready for Disbursement", "QC", workflow_substage("QC"),
+              "Disbursed", reason or data["remarks"], write_extra=save_disbursement)
+
+
+register_approval_handler("los", _approve_disbursement)
+
 # Remaining compatibility routers are composed here until their module refactors.
 from ayodhya.policy_master import create_policy_router
 from ayodhya.product_masters import create_product_master_router
@@ -1383,3 +1466,5 @@ app.include_router(create_policy_router(database, table, actor, identify))
 app.include_router(create_product_master_router(database, table, actor, identify))
 app.include_router(create_masters_router(actor))
 app.include_router(create_notification_router(actor))
+app.include_router(create_audit_router(actor))
+app.include_router(create_policy_engine_router(actor))
