@@ -5,8 +5,8 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision = "0009_product_charge_document_masters"
-down_revision = "0008_application_branch_reference"
+revision = "0009_product_charge_doc"
+down_revision = "0008_app_branch_ref"
 branch_labels = None
 depends_on = None
 
