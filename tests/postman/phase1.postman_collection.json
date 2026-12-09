@@ -1,31 +1,435 @@
 {
-  "info": {"name": "Ayodhya Finance Phase 1", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-  "variable": [{"key": "baseUrl", "value": "http://localhost:8000/api"}, {"key": "policyId", "value": "1"}, {"key": "branchId", "value": "1"}, {"key": "roleId", "value": "1"}, {"key": "employeeId", "value": "1"}, {"key": "batchId", "value": "00000000-0000-0000-0000-000000000000"}],
+  "info": {
+    "name": "Ayodhya Finance Phase 1",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000/api"
+    },
+    {
+      "key": "policyId",
+      "value": "1"
+    },
+    {
+      "key": "branchId",
+      "value": "1"
+    },
+    {
+      "key": "roleId",
+      "value": "1"
+    },
+    {
+      "key": "employeeId",
+      "value": "1"
+    },
+    {
+      "key": "batchId",
+      "value": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "key": "productVersionId",
+      "value": "1"
+    },
+    {
+      "key": "chargeVersionId",
+      "value": "1"
+    },
+    {
+      "key": "documentVersionId",
+      "value": "1"
+    }
+  ],
   "item": [
-    {"name": "Auth", "item": [
-      {"name": "Login", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"identifier\":\"SUPER01\",\"password\":\"{{demoPassword}}\"}"}, "url": "{{baseUrl}}/login"}},
-      {"name": "Logout", "request": {"method": "POST", "url": "{{baseUrl}}/logout"}}
-    ]},
-    {"name": "Org", "item": [
-      {"name": "Branches", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches"}},
-      {"name": "Branch SM/BM selectors", "request": {"method": "GET", "url": "{{baseUrl}}/org/branches/{{branchId}}/source-users"}},
-      {"name": "Create branch", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"branch_code\":\"BR003\",\"name\":\"Branch 3\",\"region\":\"South\",\"cluster\":\"Central\",\"effective_from\":\"2026-12-09\",\"status\":\"active\"}"}, "url": "{{baseUrl}}/org/branches"}},
-      {"name": "List roles and permissions", "request": {"method": "GET", "url": "{{baseUrl}}/org/roles"}},
-      {"name": "Create role", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"code\":\"LEGAL\",\"display_name\":\"Legal\",\"description\":\"Legal review\",\"status\":\"active\"}"}, "url": "{{baseUrl}}/org/roles"}},
-      {"name": "Update role permission matrix", "request": {"method": "PUT", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"permissions\":{\"org.branch.read\":true,\"org.employee.read\":true,\"org.employee.manage\":false}}"}, "url": "{{baseUrl}}/org/roles/{{roleId}}/permissions"}},
-      {"name": "List employees", "request": {"method": "GET", "url": "{{baseUrl}}/org/employees"}},
-      {"name": "Create employee", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"emp_code\":\"EMP003\",\"name\":\"Sample Employee\",\"mobile\":\"+919876543210\",\"email\":\"employee@example.test\",\"role\":\"SM\",\"branch_id\":{{branchId}},\"reporting_to\":\"BM001\",\"status\":\"active\",\"joining_date\":\"2026-12-09\",\"exit_date\":null,\"password\":\"DevelopmentPass123\"}"}, "url": "{{baseUrl}}/org/employees"}},
-      {"name": "Deactivate employee", "request": {"method": "DELETE", "url": "{{baseUrl}}/org/employees/{{employeeId}}"}},
-      {"name": "Branch Excel template", "request": {"method": "GET", "url": "{{baseUrl}}/org/bulk/branch/template.xlsx"}},
-      {"name": "Employee Excel template", "request": {"method": "GET", "url": "{{baseUrl}}/org/bulk/employee/template.xlsx"}},
-      {"name": "Branch import dry run (select workbook form file)", "request": {"method": "POST", "body": {"mode": "formdata", "formdata": [{"key": "file", "type": "file", "src": ""}]}, "url": "{{baseUrl}}/org/bulk/branch/dry-run"}},
-      {"name": "Commit validated import", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"batch_id\":\"{{batchId}}\"}"}, "url": "{{baseUrl}}/org/bulk/branch/commit"}}
-    ]},
-    {"name": "Policy Master", "item": [
-      {"name": "List Personal Employee policies", "request": {"method": "GET", "url": "{{baseUrl}}/policies?product_code=PERSONAL_EMPLOYEE"}},
-      {"name": "Effective policy values", "request": {"method": "GET", "url": "{{baseUrl}}/policies/effective/PERSONAL_EMPLOYEE"}},
-      {"name": "Create draft", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"product_code\":\"PERSONAL_EMPLOYEE\",\"policy_key\":\"example_rule\",\"policy_value\":true,\"description\":\"Example rule\",\"effective_from\":\"2026-12-09\",\"change_reason\":\"Business policy proposal\"}"}, "url": "{{baseUrl}}/policies"}},
-      {"name": "Approve (checker login required)", "request": {"method": "POST", "url": "{{baseUrl}}/policies/{{policyId}}/approve", "header": [{"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\"remarks\":\"Reviewed and approved\"}"}}}
-    ]}
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"identifier\":\"SUPER01\",\"password\":\"{{demoPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Org",
+      "item": [
+        {
+          "name": "Branches",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/org/branches"
+          }
+        },
+        {
+          "name": "Branch SM/BM selectors",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/org/branches/{{branchId}}/source-users"
+          }
+        },
+        {
+          "name": "Create branch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"branch_code\":\"BR003\",\"name\":\"Branch 3\",\"region\":\"South\",\"cluster\":\"Central\",\"effective_from\":\"2026-12-09\",\"status\":\"active\"}"
+            },
+            "url": "{{baseUrl}}/org/branches"
+          }
+        },
+        {
+          "name": "List roles and permissions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/org/roles"
+          }
+        },
+        {
+          "name": "Create role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"code\":\"LEGAL\",\"display_name\":\"Legal\",\"description\":\"Legal review\",\"status\":\"active\"}"
+            },
+            "url": "{{baseUrl}}/org/roles"
+          }
+        },
+        {
+          "name": "Update role permission matrix",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"permissions\":{\"org.branch.read\":true,\"org.employee.read\":true,\"org.employee.manage\":false}}"
+            },
+            "url": "{{baseUrl}}/org/roles/{{roleId}}/permissions"
+          }
+        },
+        {
+          "name": "List employees",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/org/employees"
+          }
+        },
+        {
+          "name": "Create employee",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"emp_code\":\"EMP003\",\"name\":\"Sample Employee\",\"mobile\":\"+919876543210\",\"email\":\"employee@example.test\",\"role\":\"SM\",\"branch_id\":{{branchId}},\"reporting_to\":\"BM001\",\"status\":\"active\",\"joining_date\":\"2026-12-09\",\"exit_date\":null,\"password\":\"DevelopmentPass123\"}"
+            },
+            "url": "{{baseUrl}}/org/employees"
+          }
+        },
+        {
+          "name": "Deactivate employee",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/org/employees/{{employeeId}}"
+          }
+        },
+        {
+          "name": "Branch Excel template",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/org/bulk/branch/template.xlsx"
+          }
+        },
+        {
+          "name": "Employee Excel template",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/org/bulk/employee/template.xlsx"
+          }
+        },
+        {
+          "name": "Branch import dry run (select workbook form file)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/org/bulk/branch/dry-run"
+          }
+        },
+        {
+          "name": "Commit validated import",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"batch_id\":\"{{batchId}}\"}"
+            },
+            "url": "{{baseUrl}}/org/bulk/branch/commit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Product Masters",
+      "item": [
+        {
+          "name": "List product versions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/products"
+          }
+        },
+        {
+          "name": "Create product draft",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/products",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"product_code\": \"TEST_LOAN\", \"sub_product_code\": \"STANDARD\", \"product_name\": \"Test Loan\", \"category\": \"UNSECURED\", \"rate_min_pa\": 12, \"rate_max_pa\": 24, \"interest_min_per_100_month\": 1, \"interest_max_per_100_month\": 2, \"amount_min\": 10000, \"amount_max\": 200000, \"tenure_min\": 6, \"tenure_max\": 36, \"tenure_unit\": \"MONTHS\", \"tenure_min_unit\": \"MONTHS\", \"tenure_max_unit\": \"MONTHS\", \"tenure_type\": \"FIXED_RANGE\", \"repayment_type\": \"EMI\", \"effective_from\": \"2026-12-09\", \"change_reason\": \"Initial test product draft\", \"configuration\": {\"fields\": []}}"
+            }
+          }
+        },
+        {
+          "name": "Approve product (checker)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/products/{{productVersionId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\": \"Reviewed after charge and document approval\"}"
+            }
+          }
+        },
+        {
+          "name": "Product history",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/products/TEST_LOAN/STANDARD/history"
+          }
+        },
+        {
+          "name": "Product mappings",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/products/{{productVersionId}}/mappings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Charge Master",
+      "item": [
+        {
+          "name": "List charge versions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/charges"
+          }
+        },
+        {
+          "name": "Charge history",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/charges/GST_RATE/history"
+          }
+        },
+        {
+          "name": "Approve charge (checker)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/charges/{{chargeVersionId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\": \"Reviewed charge\"}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Document Checklist",
+      "item": [
+        {
+          "name": "List document checklist versions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/documents"
+          }
+        },
+        {
+          "name": "Document type history",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/documents/AADHAAR/history"
+          }
+        },
+        {
+          "name": "Approve checklist item (checker)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/documents/{{documentVersionId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\": \"Reviewed checklist item\"}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Policy Master",
+      "item": [
+        {
+          "name": "Effective policy with product/global fallback",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/policies/effective/HOUSING"
+          }
+        },
+        {
+          "name": "Policy version history",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/policies/HOUSING/foir_max_pct/history"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Policy Master",
+      "item": [
+        {
+          "name": "List Personal Employee policies",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/policies?product_code=PERSONAL_EMPLOYEE"
+          }
+        },
+        {
+          "name": "Effective policy values",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/policies/effective/PERSONAL_EMPLOYEE"
+          }
+        },
+        {
+          "name": "Create draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"product_code\":\"PERSONAL_EMPLOYEE\",\"policy_key\":\"example_rule\",\"policy_value\":true,\"description\":\"Example rule\",\"effective_from\":\"2026-12-09\",\"change_reason\":\"Business policy proposal\"}"
+            },
+            "url": "{{baseUrl}}/policies"
+          }
+        },
+        {
+          "name": "Approve (checker login required)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/policies/{{policyId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\":\"Reviewed and approved\"}"
+            }
+          }
+        }
+      ]
+    }
   ]
 }

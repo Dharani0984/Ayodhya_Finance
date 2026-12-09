@@ -107,9 +107,9 @@ def login(data: Login, response: Response):
     return {
         "employee_code": user["employee_code"],
         "full_name": user.get("full_name") if hasattr(user, "get") else user["full_name"],
-        "policy_admin": any(row["code"] in {"SUPER_ADMIN", "POLICY_MAKER", "POLICY_APPROVER"} for row in access),
-        "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "POLICY_MAKER"} for row in access),
-        "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "POLICY_APPROVER"} for row in access),
+        "policy_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER", "POLICY_APPROVER"} for row in access),
+        "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"} for row in access),
+        "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"} for row in access),
         "stage_roles": [[row["branch_id"], row["code"]] for row in access],
         "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
         "branches": sorted({row["branch_id"] for row in access}),
@@ -204,6 +204,11 @@ def require_access_admin(user, branch):
 def require_super_admin(user):
     if not any(row["code"] == "SUPER_ADMIN" for row in identify(user)):
         raise HTTPException(403, "Super Admin access required")
+
+
+def require_master_role(user, allowed):
+    if not {row["code"] for row in identify(user)}.intersection(allowed):
+        raise HTTPException(403, "Product master access denied")
 
 
 WORKFLOW_STAGE_SUBSTAGES = {
@@ -490,14 +495,15 @@ def list_product_versions(user: Actor):
     is_admin = any(row["code"] == "SUPER_ADMIN" for row in identify(user))
     query = select(products).order_by(products.c.product_code, products.c.sub_product_code, products.c.version.desc())
     if not is_admin:
-        query = query.where(products.c.published_at.is_not(None))
+        query = query.where(products.c.published_at.is_not(None), products.c.is_active.is_(True),
+                            products.c.approval_status == "APPROVED")
     with database("los").connect() as connection:
         return {"items": [dict(row) for row in connection.execute(query).mappings().all()], "can_edit": is_admin}
 
 
 @app.post("/api/product-versions", status_code=201)
 def create_product_version(data: ProductVersionInput, user: Actor):
-    require_super_admin(user)
+    require_master_role(user, {"SUPER_ADMIN", "POLICY_MAKER"})
     validate_product_configuration(data.configuration)
     products = table("los", "product_versions")
     with database("los").begin() as connection:
@@ -508,13 +514,14 @@ def create_product_version(data: ProductVersionInput, user: Actor):
         result = connection.execute(products.insert().values(
             product_code=data.product_code, sub_product_code=data.sub_product_code,
             version=latest + 1, configuration=data.configuration, published_at=None,
+            approval_status="DRAFT_PENDING_APPROVAL", created_by=user,
         ))
         return dict(connection.execute(select(products).where(products.c.id == result.inserted_primary_key[0])).mappings().one())
 
 
 @app.post("/api/product-versions/{version_id}/draft", status_code=201)
 def clone_product_version(version_id: int, user: Actor):
-    require_super_admin(user)
+    require_master_role(user, {"SUPER_ADMIN", "POLICY_MAKER"})
     products = table("los", "product_versions")
     with database("los").begin() as connection:
         source = connection.execute(select(products).where(products.c.id == version_id)).mappings().one_or_none()
@@ -527,27 +534,52 @@ def clone_product_version(version_id: int, user: Actor):
         result = connection.execute(products.insert().values(
             product_code=source["product_code"], sub_product_code=source["sub_product_code"],
             version=latest + 1, configuration=dict(source["configuration"]), published_at=None,
+            product_name=source["product_name"], category=source["category"], rate_min_pa=source["rate_min_pa"],
+            rate_max_pa=source["rate_max_pa"], interest_min_per_100_month=source["interest_min_per_100_month"],
+            interest_max_per_100_month=source["interest_max_per_100_month"], amount_min=source["amount_min"],
+            amount_max=source["amount_max"], tenure_min=source["tenure_min"], tenure_max=source["tenure_max"],
+            tenure_unit=source["tenure_unit"], tenure_min_unit=source["tenure_min_unit"],
+            tenure_max_unit=source["tenure_max_unit"], tenure_type=source["tenure_type"],
+            repayment_type=source["repayment_type"], approval_status="DRAFT_PENDING_APPROVAL",
+            effective_from=source["effective_from"], effective_to=source["effective_to"],
+            created_by=user, is_active=True,
         ))
         return dict(connection.execute(select(products).where(products.c.id == result.inserted_primary_key[0])).mappings().one())
 
 
 @app.put("/api/product-versions/{version_id}")
 def update_product_version(version_id: int, data: ProductConfigurationUpdate, user: Actor):
-    require_super_admin(user)
+    require_master_role(user, {"SUPER_ADMIN", "POLICY_MAKER"})
     validate_product_configuration(data.configuration)
     products = table("los", "product_versions")
     with database("los").begin() as connection:
-        result = connection.execute(products.update().where(
+        source = connection.execute(select(products).where(
             products.c.id == version_id, products.c.published_at.is_(None)
-        ).values(configuration=data.configuration))
-        if result.rowcount != 1:
+        )).mappings().one_or_none()
+        if source is None:
             raise HTTPException(409, "Only an unpublished product draft can be edited")
-        return dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
+        version = connection.scalar(select(func.max(products.c.version)).where(
+            products.c.product_code == source["product_code"],
+            products.c.sub_product_code == source["sub_product_code"],
+        )) or source["version"]
+        values = {key: source[key] for key in (
+            "product_code", "sub_product_code", "product_name", "category", "rate_min_pa", "rate_max_pa",
+            "interest_min_per_100_month", "interest_max_per_100_month", "amount_min", "amount_max",
+            "tenure_min", "tenure_max", "tenure_unit", "tenure_min_unit", "tenure_max_unit",
+            "tenure_type", "repayment_type", "effective_from", "effective_to", "is_active",
+        )}
+        values.update(version=version + 1, configuration=data.configuration, published_at=None,
+            approval_status="DRAFT_PENDING_APPROVAL", created_by=user, approved_by=None, approved_at=None,
+            decision_reason="Legacy product form edit",)
+        result = connection.execute(products.insert().values(**values))
+        connection.execute(products.update().where(products.c.id == version_id,
+            products.c.approval_status == "DRAFT_PENDING_APPROVAL").values(approval_status="SUPERSEDED"))
+        return dict(connection.execute(select(products).where(products.c.id == result.inserted_primary_key[0])).mappings().one())
 
 
 @app.post("/api/product-versions/{version_id}/publish")
 def publish_product_version(version_id: int, user: Actor):
-    require_super_admin(user)
+    require_master_role(user, {"SUPER_ADMIN", "POLICY_APPROVER"})
     products = table("los", "product_versions")
     with database("los").begin() as connection:
         product = connection.execute(select(products).where(
@@ -555,9 +587,30 @@ def publish_product_version(version_id: int, user: Actor):
         )).mappings().one_or_none()
         if product is None:
             raise HTTPException(404, "Unpublished product draft not found")
+        if product["created_by"] is not None and product["created_by"] == user:
+            raise HTTPException(409, "Maker and checker must be different employees")
         validate_product_configuration(product["configuration"], publish=True)
+        if any(product[key] is None for key in ("category", "rate_min_pa", "rate_max_pa", "amount_min", "amount_max", "repayment_type")):
+            raise HTTPException(422, "Complete the product master before approval")
+        charge_map, charges = table("los", "product_charge_mappings"), table("los", "charge_versions")
+        document_map, documents = table("los", "product_document_mappings"), table("los", "document_checklist_versions")
+        charge_statuses = connection.execute(select(charges.c.status).select_from(
+            charge_map.join(charges, charges.c.id == charge_map.c.charge_version_id)
+        ).where(charge_map.c.product_version_id == version_id, charge_map.c.is_applicable.is_(True))).scalars().all()
+        document_statuses = connection.execute(select(documents.c.status).select_from(
+            document_map.join(documents, documents.c.id == document_map.c.document_version_id)
+        ).where(document_map.c.product_version_id == version_id)).scalars().all()
+        if not charge_statuses or any(status != "APPROVED" for status in charge_statuses):
+            raise HTTPException(409, "Map at least one approved charge; every applicable charge must be approved")
+        if not document_statuses or any(status != "APPROVED" for status in document_statuses):
+            raise HTTPException(409, "Map at least one approved document checklist item; mapped documents must be approved")
+        stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+        configuration = dict(product["configuration"] or {})
+        configuration["policy_limits_pending"] = False
+        configuration["workflow_requirements_pending_business_approval"] = False
         connection.execute(products.update().where(products.c.id == version_id).values(
-            published_at=datetime.now(timezone.utc).replace(tzinfo=None)
+            published_at=stamp, approval_status="APPROVED", approved_by=user, approved_at=stamp,
+            configuration=configuration
         ))
         return dict(connection.execute(select(products).where(products.c.id == version_id)).mappings().one())
 
@@ -765,7 +818,8 @@ def entry_options(branch: int, user: Actor):
     branch_access(user, branch, {"SM", "BM"})
     products = table("los", "product_versions")
     with database("los").connect() as connection:
-        versions = connection.execute(select(products).where(products.c.published_at.is_not(None))).mappings().all()
+        versions = connection.execute(select(products).where(products.c.published_at.is_not(None),
+            products.c.approval_status == "APPROVED")).mappings().all()
     latest = {}
     for version in versions:
         configuration = version["configuration"] or {}
@@ -774,7 +828,8 @@ def entry_options(branch: int, user: Actor):
         key = (version["product_code"], version["sub_product_code"])
         if key not in latest or version["version"] > latest[key]["version"]:
             latest[key] = version
-    return {"products": list(latest.values())}
+    available = [row for row in latest.values() if row["is_active"]]
+    return {"products": available}
 
 
 @app.post("/api/branches/{branch}/cases", status_code=201)
@@ -825,7 +880,8 @@ def create_case(branch: int, data: CaseInput, user: Actor):
     try:
         with database("los").begin() as connection:
             product = connection.execute(select(products).where(
-                products.c.id == data.product_version_id, products.c.published_at.is_not(None)
+                products.c.id == data.product_version_id, products.c.published_at.is_not(None),
+                products.c.is_active.is_(True), products.c.approval_status == "APPROVED"
             )).mappings().one_or_none()
             if product is None:
                 raise HTTPException(422, "Product version is unavailable")
@@ -1510,6 +1566,8 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
 # Phase 1 configurable policy and organization APIs.
 from ayodhya.org import create_org_router
 from ayodhya.policy_master import create_policy_router
+from ayodhya.product_masters import create_product_master_router
 
 app.include_router(create_org_router(database, table, actor, identify, password_hash))
 app.include_router(create_policy_router(database, table, actor, identify))
+app.include_router(create_product_master_router(database, table, actor, identify))

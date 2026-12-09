@@ -4,15 +4,15 @@ from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 
 DRAFT = "DRAFT_PENDING_APPROVAL"
 APPROVED = "APPROVED"
 REJECTED = "REJECTED"
 SUPERSEDED = "SUPERSEDED"
-MAKER_ROLES = {"SUPER_ADMIN", "POLICY_MAKER"}
-APPROVER_ROLES = {"SUPER_ADMIN", "POLICY_APPROVER"}
+MAKER_ROLES = {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"}
+APPROVER_ROLES = {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"}
 
 
 class PolicyDraftInput(BaseModel):
@@ -71,22 +71,34 @@ def create_policy_router(database, table, actor_dependency, identify):
                 "can_edit": bool(require_role(user, MAKER_ROLES)),
                 "can_approve": bool(require_role(user, APPROVER_ROLES))}
 
+    @router.get("/{product_code}/{policy_key}/history")
+    def policy_history(product_code: str, policy_key: str, user: int = Depends(actor_dependency)):
+        require_role(user, MAKER_ROLES | APPROVER_ROLES)
+        policies = policy_table()
+        with database("los").connect() as connection:
+            rows = connection.execute(select(policies).where(
+                policies.c.product_code == product_code, policies.c.policy_key == policy_key
+            ).order_by(policies.c.version.desc())).mappings().all()
+        return {"items": [policy_dict(row) for row in rows]}
+
     @router.get("/effective/{product_code}")
     def get_effective_policies(product_code: str, as_of: date = Query(default_factory=date.today),
                                user: int = Depends(actor_dependency)):
         require_role(user, MAKER_ROLES | APPROVER_ROLES | {"SM", "BM", "PREOPS", "CREDIT", "PRESANCTION", "SANCTION", "POSTOPS", "DISBURSEMENT", "QC"})
         policies = policy_table()
         query = select(policies).where(
-            policies.c.product_code == product_code,
+            policies.c.product_code.in_((product_code, "GLOBAL_DEFAULT")),
             policies.c.status == APPROVED,
             policies.c.effective_from <= as_of,
             (policies.c.effective_to.is_(None) | (policies.c.effective_to >= as_of)),
-        ).order_by(policies.c.policy_key, policies.c.version.desc())
+        ).order_by(case((policies.c.product_code == product_code, 0), else_=1),
+                   policies.c.policy_key, policies.c.version.desc())
         with database("los").connect() as connection:
             rows = connection.execute(query).mappings().all()
         values = {}
         for row in rows:
-            values.setdefault(row["policy_key"], row["policy_value"])
+            if row["policy_value"] is not None:
+                values.setdefault(row["policy_key"], row["policy_value"])
         return {"product_code": product_code, "as_of": as_of, "policies": values}
 
     @router.post("", status_code=201)
@@ -205,6 +217,19 @@ def create_policy_router(database, table, actor_dependency, identify):
                 status=REJECTED, approved_by=user, approved_at=datetime.now(timezone.utc).replace(tzinfo=None),
                 change_reason=(current["change_reason"] or "") + (" | Rejection: " + data.remarks if data.remarks else ""),
             ))
+            row = connection.execute(select(policies).where(policies.c.id == policy_id)).mappings().one()
+        return policy_dict(row)
+
+    @router.delete("/{policy_id}")
+    def deactivate_policy_version(policy_id: int, user: int = Depends(actor_dependency)):
+        require_role(user, MAKER_ROLES)
+        policies = policy_table()
+        with database("los").begin() as connection:
+            result = connection.execute(policies.update().where(
+                policies.c.id == policy_id, policies.c.status != "INACTIVE"
+            ).values(status="INACTIVE"))
+            if result.rowcount != 1:
+                raise HTTPException(404, "Policy version not found or already inactive")
             row = connection.execute(select(policies).where(policies.c.id == policy_id)).mappings().one()
         return policy_dict(row)
 

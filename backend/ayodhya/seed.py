@@ -154,64 +154,16 @@ def seed():
                 title=title, definition_of_done=definition, status=status,
                 is_blocking=blocking, sort_order=position, created_at=now,
             )
-        product_catalog = {
-            "LAP": ["STANDARD", "BALANCE_TRANSFER"],
-            "MICRO_LAP": ["STANDARD"],
-            "BUSINESS_LOAN": ["STANDARD"],
-            "PERSONAL_LOAN": ["STANDARD"],
-            "SECURED_OD": ["BULLET_SCHEME"],
-        }
-        common_fields = [
-            {"key": "employment_type", "label": "Employment type", "type": "select", "options": ["Salaried", "Self-employed", "Business owner"]},
-            {"key": "monthly_income", "label": "Monthly income (₹)", "type": "number"},
-            {"key": "loan_purpose", "label": "Loan purpose", "type": "text"},
-        ]
-        product_fields = {
-            "LAP": [{"key": "property_type", "label": "Property type", "type": "text"}, {"key": "property_value", "label": "Estimated property value (₹)", "type": "number"}],
-            "MICRO_LAP": [{"key": "business_name", "label": "Business name", "type": "text"}, {"key": "property_type", "label": "Property type", "type": "text"}],
-            "BUSINESS_LOAN": [{"key": "business_name", "label": "Business name", "type": "text"}, {"key": "gstin", "label": "GSTIN (if applicable)", "type": "text"}],
-            "PERSONAL_LOAN": [{"key": "employer_name", "label": "Employer name", "type": "text"}, {"key": "salary_account_bank", "label": "Salary account bank", "type": "text"}],
-            "SECURED_OD": [{"key": "property_type", "label": "Security property type", "type": "text"}, {"key": "bullet_period_months", "label": "Bullet period (months)", "type": "number"}],
-        }
-        product_workflows = {
-            "LAP": {
-                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
-                "required_documents": ["borrower_identity", "borrower_pan", "property_document", "business_front_photo", "residence_front_photo", "address_photo"],
-            },
-            "MICRO_LAP": {
-                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
-                "required_documents": ["borrower_identity", "borrower_pan", "property_document", "business_front_photo", "residence_front_photo", "address_photo"],
-            },
-            "BUSINESS_LOAN": {
-                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
-                "required_documents": ["borrower_identity", "borrower_pan", "business_front_photo", "residence_front_photo", "address_photo"],
-            },
-            "PERSONAL_LOAN": {
-                "required_sections": ["borrower", "loan_details", "psr_residence", "psr_address"],
-                "required_documents": ["borrower_identity", "borrower_pan", "residence_front_photo", "address_photo"],
-            },
-            "SECURED_OD": {
-                "required_sections": ["borrower", "loan_details", "psr_business", "psr_residence", "psr_address"],
-                "required_documents": ["borrower_identity", "borrower_pan", "property_document", "business_front_photo", "residence_front_photo", "address_photo"],
-            },
-        }
+        # The migration seeds all approved-catalog placeholders, including the
+        # two requested LAP variants. Demo applications must point at those
+        # unpublished versions instead of creating a second published catalog.
         version_ids = {}
-        for product_code, sub_products in product_catalog.items():
-            for sub_product in sub_products:
-                configuration = {
-                    "policy_limits_pending": True,
-                    "fields": common_fields + product_fields.get(product_code, []),
-                    **product_workflows[product_code],
-                    "workflow_requirements_pending_business_approval": True,
-                }
-                version_ids[(product_code, sub_product)] = find_or_add(
-                    db, products, ("product_code", "sub_product_code", "version"),
-                    product_code=product_code, sub_product_code=sub_product, version=1,
-                    published_at=now, configuration=configuration,
-                )["id"]
-                db.execute(products.update().where(products.c.id == version_ids[(product_code, sub_product)]).values(
-                    configuration=configuration
-                ))
+        for sub_product in ("STANDARD", "NORMAL", "SECURED_BULLET"):
+            version_ids[("LAP_MORTGAGE", sub_product)] = db.execute(select(products.c.id).where(
+                products.c.product_code == "LAP_MORTGAGE",
+                products.c.sub_product_code == sub_product,
+                products.c.version == 1,
+            )).scalar_one()
         for index, (branch, creator, source, stage) in enumerate((
             (1, "SM001", "SM001", "Sales"),
             (1, "BM001", "SM001", "Pre-Ops"),
@@ -227,7 +179,7 @@ def seed():
                                  sourced_by_user_id=employees[source][0], branch_id=branch,
                                  role_id=role_id, created_at=created)
             find_or_add(db, requirements, ("application_id",), application_id=record["id"],
-                        product_version_id=version_ids[("LAP", ("STANDARD", "BALANCE_TRANSFER")[index % 2])],
+                        product_version_id=version_ids[("LAP_MORTGAGE", ("STANDARD", "NORMAL")[index % 2])],
                         requested_amount=200000 + index * 75000, tenure_months=24, product_fields={})
             sales = stage == "Sales"
             find_or_add(db, summary, ("application_id",), application_id=record["id"], stage=stage,

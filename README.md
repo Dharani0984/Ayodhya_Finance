@@ -102,11 +102,11 @@ New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
 | DISBURSEMENT001 | Disbursement | 1, 2 |
 | QC001 | Quality Check | 1, 2 |
 
-The seed adds synthetic customer and application records, LAP Standard and
-Balance Transfer products, plus configurable starter records for Micro LAP,
-Business Loan, Personal Loan and Secured OD Bullet Scheme. Confirm real product
-names, sub-products and policy limits with the business before using those starter
-configurations operationally.
+The Loan Products workbook seeds all twelve products and keeps their versions
+unpublished. LAP Normal (EMI) and LAP Secured (Bullet) are separate LAP variants.
+The seed creates demo applications against these unpublished products for
+workflow testing; those products remain unavailable for new application intake
+until a checker approves the product and its mapped charge/document versions.
 
 Open Employee access as SUPER01 to assign or revoke existing employees' branch
 roles and view the audit log. Sign in again as the employee to reload their
@@ -126,13 +126,12 @@ the ribbon quick actions show open-query/rejected-document notifications and an
 audit timeline from stage movements, section saves and document events. The gear
 menu links Super Admins to workflow, product and employee access/audit setup.
 
-Super Admins can open **Product setup** to create a draft product/sub-product
-version, enter approved amount/tenure limits, configure dynamic fields and set
-required application sections/documents. A draft becomes available for new LOS
-applications only after both business-approval confirmations are selected and
-the version is published. Published versions are immutable; create a new draft
-to change a product policy. Seeded product rules are explicitly unapproved
-starter settings and cannot be used for application intake until reviewed.
+Admins and policy makers/checkers can open **Product masters** to maintain
+versioned products, charges and document checklists. Product edits create a new
+version. Product intake remains closed until a different checker approves the
+product and every mapped charge and document version. Policy rows support
+product overrides with `GLOBAL_DEFAULT` fallback; the workbook values and known
+Personal/Employee policy values are drafts until separately approved.
 
 Sign in as PREOPS001 and open a submitted case. Enter review remarks and send
 it to Credit. Credit, Pre-Sanction and Sanction roles record their respective
@@ -210,21 +209,35 @@ All routes require the existing secure employee session cookie except login.
 | Org | `POST /api/org/bulk/{branches|employees}/dry-run` | Validate workbook rows without committing and return row-wise errors |
 | Org | `POST /api/org/bulk/{branches|employees}/commit` | Commit a previously validated import batch |
 | Product | `/api/product-versions` | Existing versioned product master; Personal/Employee Standard is seeded as unpublished draft |
+| Product master | `GET/POST /api/masters/products` | List/create full product versions |
+| Product master | `PUT/DELETE /api/masters/products/{version_id}` | Create the next product version or deactivate a version |
+| Product master | `GET /api/masters/products/{product_code}/{sub_product_code}/history` | Product version history |
+| Product master | `POST /api/masters/products/{version_id}/approve` or `/reject` | Maker-checker decision; maker cannot approve their own version |
+| Product master | `GET/PUT /api/masters/products/{version_id}/mappings`, plus `/charges` and `/documents` | View/manage product-wise charge and checklist mappings |
+| Charge master | `GET/POST /api/masters/charges` | List/create charge versions, including the draft GST rate |
+| Charge master | `PUT/DELETE /api/masters/charges/{version_id}` | Create a new charge version or deactivate a version |
+| Charge master | `GET /api/masters/charges/{charge_code}/history` | Charge version history |
+| Charge master | `POST /api/masters/charges/{version_id}/approve` or `/reject` | Maker-checker decision |
+| Document checklist | `GET/POST /api/masters/documents` | List/create checklist versions |
+| Document checklist | `PUT/DELETE /api/masters/documents/{version_id}` | Create a new checklist version or deactivate a version |
+| Document checklist | `GET /api/masters/documents/{document_type}/history` | Checklist version history |
+| Document checklist | `POST /api/masters/documents/{version_id}/approve` or `/reject` | Maker-checker decision |
 | Policy | `GET /api/policies?product_code=PERSONAL_EMPLOYEE` | Policy versions and maker/checker permissions |
+| Policy | `GET /api/policies/{product_code}/{policy_key}/history` | Policy version history |
 | Policy | `GET /api/policies/effective/{product_code}?as_of=YYYY-MM-DD` | Approved, effective policy values only |
 | Policy | `POST /api/policies` | Maker creates a policy version draft |
 | Policy | `POST /api/policies/{id}/draft`, `PUT /api/policies/{id}` | Maker starts or revises a version; edits create a new version |
 | Policy | `POST /api/policies/{id}/approve`, `/reject` | Approver decision; self-approval is rejected |
 
-Initial Personal/Employee values are seeded by LOS migration `0007` with `DRAFT_PENDING_APPROVAL`, version 1, and effective dates. No effective-policy endpoint returns these until approval. Runtime policy decisions in later phases must read this approved policy endpoint/service rather than embed thresholds in code. Product amounts, pricing, tenure and required documents are in an unpublished product configuration draft.
+Initial product, charge, checklist and policy master changes are seeded by LOS migration `0009` as `DRAFT_PENDING_APPROVAL`, with effective dates and version 1. The earlier Personal/Employee charge policy rows remain as `SUPERSEDED` history; charge terms are now in `charge_versions`. Personal/Employee eligibility values from migration `0007` remain as drafts. The effective policy API returns approved product-specific values first and falls back to approved `GLOBAL_DEFAULT` values.
 
 ## Database ownership
 
 - Identity/org: `users`, `roles`, `role_permission`, `user_branch_roles`, `branches`, `org_bulk_imports`, `access_audit`.
 - Customer: `customers` (existing customer-domain database; staff-only capture remains the goal).
-- LOS: `branch_references` (local FK target synchronized from Org), `product_versions`, `policy_master`, application/workflow and project checklist tables.
+- LOS: `branch_references` (local FK target synchronized from Org), `product_versions`, `charge_versions`, `product_charge_mappings`, `document_checklist_versions`, `product_document_mappings`, `policy_master`, application/workflow and project checklist tables.
 - Redis is provisioned for future queues/cache; Phase 1 does not send customer data through it.
 
 ## Tests and Postman
 
-Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Policy and Org folders. Migration smoke tests run the identity and LOS chains against temporary SQLite databases; production/staging migrations must still be applied against the target MySQL schema before use. This change adds identity revision `0004_org_admin_masters` and LOS revision `0008_application_branch_reference`.
+Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Org, Product, Charge, Document and Policy folders. Migration smoke tests run the identity and LOS chains against temporary SQLite databases; production/staging migrations must still be applied against the target MySQL schema before use. This change adds LOS revision `0009_product_charge_document_masters`.

@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import logo from './assets/ayodhya-finance.webp';
 import EmployeeAccess from './EmployeeAccess';
 import OrgMasters from './OrgMasters';
+import ProductMasters from './ProductMasters';
 import PolicyMaster from './PolicyMaster';
 import './style.css';
 
@@ -638,12 +639,12 @@ function App() {
     </header>
     <div className="branch-layout">
     <aside className="branch-sidebar"><nav aria-label="Branch workspace">
-      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {organization:'Organization masters',workflow:'Workflow master',products:'Product setup',access:'Employee access'} : {}), ...(session.policy_admin ? {policies:'Policy master'} : {})}).map(([key,label]) =>
+      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {organization:'Organization masters',workflow:'Workflow master',access:'Employee access'} : {}), ...(session.access_admin||session.policy_admin ? {products:'Product masters'} : {}), ...(session.policy_admin ? {policies:'Policy master'} : {})}).map(([key,label]) =>
         <button title={label} aria-label={label} key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={key} /><span>{label}</span></button>)}
     </nav></aside>
     <main className="workspace">
       {alert}
-      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && session.access_admin ? <ProductSetup request={request} setError={setError} /> : page === 'organization' && session.access_admin ? <OrgMasters request={request} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session.policy_admin ? <PolicyMaster request={request} session={session} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session.access_admin||session.policy_admin) ? <ProductMasters request={request} session={session} /> : page === 'organization' && session.access_admin ? <OrgMasters request={request} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session.policy_admin ? <PolicyMaster request={request} session={session} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{stageLabels[detail.stage]||detail.stage}</strong></div>
