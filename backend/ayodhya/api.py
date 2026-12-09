@@ -180,6 +180,182 @@ def require_super_admin(user):
         raise HTTPException(403, "Super Admin access required")
 
 
+WORKFLOW_STAGE_SUBSTAGES = {
+    "Sales": {"Lead Registration", "Application Entry", "PSR Upload", "Sales Submission"},
+    "Pre-Ops": {"KYC Verification", "Document Scrutiny", "Query Clearance"},
+    "Credit": {"Credit Allocation", "Credit Appraisal", "Deviation Review", "Credit Recommendation"},
+    "Pre-Sanction": {"Conditions Review", "Pre-Sanction Credit"},
+    "Sanction": {"Sanction Decision", "Generate Sanction Order"},
+    "Post-Ops": {"Agreement and KFS Verification", "eSign", "Pre-disbursement Clearance"},
+    "Disbursement": {"Disbursement Request", "Disbursement Approval", "Disbursement"},
+    "QC": {"Quality Check", "Completed", "Rework"},
+}
+WORKFLOW_MENU_SCREENS = {
+    "Borrower", "Guarantor", "PSR", "Bureau", "Bank summary", "Deviation", "Query",
+    "Stage", "Financial", "Agreement", "Disbursement", "QC", "Rejected Docs", "TAT",
+}
+WORKFLOW_MENU_CATALOG = [
+    {"code": "borrower", "label": "Borrower", "screen_key": "Borrower"},
+    {"code": "guarantor", "label": "Guarantor", "screen_key": "Guarantor"},
+    {"code": "psr", "label": "PSR", "screen_key": "PSR", "submenus": [
+        {"code": "business", "label": "Business"}, {"code": "residence", "label": "Residence"},
+        {"code": "address", "label": "Address"}, {"code": "images", "label": "Images"}, {"code": "log", "label": "Log"},
+    ]},
+    {"code": "bureau", "label": "Bureau", "screen_key": "Bureau"},
+    {"code": "bank_summary", "label": "Bank summary", "screen_key": "Bank summary"},
+    {"code": "deviation", "label": "Deviation", "screen_key": "Deviation"},
+    {"code": "query", "label": "Query", "screen_key": "Query"},
+    {"code": "stage", "label": "Stage", "screen_key": "Stage"},
+    {"code": "financial", "label": "Financial", "screen_key": "Financial"},
+    {"code": "agreement", "label": "Agreement", "screen_key": "Agreement"},
+    {"code": "disbursement", "label": "Disbursement", "screen_key": "Disbursement"},
+    {"code": "qc", "label": "QC", "screen_key": "QC"},
+    {"code": "rejected_docs", "label": "Rejected Docs", "screen_key": "Rejected Docs"},
+    {"code": "tat", "label": "TAT", "screen_key": "TAT"},
+]
+
+
+class WorkflowMasterUpdate(BaseModel):
+    configuration: dict[str, object]
+
+
+def validate_workflow_master(configuration):
+    stages = configuration.get("stages") if isinstance(configuration, dict) else None
+    if not isinstance(stages, list) or len(stages) != len(WORKFLOW_STAGE_SUBSTAGES):
+        raise HTTPException(422, "Workflow master must include all eight supported stages")
+    stage_codes = set()
+    for stage in stages:
+        if not isinstance(stage, dict):
+            raise HTTPException(422, "Each workflow stage must be an object")
+        code = stage.get("code")
+        label = stage.get("label")
+        if not isinstance(code, str) or code not in WORKFLOW_STAGE_SUBSTAGES or code in stage_codes:
+            raise HTTPException(422, "Workflow stage codes must be unique supported stage codes")
+        stage_codes.add(code)
+        if not isinstance(label, str) or not label.strip() or len(label) > 80:
+            raise HTTPException(422, f"Stage {code} needs a display label up to 80 characters")
+        if (not isinstance(stage.get("sort_order"), int) or stage["sort_order"] < 1
+                or stage.get("active") is not True):
+            raise HTTPException(422, f"Supported stage {code} must remain active and have a valid order")
+        sub_stages = stage.get("sub_stages")
+        if (not isinstance(sub_stages, list) or not 1 <= len(sub_stages) <= 30
+                or any(not isinstance(item, str) or not item.strip() or len(item) > 64 for item in sub_stages)
+                or len({item.strip().casefold() for item in sub_stages}) != len(sub_stages)):
+            raise HTTPException(422, f"Stage {code} needs 1–30 unique sub-stage names up to 64 characters")
+        entry_substage = stage.get("entry_substage")
+        if not isinstance(entry_substage, str) or entry_substage not in sub_stages:
+            raise HTTPException(422, f"Stage {code} entry sub-stage must be in its sub-stage list")
+        outcomes = stage.get("outcome_substages", {})
+        expected_outcomes = {"Sanction": {"declined"}, "Post-Ops": {"rework"}, "QC": {"completed"}}.get(code, set())
+        if (not isinstance(outcomes, dict) or set(outcomes) != expected_outcomes
+                or any(not isinstance(value, str) or value not in sub_stages for value in outcomes.values())):
+            raise HTTPException(422, f"Stage {code} needs valid configured sub-stages for its workflow outcomes")
+        menus = stage.get("menus")
+        if not isinstance(menus, list) or len(menus) > 30:
+            raise HTTPException(422, f"Stage {code} must have a valid menu list")
+        menu_codes = set()
+        menu_screens = set()
+        active_screens = set()
+        for menu in menus:
+            if not isinstance(menu, dict):
+                raise HTTPException(422, f"Each menu in {code} must be an object")
+            menu_code, screen = menu.get("code"), menu.get("screen_key")
+            if not isinstance(menu_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", menu_code) or menu_code in menu_codes:
+                raise HTTPException(422, f"Menu codes in {code} must be unique lowercase identifiers")
+            menu_codes.add(menu_code)
+            if not isinstance(screen, str) or screen not in WORKFLOW_MENU_SCREENS:
+                raise HTTPException(422, f"Menu {menu_code} uses an unsupported screen")
+            if screen in menu_screens:
+                raise HTTPException(422, f"Stage {code} cannot assign the same screen more than once")
+            menu_screens.add(screen)
+            if not isinstance(menu.get("label"), str) or not menu["label"].strip() or len(menu["label"]) > 80:
+                raise HTTPException(422, f"Menu {menu_code} needs a display label up to 80 characters")
+            if not isinstance(menu.get("sort_order"), int) or menu["sort_order"] < 1 or not isinstance(menu.get("active"), bool):
+                raise HTTPException(422, f"Menu {menu_code} needs a valid order and active flag")
+            if menu["active"]:
+                active_screens.add(screen)
+            submenus = menu.get("submenus", [])
+            if not isinstance(submenus, list) or len(submenus) > 30:
+                raise HTTPException(422, f"Menu {menu_code} must have a valid sub-menu list")
+            submenu_codes = set()
+            active_submenu_codes = set()
+            for submenu in submenus:
+                if not isinstance(submenu, dict):
+                    raise HTTPException(422, f"Sub-menus in {menu_code} must be objects")
+                subcode = submenu.get("code")
+                if not isinstance(subcode, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", subcode) or subcode in submenu_codes:
+                    raise HTTPException(422, f"Sub-menu codes in {menu_code} must be unique lowercase identifiers")
+                submenu_codes.add(subcode)
+                if not isinstance(submenu.get("active"), bool):
+                    raise HTTPException(422, f"Sub-menu {subcode} needs a valid active flag")
+                if submenu["active"]: active_submenu_codes.add(subcode)
+                if not isinstance(submenu.get("label"), str) or not submenu["label"].strip() or len(submenu["label"]) > 80:
+                    raise HTTPException(422, f"Sub-menu {subcode} needs a display label up to 80 characters")
+                if not isinstance(submenu.get("sort_order"), int) or submenu["sort_order"] < 1 or not isinstance(submenu.get("active"), bool):
+                    raise HTTPException(422, f"Sub-menu {subcode} needs a valid order and active flag")
+            if screen == "PSR" and not {"business", "residence", "address"}.issubset(active_submenu_codes):
+                raise HTTPException(422, "PSR must keep Business, Residence and Address sections assigned")
+        if "Stage" not in active_screens:
+            raise HTTPException(422, f"Stage navigation must remain assigned to {code}")
+    if stage_codes != set(WORKFLOW_STAGE_SUBSTAGES):
+        raise HTTPException(422, "All supported workflow stages are required")
+
+
+def workflow_stage_config(code):
+    """Read the live stage setup so the Super Admin master controls transition labels."""
+    master = table("los", "workflow_master")
+    with database("los").connect() as connection:
+        configuration = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none()
+    if not configuration:
+        raise HTTPException(503, "Workflow master has not been initialized; apply LOS database migrations")
+    return next((stage for stage in configuration.get("stages", []) if stage.get("code") == code), None)
+
+
+def workflow_substage(code, outcome=None):
+    stage = workflow_stage_config(code)
+    if stage is None:
+        raise HTTPException(503, f"Workflow stage {code} is missing from the workflow master")
+    return stage.get("outcome_substages", {}).get(outcome) if outcome else stage["entry_substage"]
+
+
+@app.get("/api/workflow-master")
+def get_workflow_master(user: Actor):
+    master = table("los", "workflow_master")
+    with database("los").connect() as connection:
+        row = connection.execute(select(master).where(master.c.id == 1)).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(503, "Workflow master has not been initialized; apply LOS database migrations")
+    return {"configuration": row["configuration"], "menu_catalog": WORKFLOW_MENU_CATALOG, "revision": row["revision"],
+            "can_edit": any(item["code"] == "SUPER_ADMIN" for item in identify(user))}
+
+
+@app.put("/api/workflow-master")
+def save_workflow_master(data: WorkflowMasterUpdate, user: Actor):
+    require_super_admin(user)
+    validate_workflow_master(data.configuration)
+    master = table("los", "workflow_master")
+    with database("los").begin() as connection:
+        row = connection.execute(select(master).where(master.c.id == 1)).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(503, "Workflow master has not been initialized; apply LOS database migrations")
+        summary = table("los", "los_summary")
+        live_cases = connection.execute(select(summary.c.stage, summary.c.sub_stage).distinct()).all()
+        requested_stages = {stage["code"]: stage for stage in data.configuration["stages"]}
+        stranded = sorted({
+            f"{stage}: {substage}" for stage, substage in live_cases
+            if stage in requested_stages and substage not in requested_stages[stage]["sub_stages"]
+        })
+        if stranded:
+            raise HTTPException(409, "Keep sub-stages currently used by applications, or move those applications first: "
+                                + ", ".join(stranded[:8]))
+        revision = row["revision"] + 1
+        connection.execute(master.update().where(master.c.id == 1).values(
+            configuration=data.configuration, revision=revision, updated_by=user,
+            updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        ))
+    return {"configuration": data.configuration, "revision": revision}
+
+
 class ProductVersionInput(BaseModel):
     product_code: str = Field(min_length=2, max_length=40, pattern="^[A-Z][A-Z0-9_]*$")
     sub_product_code: str = Field(min_length=2, max_length=40, pattern="^[A-Z][A-Z0-9_]*$")
@@ -601,7 +777,7 @@ def create_case(branch: int, data: CaseInput, user: Actor):
                 product_fields=data.product_fields,
             ))
             connection.execute(summary.insert().values(
-                application_id=key, stage="Sales", sub_stage="Application Entry",
+                application_id=key, stage="Sales", sub_stage=workflow_substage("Sales"),
                 status="Draft", assignee_user_id=user, stage_entered_at=now,
             ))
     except Exception:
@@ -797,18 +973,7 @@ def save_application_section(branch: int, number: str, section_code: str,
 
 MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
 ALLOWED_DOCUMENT_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
-DOCUMENT_SUBSTAGES = {
-    "Sales": {"Lead Registration", "Application Entry", "PSR Upload", "Sales Submission"},
-    "Pre-Ops": {"KYC Verification", "Document Scrutiny", "Query Clearance"},
-    "Credit": {"Credit Allocation", "Credit Appraisal", "Deviation Review", "Credit Recommendation"},
-    "Pre-Sanction": {"Conditions Review", "Pre-Sanction Credit"},
-    "Sanction": {"Sanction Decision", "Generate Sanction Order"},
-    "Post-Ops": {"Agreement and KFS Verification", "eSign", "Pre-disbursement Clearance"},
-    "Disbursement": {"Disbursement Request", "Disbursement Approval", "Disbursement"},
-    "QC": {"Quality Check", "Completed", "Rework"},
-    "PSR": {"PSR Business", "PSR Residence", "PSR Address"},
-    "Guarantor": {"Guarantor"},
-}
+DOCUMENT_SUBSTAGES = {"PSR": {"PSR Business", "PSR Residence", "PSR Address"}, "Guarantor": {"Guarantor"}}
 
 
 def document_storage_root():
@@ -833,7 +998,9 @@ async def upload_application_document(branch: int, number: str, user: Actor,
     record = case_detail(branch, number, user)
     if stage not in {"Sales", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursement", "QC", "PSR", "Guarantor"}:
         raise HTTPException(422, "Unknown document stage")
-    if sub_stage not in DOCUMENT_SUBSTAGES[stage]:
+    if stage in DOCUMENT_SUBSTAGES and sub_stage not in DOCUMENT_SUBSTAGES[stage]:
+        raise HTTPException(422, "Sub-stage does not belong to the selected stage")
+    if stage not in DOCUMENT_SUBSTAGES and sub_stage not in workflow_stage_config(stage)["sub_stages"]:
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
     require_section_role(user, branch, "psr_business" if stage == "PSR" else "guarantor" if stage == "Guarantor" else {
         "Sales": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
@@ -1009,7 +1176,7 @@ def submit_case(branch: int, number: str, user: Actor):
     require_approved_product_policy(record)
     require_complete_sections(record["id"], (record.get("configuration") or {}).get("required_sections", []))
     require_no_open_queries(record["id"], "Sales submission")
-    move_case(record, user, "Sales", "Draft", "Pre-Ops", "Document Scrutiny", "Submitted", "")
+    move_case(record, user, "Sales", "Draft", "Pre-Ops", workflow_substage("Pre-Ops"), "Submitted", "")
     return {"stage": "Pre-Ops"}
 
 
@@ -1053,7 +1220,7 @@ def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
     require_no_open_queries(record["id"], "Pre-Ops clearance")
     required_documents = (record.get("configuration") or {}).get("required_documents", [])
     require_verified_documents(record["id"], required_documents, "Verify the required KYC documents")
-    move_case(record, user, "Pre-Ops", "Submitted", "Credit", "Credit Appraisal", "Pending Review", remarks)
+    move_case(record, user, "Pre-Ops", "Submitted", "Credit", workflow_substage("Credit"), "Pending Review", remarks)
     return {"stage": "Credit"}
 
 
@@ -1067,8 +1234,8 @@ def case_history(branch: int, number: str, user: Actor):
         ).order_by(history.c.id.desc())).mappings().all()
 
 REVIEW_STEPS = {
-    "credit-recommendation": ("CREDIT", "Credit", "Pending Review", "Pre-Sanction", "Conditions Review", "Recommended"),
-    "conditions-review": ("PRESANCTION", "Pre-Sanction", "Recommended", "Sanction", "Sanction Decision", "Awaiting Decision"),
+    "credit-recommendation": ("CREDIT", "Credit", "Pending Review", "Pre-Sanction", "Recommended"),
+    "conditions-review": ("PRESANCTION", "Pre-Sanction", "Recommended", "Sanction", "Awaiting Decision"),
 }
 
 
@@ -1077,7 +1244,7 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     transition = REVIEW_STEPS.get(step)
     if transition is None:
         raise HTTPException(404, "Unknown review")
-    role, stage, status, destination, substage, next_status = transition
+    role, stage, status, destination, next_status = transition
     branch_access(user, branch, {role})
     remarks = data.remarks.strip()
     if not remarks:
@@ -1089,7 +1256,7 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     require_no_open_queries(record["id"], stage + " review")
     if step == "conditions-review" and deviation_decision(record["id"]) == "Pending":
         raise HTTPException(409, "Resolve the application deviation before sending it to Sanction")
-    move_case(record, user, stage, status, destination, substage, next_status, remarks)
+    move_case(record, user, stage, status, destination, workflow_substage(destination), next_status, remarks)
     return {"stage": destination}
 
 
@@ -1142,10 +1309,10 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
                 "sanctioned_tenure_months": data.tenure_months,
             }))
         move_case(record, user, "Sanction", "Awaiting Decision", "Post-Ops",
-                  "Agreement and KFS Verification", "Approved", remarks, write_extra=save_sanction_terms)
+                  workflow_substage("Post-Ops"), "Approved", remarks, write_extra=save_sanction_terms)
     else:
         move_case(record, user, "Sanction", "Awaiting Decision", "Sanction",
-                  "Decision declined", "Declined", remarks)
+                  workflow_substage("Sanction", "declined"), "Declined", remarks)
     return {"decision": data.decision}
 
 
@@ -1194,7 +1361,7 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
             raise HTTPException(409, "Upload and verify the agreement, KFS and consent documents")
         if not data.confirmed:
             raise HTTPException(409, "Confirm that customer eSign or the approved manual signing evidence is verified")
-        move_case(record, user, "Post-Ops", record["status"], "Disbursement", "Disbursement Request",
+        move_case(record, user, "Post-Ops", record["status"], "Disbursement", workflow_substage("Disbursement"),
                   "Ready for Disbursement", remarks)
         return {"stage": "Disbursement", "status": "Ready for Disbursement"}
 
@@ -1224,7 +1391,7 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
             else:
                 connection.execute(sections.insert().values(application_id=record["id"],
                     section_code="disbursement", **values))
-        move_case(record, user, "Disbursement", "Ready for Disbursement", "QC", "Quality Check",
+        move_case(record, user, "Disbursement", "Ready for Disbursement", "QC", workflow_substage("QC"),
                   "Disbursed", remarks, write_extra=save_disbursement)
         return {"stage": "QC", "status": "Disbursed"}
 
@@ -1236,11 +1403,11 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
         qc = saved_sections.get("qc")
         if not qc or qc["completion_status"] != "COMPLETE":
             raise HTTPException(409, "Complete the QC checklist before passing the application")
-        move_case(record, user, "QC", "Disbursed", "QC", "Completed", "Completed", remarks)
+        move_case(record, user, "QC", "Disbursed", "QC", workflow_substage("QC", "completed"), "Completed", remarks)
         return {"stage": "QC", "status": "Completed"}
 
     if record["stage"] != "QC" or record["status"] != "Disbursed":
         raise HTTPException(409, "Only a disbursed application can be returned from QC")
-    move_case(record, user, "QC", "Disbursed", "Post-Ops", "Pre-disbursement Clearance",
+    move_case(record, user, "QC", "Disbursed", "Post-Ops", workflow_substage("Post-Ops", "rework"),
               "Rework Required", remarks)
     return {"stage": "Post-Ops", "status": "Rework Required"}

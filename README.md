@@ -112,6 +112,15 @@ Open Employee access as SUPER01 to assign or revoke existing employees' branch
 roles and view the audit log. Sign in again as the employee to reload their
 assigned branches. APIs enforce branch access separately on every request.
 
+Super Admins can open **Workflow master** to assign the supported application
+sections to each workflow stage, change their display labels/order, configure
+PSR sub-menu labels, and edit the operational sub-stage sequence and entry/outcome
+sub-stages. The same stage ribbon and section menu design is used from Pre-Ops
+through QC. Workflow transitions, application filters and document stage selection
+read the saved LOS master. A save is rejected if it would remove a sub-stage still
+used by a live application. The supported main-stage/action codes remain fixed so
+role checks and approval controls cannot be bypassed by configuration.
+
 Super Admins can open **Product setup** to create a draft product/sub-product
 version, enter approved amount/tenure limits, configure dynamic fields and set
 required application sections/documents. A draft becomes available for new LOS
