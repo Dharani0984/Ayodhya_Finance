@@ -7,4 +7,4 @@ COPY backend /app/backend
 COPY gateway /app/gateway
 COPY shared /app/shared
 ENV PYTHONPATH=/app/backend:/app:/app/shared/python
-CMD ["sh", "-c", "python -m alembic -c backend/services/identity/alembic.ini upgrade head && python -m alembic -c backend/services/customer/alembic.ini upgrade head && python -m alembic -c backend/services/los/alembic.ini upgrade head && python -m ayodhya.seed && uvicorn gateway.app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "python -m alembic -c backend/services/identity/alembic.ini upgrade head && python -m alembic -c backend/services/customer/alembic.ini upgrade head && python -m alembic -c backend/services/los/alembic.ini upgrade head && python -m alembic -c backend/app/modules/masters/alembic.ini upgrade head && python -m alembic -c backend/app/modules/notification/alembic.ini upgrade head && python -m ayodhya.seed && python -m app.modules.masters.seed && uvicorn gateway.app.main:app --host 0.0.0.0 --port 8000"]

@@ -40,6 +40,10 @@
     {
       "key": "documentVersionId",
       "value": "1"
+    },
+    {
+      "key": "templateId",
+      "value": "1"
     }
   ],
   "item": [
@@ -428,6 +432,348 @@
               "mode": "raw",
               "raw": "{\"remarks\":\"Reviewed and approved\"}"
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Support Masters",
+      "description": "Admin reference data, geography, calendar, audit, vendor and pincode Excel upload. Vendor bank data requires MASTER_ENCRYPTION_KEY.",
+      "item": [
+        {
+          "name": "Vendor list",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/vendors?search=valuer&page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Create vendor",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/vendors",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"vendor_type\": \"VALUER\", \"name\": \"Sample Valuer\", \"contact\": {\"mobile\": \"9999999999\"}, \"gst_number\": null, \"pan_number\": null, \"bank_details\": {\"account_number\": \"000000000000\", \"ifsc\": \"ABCD0001234\"}, \"branch_ids\": [1], \"city_ids\": [1], \"empanelment_status\": \"PENDING\", \"fee_schedule\": {}, \"effective_from\": \"2026-01-01\", \"needs_review\": true}"
+            }
+          }
+        },
+        {
+          "name": "Get bank master",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/banks?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Create bank master",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/banks",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample Bank\", \"ifsc_prefix\": \"ABCD\", \"status\": \"ACTIVE\", \"effective_from\": \"2026-01-01\", \"needs_review\": true}"
+            }
+          }
+        },
+        {
+          "name": "Lender list",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/lenders"
+          }
+        },
+        {
+          "name": "Create lender",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/lenders",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample Co-Lender\", \"lender_type\": \"CO_LENDER\", \"agreement_from\": \"2026-01-01\", \"agreement_to\": \"2027-01-01\", \"status\": \"ACTIVE\", \"needs_review\": true}"
+            }
+          }
+        },
+        {
+          "name": "States",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/states?search=Telangana&page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Cities",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/cities?search=Hyderabad&page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Pincode list",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/pincodes?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Pincode lookup",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/pincode/500001"
+          }
+        },
+        {
+          "name": "Branch serviceability",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/branch_serviceability",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"branch_id\": 1, \"pincode_id\": 1, \"status\": \"ACTIVE\", \"needs_review\": true}"
+            }
+          }
+        },
+        {
+          "name": "Reason codes",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/reason_codes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"code\": \"REJECT_INCOME\", \"reason_type\": \"REJECTION\", \"text\": \"Income below minimum requirement\", \"stage\": \"Credit\", \"status\": \"ACTIVE\", \"needs_review\": true}"
+            }
+          }
+        },
+        {
+          "name": "Create holiday",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/holidays",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Regional holiday\", \"holiday_date\": \"2026-12-25\", \"scope\": \"STATE\", \"state_id\": 1, \"source\": \"Admin-entered\", \"needs_review\": true}"
+            }
+          }
+        },
+        {
+          "name": "Weekly offs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/weekly_offs?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Working hours",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/working_hours?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Is working day",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/calendar/is-working-day?day=2026-12-11&branch_id=1"
+          }
+        },
+        {
+          "name": "Add working hours",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/calendar/add-working-hours?start=2026-12-11T16:00:00&hours=10&branch_id=1"
+          }
+        },
+        {
+          "name": "Master audit log",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/audit-events?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Vendor Excel template",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/bulk/vendors/template.xlsx"
+          }
+        },
+        {
+          "name": "Vendor Excel dry-run (select file)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/bulk/vendors/dry-run",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pincode Excel template",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/masters/bulk/pincodes/template.xlsx"
+          }
+        },
+        {
+          "name": "Pincode Excel dry-run (select file)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/bulk/pincodes/dry-run",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Commit master bulk batch",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/masters/bulk/pincodes/commit?batch_id={{batchId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notification Templates",
+      "description": "Versioned notification text templates with maker-checker approval. Use separate maker and checker sessions.",
+      "item": [
+        {
+          "name": "Notification template list",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notification/templates?page=1&page_size=50"
+          }
+        },
+        {
+          "name": "Create notification template",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notification/templates",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"template_code\": \"LOGIN_OTP\", \"channel\": \"SMS\", \"event_name\": \"login.otp\", \"language\": \"English\", \"variables\": [\"otp\"], \"body\": \"Your code is {otp}\", \"effective_from\": \"2026-01-01\", \"metadata\": {}}"
+            }
+          }
+        },
+        {
+          "name": "Get notification template",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notification/templates/{{templateId}}"
+          }
+        },
+        {
+          "name": "Revise notification template",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/notification/templates/{{templateId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"template_code\": \"LOGIN_OTP\", \"channel\": \"SMS\", \"event_name\": \"login.otp\", \"language\": \"English\", \"variables\": [\"otp\"], \"body\": \"Your updated code is {otp}\", \"effective_from\": \"2026-01-01\", \"metadata\": {}}"
+            }
+          }
+        },
+        {
+          "name": "Approve notification template as checker",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notification/templates/{{templateId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "Reject notification template as checker",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notification/templates/{{templateId}}/reject",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\": \"Template wording needs revision\"}"
+            }
+          }
+        },
+        {
+          "name": "Soft-delete notification template",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/notification/templates/{{templateId}}"
           }
         }
       ]

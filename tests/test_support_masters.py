@@ -1,0 +1,152 @@
+from datetime import date, datetime
+import io
+import json
+
+from alembic import command
+from alembic.config import Config
+from cryptography.fernet import Fernet
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+from sqlalchemy import inspect, text
+
+import backend.app  # registers the same app package name used in the runtime
+from app.modules.masters.seed import seed
+from app.shared.db import database, table
+
+
+def make_client(tmp_path, monkeypatch):
+    masters_url = f"sqlite:///{tmp_path / 'masters.db'}"
+    notification_url = f"sqlite:///{tmp_path / 'notification.db'}"
+    monkeypatch.setenv("LOS_DATABASE_URL", masters_url)
+    monkeypatch.setenv("MASTERS_DATABASE_URL", masters_url)
+    monkeypatch.setenv("NOTIFICATION_DATABASE_URL", notification_url)
+    monkeypatch.setenv("MASTER_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    database.cache_clear()
+    table.cache_clear()
+    command.upgrade(Config("backend/app/modules/masters/alembic.ini"), "head")
+    command.upgrade(Config("backend/app/modules/notification/alembic.ini"), "head")
+    from app.modules.masters.api.router import create_router as create_masters_router
+    from app.modules.notification.api.router import create_router as create_notification_router
+    import app.modules.masters.api.router as master_api
+    import app.modules.notification.api.router as notification_api
+
+    monkeypatch.setattr(master_api, "require_master_role", lambda _user, _roles: True)
+    monkeypatch.setattr(notification_api, "require_master_role", lambda _user, _roles: True)
+    state = {"user": 1}
+    app = FastAPI()
+    app.include_router(create_masters_router(lambda: state["user"]))
+    app.include_router(create_notification_router(lambda: state["user"]))
+    return TestClient(app), state, masters_url, notification_url
+
+
+def test_vendor_bank_data_is_encrypted_and_masked_and_soft_delete(tmp_path, monkeypatch):
+    client, _, masters_url, _ = make_client(tmp_path, monkeypatch)
+    created = client.post("/api/masters/vendors", json={
+        "vendor_type": "VALUER", "name": "Sample Valuer", "contact": {"mobile": "9999999999"},
+        "bank_details": {"account_number": "123456789012", "ifsc": "ABCD0001234"},
+        "fee_schedule": {"visit": 500}, "status": "ACTIVE",
+    })
+    assert created.status_code == 201, created.text
+    payload = created.json()
+    assert payload["bank_details_masked"]["account_number"] == "********9012"
+    assert "bank_details_encrypted" not in payload
+    with database("masters").connect() as connection:
+        raw = connection.execute(text("select bank_details_encrypted from masters_vendors where id=:id"), {"id": payload["id"]}).scalar_one()
+    assert raw != json.dumps({"account_number": "123456789012", "ifsc": "ABCD0001234"})
+    listed = client.get("/api/masters/vendors?search=Valuer&page=1&page_size=10")
+    assert listed.status_code == 200 and listed.json()["total"] == 1
+    deleted = client.delete(f"/api/masters/vendors/{payload['id']}")
+    assert deleted.status_code == 200
+    assert client.get("/api/masters/vendors").json()["total"] == 0
+    with database("masters").connect() as connection:
+        assert connection.execute(text("select count(*) from masters_audit_events where entity='vendors'" )).scalar_one() == 2
+    database.cache_clear()
+    table.cache_clear()
+
+
+def test_new_tables_use_module_prefixes_and_no_cross_module_foreign_keys(tmp_path, monkeypatch):
+    make_client(tmp_path, monkeypatch)
+    master_inspector = inspect(database("masters"))
+    notification_inspector = inspect(database("notification"))
+    master_tables = set(master_inspector.get_table_names())
+    notification_tables = set(notification_inspector.get_table_names())
+    assert {"masters_vendors", "masters_banks", "masters_pincodes", "masters_holidays", "masters_audit_events"}.issubset(master_tables)
+    assert {"notification_templates", "notification_audit_events", "notification_deliveries"}.issubset(notification_tables)
+    assert all(not master_inspector.get_foreign_keys(name) for name in master_tables if name.startswith("masters_"))
+    assert all(not notification_inspector.get_foreign_keys(name) for name in notification_tables if name.startswith("notification_"))
+    database.cache_clear()
+    table.cache_clear()
+
+
+def test_seeded_pincode_lookup_and_excel_dry_run_commit(tmp_path, monkeypatch):
+    client, _, _, _ = make_client(tmp_path, monkeypatch)
+    seed()
+    result = client.get("/api/masters/pincode/500001")
+    assert result.status_code == 200
+    assert result.json()["state_code"] == "TS"
+    assert result.json()["needs_review"] is True
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["pincode", "state", "city", "status"])
+    sheet.append(["501101", "Telangana", "Hyderabad", "ACTIVE"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    response = client.post("/api/masters/bulk/pincodes/dry-run",
+        files={"file": ("pins.xlsx", buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    assert response.status_code == 200, response.text
+    assert response.json()["valid_rows"] == 1 and response.json()["error_rows"] == 0
+    committed = client.post("/api/masters/bulk/pincodes/commit", params={"batch_id": response.json()["batch_id"]})
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["created"] == 1
+    database.cache_clear()
+    table.cache_clear()
+
+
+def test_calendar_helpers_honor_reviewed_working_calendar(tmp_path, monkeypatch):
+    client, _, _, _ = make_client(tmp_path, monkeypatch)
+    seed()
+    weekly = table("masters", "weekly_offs")
+    hours = table("masters", "working_hours")
+    with database("masters").begin() as connection:
+        connection.execute(weekly.update().where(weekly.c.scope == "NATIONAL").values(needs_review=False))
+        connection.execute(hours.update().where(hours.c.scope == "NATIONAL").values(needs_review=False))
+    from app.modules.masters.public import add_working_hours, is_working_day
+    assert is_working_day(date(2026, 12, 11), 1) is True
+    assert is_working_day(date(2026, 12, 13), 1) is False
+    assert add_working_hours(datetime(2026, 12, 11, 16), 10, 1) == datetime(2026, 12, 14, 17)
+    database.cache_clear()
+    table.cache_clear()
+
+
+def test_notification_template_maker_checker_and_versioning(tmp_path, monkeypatch):
+    client, actor, _, _ = make_client(tmp_path, monkeypatch)
+    body = {"template_code": "LOGIN_OTP", "channel": "SMS", "event_name": "login.otp",
+            "language": "English", "variables": ["otp"], "body": "Your code is {otp}",
+            "effective_from": "2026-01-01", "metadata": {}}
+    created = client.post("/api/notification/templates", json=body)
+    assert created.status_code == 201, created.text
+    template_id = created.json()["id"]
+    assert created.json()["approval_status"] == "DRAFT_PENDING_APPROVAL"
+    assert client.post(f"/api/notification/templates/{template_id}/approve", json={}).status_code == 403
+    actor["user"] = 2
+    approved = client.post(f"/api/notification/templates/{template_id}/approve", json={})
+    assert approved.status_code == 200 and approved.json()["approval_status"] == "APPROVED"
+    revised_body = dict(body, body="Your updated code is {otp}")
+    revised = client.put(f"/api/notification/templates/{template_id}", json=revised_body)
+    assert revised.status_code == 200
+    assert revised.json()["version"] == 2 and revised.json()["approval_status"] == "DRAFT_PENDING_APPROVAL"
+    from app.modules.notification.public import consume_notification_requested
+    from app.shared.events.contracts import NotificationRequestedV1
+    notification = NotificationRequestedV1(event_id="req-1", event_name="login.otp", channel="SMS",
+        language="English", recipient="9999999999", variables={"otp": "2468"})
+    first = consume_notification_requested(notification)
+    second = consume_notification_requested(notification)
+    assert first == second
+    deliveries = table("notification", "deliveries")
+    with database("notification").connect() as connection:
+        delivery = connection.execute(deliveries.select().where(deliveries.c.event_id == "req-1")).mappings().one()
+    assert delivery["status"] == "QUEUED_MOCK" and delivery["rendered_content"] == "Your code is [REDACTED]"
+    database.cache_clear()
+    table.cache_clear()

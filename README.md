@@ -3,9 +3,10 @@
 ## Modular monolith boundaries
 
 The runtime is being moved one module at a time while preserving the existing
-React routes and API payloads. The first completed boundary is `identity_org`.
-The remaining modules are scaffolded and their current behavior stays in the
-legacy LOS runtime until their own extraction step is completed. Legacy
+React routes and API payloads. The completed boundaries are `identity_org`,
+`masters`, and `notification`. The `product_policy`, `los`, and `audit` modules
+are still scaffolded; their behavior remains in the legacy runtime until their
+own extraction step is completed. Legacy
 Identity, Customer and LOS database URLs remain supported during this
 backward-compatible transition; the identity migration now uses `identity_`
 table names. Do not treat the not-yet-migrated modules as completed boundaries.
@@ -16,7 +17,8 @@ table names. Do not treat the not-yet-migrated modules as completed boundaries.
 | `product_policy` | Product/policy/charge/document tables are still owned by the legacy LOS migration/runtime; module migration is pending | No cross-module functions published yet | None |
 | `los` | Existing case, customer snapshot, application, document, query, stage history, workflow, sanction and project-checklist tables remain in the legacy LOS schema; module migration is pending | `handle_branch_changed_v1` (event handler) | Consumes `identity.branch.changed` v1 to update its local branch snapshot; publishes none |
 | `audit` | Central audit module extraction is pending; employee-access audit remains `identity_access_audit` | No cross-module functions published yet | None |
-| `notification` | No notification tables yet; placeholder module only | No cross-module functions published yet | No event consumers registered yet |
+| `notification` | `notification_templates`, `notification_audit_events`, `notification_deliveries` | `create_router`, `consume_notification_requested` | Consumes `notification.requested` v1; publishes `notification.audit.recorded` v1 |
+| `masters` | `masters_vendors`, `masters_vendor_branches`, `masters_vendor_cities`, `masters_banks`, `masters_lenders`, `masters_states`, `masters_cities`, `masters_pincodes`, `masters_branch_serviceability`, `masters_reason_codes`, `masters_holidays`, `masters_weekly_offs`, `masters_working_hours`, `masters_audit_events`, `masters_bulk_imports` | `add_working_hours`, `create_router`, `get_bank_by_ifsc`, `get_city_by_pincode`, `get_lender`, `get_reason_code`, `get_vendor`, `is_working_day` | Publishes `masters.audit.recorded` v1 |
 
 Cross-module imports inside `backend/app/modules` are checked by
 `tests/test_architecture_boundaries.py`; imports are allowed only from another
@@ -26,13 +28,39 @@ routers and the in-process event bus. The branch event contract lives in
 `publish` interface intended for a later Redis Streams adapter.
 
 Identity table prefix migration is incremental: existing rows and IDs are
-renamed in place by identity migration `0005_identity_table_prefixes`. The
-legacy Customer and LOS migration configurations remain in place until those
-modules are extracted; migrations must be applied before starting the API.
+renamed in place by identity migration `0005_identity_table_prefixes`. Masters
+and notification each have their own migration folder and Alembic version
+table; their URLs default to the current LOS schema unless
+`MASTERS_DATABASE_URL` or `NOTIFICATION_DATABASE_URL` is set. Seed geography and
+2026 general holidays with `PYTHONPATH=backend python -m app.modules.masters.seed`.
+Seed calendar entries are marked `needs_review=true`; calendar helpers ignore
+those entries until an administrator reviews them. Generate
+`MASTER_ENCRYPTION_KEY` with Fernet before creating vendor bank details; APIs
+return masked values and persist only encrypted bank JSON.
 
 Use `make up`, `make down`, `make test`, `make migrate`, and `make lint` from
 the repository root. Docker Compose starts the app, MySQL, Redis, Celery worker,
 and the React development server.
+Set `MASTER_ENCRYPTION_KEY` to a generated Fernet key before using vendor bank
+fields.
+
+### Support master APIs
+
+Support master routes require the existing staff session and Admin/Super Admin
+role. Notification template writes allow Policy Maker; approval/rejection allow
+Policy Approver, and the maker cannot check their own version.
+
+| Area | Routes | Notes |
+|---|---|---|
+| Master CRUD | `GET/POST /api/masters/{vendors|banks|lenders|states|cities|pincodes|branch_serviceability|reason_codes|holidays|weekly_offs|working_hours}`; `GET/PUT/DELETE /api/masters/{resource}/{id}` | Search and pagination; soft-delete and effective dates |
+| Pincode | `GET /api/masters/pincode/{pincode}` | City/state lookup includes review status |
+| Calendar | `GET /api/masters/calendar/is-working-day?day=YYYY-MM-DD&branch_id=…`; `GET /api/masters/calendar/add-working-hours?start=…&hours=…&branch_id=…` | Uses reviewed holidays, weekly offs, and working windows |
+| Vendor/Pincode bulk | `GET /api/masters/bulk/{vendors|pincodes}/template.xlsx`; `POST /api/masters/bulk/{vendors|pincodes}/dry-run`; `POST /api/masters/bulk/{vendors|pincodes}/commit?batch_id=…` | Dry-run returns per-row errors; commit is limited to the dry-run creator |
+| Master audit | `GET /api/masters/audit-events` | Changes are persisted and publish audit events |
+| Notification templates | `GET/POST /api/notification/templates`; `GET/PUT/DELETE /api/notification/templates/{id}`; `POST /{id}/approve`, `POST /{id}/reject` | Versioned with maker-checker approval |
+
+`notification.requested` events are recorded in a mock queue only. External SMS,
+WhatsApp, and email delivery is not configured.
 
 React, FastAPI services and MySQL. Each service owns its database and migration history.
 
@@ -78,6 +106,9 @@ python -m pip install -r backend/requirements.txt
 python -m alembic -c backend/services/identity/alembic.ini upgrade head
 python -m alembic -c backend/services/customer/alembic.ini upgrade head
 python -m alembic -c backend/services/los/alembic.ini upgrade head
+python -m alembic -c backend/app/modules/masters/alembic.ini upgrade head
+python -m alembic -c backend/app/modules/notification/alembic.ini upgrade head
+PYTHONPATH=backend python -m app.modules.masters.seed
 cd backend
 python -m ayodhya.seed
 python -m uvicorn ayodhya.api:app --reload

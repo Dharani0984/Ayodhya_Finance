@@ -16,15 +16,34 @@ IDENTITY_TABLES = {
     )
 }
 
+MODULE_TABLES = {
+    "masters": (
+        "vendors", "vendor_branches", "vendor_cities", "banks", "lenders", "states",
+        "cities", "pincodes", "branch_serviceability", "reason_codes", "holidays",
+        "weekly_offs", "working_hours", "audit_events", "bulk_imports",
+    ),
+    "notification": ("templates", "audit_events", "deliveries"),
+}
+PREFIXED_TABLES = {
+    (module, name): f"{module}_{name}"
+    for module, names in MODULE_TABLES.items()
+    for name in names
+}
+
 
 @lru_cache
 def database(service: str):
     """Return the configured SQLAlchemy engine for a database service."""
-    return create_engine(os.environ[f"{service.upper()}_DATABASE_URL"], pool_pre_ping=True)
+    url = os.getenv(f"{service.upper()}_DATABASE_URL")
+    if not url and service in {"masters", "notification"}:
+        url = os.environ["LOS_DATABASE_URL"]
+    if not url:
+        raise RuntimeError(f"{service.upper()}_DATABASE_URL is not configured")
+    return create_engine(url, pool_pre_ping=True)
 
 
 @lru_cache
 def table(service: str, name: str):
     """Reflect a table, applying the identity module's physical prefix."""
-    physical_name = IDENTITY_TABLES.get(name, name) if service == "identity" else name
+    physical_name = IDENTITY_TABLES.get(name, name) if service == "identity" else PREFIXED_TABLES.get((service, name), name)
     return Table(physical_name, MetaData(), autoload_with=database(service))

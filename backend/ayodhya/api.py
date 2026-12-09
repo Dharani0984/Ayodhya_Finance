@@ -22,15 +22,21 @@ from sqlalchemy.exc import IntegrityError
 from app.shared.db import database, table
 from app.shared.security import password_hash, session_secret as secret
 from app.shared.events.bus import event_bus
-from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
+from app.shared.events.contracts import (
+    BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
+)
 from app.modules.identity_org.public import (
     Actor, branch_access, create_router as create_identity_router, current_actor as actor, identify,
     require_access_admin, require_master_role, require_super_admin,
 )
 from app.modules.los.public import handle_branch_changed_v1
+from app.modules.masters.public import create_router as create_masters_router
+from app.modules.notification.public import create_router as create_notification_router
+from app.modules.notification.public import consume_notification_requested
 
 app = FastAPI(title="Ayodhya Finance LOS")
 event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)
+event_bus.subscribe(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, consume_notification_requested)
 
 
 class CaseInput(BaseModel):
@@ -1375,3 +1381,5 @@ from ayodhya.product_masters import create_product_master_router
 app.include_router(create_identity_router(database, table, password_hash))
 app.include_router(create_policy_router(database, table, actor, identify))
 app.include_router(create_product_master_router(database, table, actor, identify))
+app.include_router(create_masters_router(actor))
+app.include_router(create_notification_router(actor))
