@@ -562,7 +562,10 @@ def create_application_stage_router(actor_dependency):
                 .order_by(psr_photos.c.uploaded_at.desc())).mappings().all()
         product_master = get_application_product(row["product_code"], row["sub_product_code"])
         workflow_stages = (application_workflow(row["product_code"])[2].get("stages") or [])
+        branch_master = branch_snapshot(user, row["branch_id"])
         return {**row, "product_configuration": product_master.get("configuration") or {},
+            "branch_name": branch_master.get("name") if branch_master else None,
+            "product_name": product_master.get("product_name"),
             "workflow_stages": workflow_stages,
             "document_checklist": product_master.get("document_checklist") or [],
             "sections": [dict(x) for x in sections_rows],

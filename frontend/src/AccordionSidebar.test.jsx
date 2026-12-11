@@ -1,0 +1,63 @@
+// @vitest-environment jsdom
+import React from 'react';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import AccordionSidebar from './AccordionSidebar';
+
+afterEach(cleanup);
+
+const menu=[
+  {id:'first',label:'First',icon:'dashboard',children:[{id:'one',label:'One'},{id:'two',label:'Two'}]},
+  {id:'second',label:'Second',icon:'products',children:[{id:'three',label:'Three'}]},
+];
+
+describe('AccordionSidebar',()=>{
+  it('keeps only one parent open at a time and permits collapse',()=>{
+    render(<AccordionSidebar items={menu}/>);
+    fireEvent.click(screen.getByRole('button',{name:'First'}));
+    expect(screen.getByRole('button',{name:'One'})).not.toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Second'}));
+    expect(screen.queryByRole('button',{name:'One'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Three'})).not.toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Second'}));
+    expect(screen.queryByRole('button',{name:'Three'})).toBeNull();
+  });
+
+  it('auto-expands the active route parent',()=>{
+    render(<AccordionSidebar items={menu} activeId="two"/>);
+    expect(screen.getByRole('button',{name:'First'}).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button',{name:'Two'}).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('opens rail flyout and closes it on Escape or outside click',()=>{
+    render(<AccordionSidebar items={menu} collapsed/>);
+    fireEvent.click(screen.getByRole('button',{name:'First'}));
+    expect(screen.getByRole('group',{name:'First options'})).not.toBeNull();
+    fireEvent.keyDown(document,{key:'Escape'});
+    expect(screen.queryByRole('group',{name:'First options'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Second'}));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('group',{name:'Second options'})).toBeNull();
+  });
+
+  it('supports keyboard expand and parent navigation',()=>{
+    render(<AccordionSidebar items={menu}/>);
+    const first=screen.getByRole('button',{name:'First'});
+    fireEvent.keyDown(first,{key:'ArrowRight'});
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(first,{key:'ArrowDown'});
+    expect(document.activeElement).toBe(screen.getByRole('button',{name:'One'}));
+    fireEvent.keyDown(screen.getByRole('button',{name:'One'}),{key:'ArrowLeft'});
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('hides permission restricted items and disables locked steps',()=>{
+    const items=[{id:'secure',label:'Secure',permission:'masters.read',children:[{id:'locked',label:'Future step',locked:true}]}];
+    const {rerender}=render(<AccordionSidebar items={items} permissions={[]}/>);
+    expect(screen.queryByRole('button',{name:'Secure'})).toBeNull();
+    rerender(<AccordionSidebar items={items} permissions={['masters.read']} defaultOpenId="secure"/>);
+    expect(screen.getByRole('button',{name:'Future step'}).disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Future step'}).getAttribute('aria-disabled')).toBe('true');
+  });
+});

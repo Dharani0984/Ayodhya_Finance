@@ -419,3 +419,17 @@ Relevant endpoints are rooted at `/api/los/application`:
 - `POST /cases/{case_id}/submit`, `GET /tasks`
 
 The React dashboard runs from `frontend` with `npm install` and `npm run dev`. Build verification uses `npm run build`; component tests use `npm test`; browser tests use `npm run test:e2e`.
+
+### Compact application shell
+
+The shared `frontend/src/AccordionSidebar.jsx` renders both the permission-filtered
+global menu and each case's workflow stages. Pass ordered `items` with optional
+`children`, `status`, `permission`, `disabled`, and `onSelect` fields. The shell
+keeps one parent open, auto-expands the active route, supports keyboard navigation,
+and switches to an icon rail with flyouts when `collapsed` is true. The case detail
+uses the per-product `workflow_master` stage and step configuration; the global
+menu reuses existing role-filtered navigation entries. `frontend/src/formatters.js`
+exports the shared Indian amount, DD MMM YYYY date, and mobile masking formatters.
+The global ribbon and case summary remain sticky while the sidebar scrolls inside
+its own viewport. Sidebar collapse preference is stored per employee when browser
+storage is available.

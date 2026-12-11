@@ -8,7 +8,10 @@ import PolicyMaster from './PolicyMaster';
 import AuditApprovals from './AuditApprovals';
 import MasterAdmin from './admin/MasterAdmin';
 import ApplicationStage from './ApplicationStage';
+import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
+import {displayName, formatDate, formatIndianAmount} from './formatters';
 import './style.css';
+import './shell.css';
 
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
   const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -149,7 +152,7 @@ function ProjectChecklist({items, canEdit, loading, savingKey, onSave}) {
         const changed = draft.status !== item.status || draft.owner !== (item.owner||'') || draft.notes !== (item.notes||'');
         const patchDraft = values=>setDrafts(current=>({...current,[item.checklist_key]:{...draft,...values}}));
         return <article className={`checklist-item ${item.status.toLowerCase()}`} key={item.checklist_key}>
-          <div className="checklist-item-copy"><div className="checklist-item-title"><h3>{item.title}</h3><span className={`checklist-status ${item.status.toLowerCase()}`}>{statusLabel[item.status]}</span>{item.is_blocking&&item.status!=='COMPLETED'&&<span className="blocking-tag">Blocks launch</span>}</div><p>{item.definition_of_done}</p>{item.updated_at&&<small>Updated {new Date(item.updated_at).toLocaleString()}</small>}</div>
+          <div className="checklist-item-copy"><div className="checklist-item-title"><h3>{item.title}</h3><span className={`checklist-status ${item.status.toLowerCase()}`}>{statusLabel[item.status]}</span>{item.is_blocking&&item.status!=='COMPLETED'&&<span className="blocking-tag">Blocks launch</span>}</div><p>{item.definition_of_done}</p>{item.updated_at&&<small>Updated {formatDate(item.updated_at)}</small>}</div>
           <div className="checklist-item-fields">
             <label>Status<select disabled={!canEdit} value={draft.status} onChange={event=>patchDraft({status:event.target.value})}>{Object.entries(statusLabel).map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label>
             <label>Owner<input disabled={!canEdit} maxLength="120" value={draft.owner} placeholder="Assign owner" onChange={event=>patchDraft({owner:event.target.value})} /></label>
@@ -366,10 +369,19 @@ function WorkflowMaster({request,data,onSaved,setError}) {
 
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
-  const [applicationNavOpen,setApplicationNavOpen]=useState(true);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
-    const params=new URLSearchParams(location.search);
-    return params.has('application_lead')||params.has('case')||localStorage.getItem('ayodhya-admin-sidebar-collapsed')==='true';
+    try { return localStorage.getItem(`ayodhya-sidebar:${readEmployeeSession()?.employee_code||'guest'}`)==='true'; }
+    catch { return false; }
+  });
+  const [mobileDrawerOpen,setMobileDrawerOpen]=useState(false);
+  const [globalSearch,setGlobalSearch]=useState('');
+  const [ribbonContext,setRibbonContext]=useState(null);
+  const [copiedApplicationId,setCopiedApplicationId]=useState(false);
+  const sidebarStorageKey=`ayodhya-sidebar:${session?.employee_code||'guest'}`;
+  const toggleSidebar=()=>setSidebarCollapsed(value=>{
+    const next=!value;
+    try { localStorage.setItem(sidebarStorageKey,String(next)); } catch { /* storage can be disabled */ }
+    return next;
   });
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
   const [cases, setCases] = useState([]);
@@ -495,7 +507,6 @@ function App() {
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/submit', {}); await load();}
     catch (failure) {setError(failure.message);}
   }
-  const money = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 2});
   const fallbackStages = ['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const fallbackSubstages = {
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Login Fee','Sales Submission'],
@@ -640,7 +651,7 @@ function App() {
     const target=stages.find(name=>name===label)||(['Pre-Sanction Credit'].includes(label)?'Pre-Sanction':'');
     setPeriod(choice);setStage(target);setSubStageFilter('');setRegisterMetric(label);setSearch('');setPage('register');
   };
-  const lastUpdated = row => row.created_at ? new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z')).toLocaleDateString('en-IN') : '—';
+  const lastUpdated = row => formatDate(row.created_at);
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
   const leadCaseLink = row => '?branch=' + branch + '&application_lead=' + encodeURIComponent(row.id);
   const alert = error && <p className="alert" role="alert">{error}</p>;
@@ -657,11 +668,60 @@ function App() {
       {title:'Settings',items:[['Settings','settings','settings.read',true,'settings'],['Employee access','access','org.employee.manage',true,'access'],['Workflow master','workflow','los.workflow.manage',true,'workflow'],['Bulk upload','organization','org.bulk.manage',true,'Excel import']]}]:[])
   ].map(group=>({...group,items:group.items.filter(item=>Array.isArray(item)?(!item[2]||allowed(item[2],item[3])):item.children.some(([, ,permission,fallback])=>!permission||allowed(permission,fallback)))})).filter(group=>group.items.length);
   const settingsGroups=adminNavGroups.filter(group=>group.title!=='Workspace');
-  const sidebarNavGroups=[
-    ...adminNavGroups.filter(group=>group.title==='Workspace'),
-    ...(settingsGroups.length?[{title:'Administration',items:[['Settings','settings_hub','settings.read',true,'settings_hub']]}]:[])
-  ];
   const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setRegisterMetric('');setPeriod('All dates');setSearch('');};
+
+  const navRecord = row => Array.isArray(row)
+    ? {label:row[0],target:row[1],permission:row[2],fallback:row[3],screen:row[4]}
+    : row;
+  const navChild = row => {
+    const item=navRecord(row);
+    return {id:`${item.target}-${item.screen||item.label}`,label:item.label,icon:ADMIN_ITEM_ICONS[item.screen]||ADMIN_ITEM_ICONS[item.label]||item.target,
+      onSelect:()=>{selectAdminPage(item.target,item.screen);setProductFilter('');setSubProductFilter('');}};
+  };
+  const groupItems=(...titles)=>adminNavGroups.filter(group=>titles.includes(group.title)).flatMap(group=>group.items.map(navChild));
+  const workspaceApplication=(adminNavGroups.find(group=>group.title==='Workspace')?.items||[]).find(item=>!Array.isArray(item));
+  const workspaceApplicationChildren=(workspaceApplication?.children||[]).map(navChild);
+  const globalNavItems=[
+    {id:'dashboard',label:'Dashboard',icon:'dashboard',onSelect:()=>selectAdminPage('dashboard')},
+    {id:'leads',label:'Leads',icon:'leads',onSelect:()=>selectAdminPage('application_stage')},
+    {id:'applications',label:'Applications',icon:'applications',children:workspaceApplicationChildren.filter(item=>item.id!=='application_stage')},
+    {id:'masters',label:'Masters',icon:'masters',children:groupItems('Organisation','Products','Vendors & Partners','Geography','Support')},
+    {id:'reports',label:'Reports',icon:'reports',onSelect:()=>selectAdminPage('register')},
+    {id:'governance',label:'Governance',icon:'governance',children:groupItems('Governance')},
+    {id:'settings',label:'Settings',icon:'settings',children:[{id:'settings_hub-settings_hub',label:'Settings home',icon:'settings',onSelect:()=>selectAdminPage('settings_hub')},...groupItems('Settings')]},
+  ];
+  const caseWorkflowStages=(productWorkflow.stages?.length?productWorkflow.stages:stageDefinitions)
+    .filter(item=>item.active!==false).slice().sort((a,b)=>a.sort_order-b.sort_order);
+  const caseStageIndex=caseWorkflowStages.findIndex(item=>item.code===detail?.stage);
+  const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
+    const completed=index<caseStageIndex;
+    const current=index===caseStageIndex;
+    const locked=index>caseStageIndex;
+    const stepRows=(stageItem.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code)).slice().sort((a,b)=>a.sort_order-b.sort_order);
+    return {id:`stage-${stageItem.code}`,label:stageItem.label||stageItem.code,icon:'stage',number:stageItem.sort_order||index+1,
+      status:completed?'completed':current?'current':'locked',
+      onToggle:()=>openWorkflowStage(stageItem.code),
+      children:stepRows.map((step,stepIndex)=>{
+        const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
+          (step.label===detail?.sub_stage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===detail?.sub_stage)?'Completed':'Pending');
+        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Login Fee':'Fees','Sales Submission':'Summary'})[step.label]||'Stage';
+        return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
+          active:current&&step.label===activeSubstage,
+          onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
+      })};
+  });
+  const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?'leads':page==='register'||(number&&detail)?'register-register':page==='checklist'?'checklist-checklist':
+    ['products','policies','organization','support_master'].includes(page)?'masters':page==='audit'?'governance':
+    page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow'].includes(page)?'settings':null;
+  const globalTitle=page==='application_stage'&&ribbonContext?.title?ribbonContext.title:number&&detail
+    ?`Applications  ›  ${detail.application_number||number}  ›  ${activeSubstage||detail.sub_stage||'Application details'}`
+    :({dashboard:'Dashboard',register:'Applications',application_stage:'Leads',checklist:'Project checklist',settings_hub:'Settings',settings:'Settings',workflow:'Settings › Workflow master',products:'Masters › Products',policies:'Masters › Policies',organization:`Masters › ${adminScreen}`,support_master:`Masters › ${adminScreen}`,access:'Settings › Employee access',audit:`Governance › ${adminScreen}`})[page]||'Ayodhya Finance';
+
+  const goGlobalSearch=event=>{
+    event?.preventDefault?.();
+    if(!globalSearch.trim())return;
+    setSearch(globalSearch.trim());setPage('register');setRegisterMetric('');setStage('');
+  };
 
   async function signOut() {
     try {
@@ -766,52 +826,48 @@ function App() {
   </main>;
 
   return <>
-    <header className="topbar">
-      <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Loan Origination</span></a>
+    <header className="topbar app-ribbon">
+      <button className="ribbon-hamburger" type="button" aria-label="Open navigation" onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
+      <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Ayodhya Finance</span></a>
+      <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[detail.stage]||detail.stage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
       <div className="top-tools">
+        <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
+        {(page==='dashboard'||page==='register')&&(session?.entry_branches?.includes(branch)??true)&&<button className="ribbon-create-button" type="button" onClick={openEntry}>+ New</button>}
         {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event => setBranch(Number(event.target.value))}>{session?.branches.map(id => <option key={id} value={id}>Branch {id}</option>)}</select></label>}
-        <details className="profile-menu"><summary><span className="avatar" aria-hidden="true">{session?.employee_code.slice(0, 2)}</span><span>Profile</span></summary>
-          <div className="profile-popover"><strong>{session?.employee_code}</strong><small>Assigned branches · {session?.branches.join(', ') || '—'}</small><button onClick={signOut}>Sign out</button></div>
+        <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span></div>):<span>No new notifications</span>}</div></details>
+        <details className="profile-menu"><summary><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
+          <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch · {branch||session?.branches?.[0]||'—'}</small><button onClick={signOut}>Sign out</button></div>
         </details>
       </div>
     </header>
-    <div className={`branch-layout${sidebarCollapsed?' admin-sidebar-collapsed':''}`}>
-    <aside className="branch-sidebar admin-sidebar"><nav aria-label="Main navigation">
-      <button type="button" className="sidebar-collapse-toggle" title={sidebarCollapsed?'Expand navigation':'Collapse navigation'} aria-label={sidebarCollapsed?'Expand navigation':'Collapse navigation'} aria-expanded={!sidebarCollapsed} onClick={()=>setSidebarCollapsed(value=>{localStorage.setItem('ayodhya-admin-sidebar-collapsed',String(!value));return !value;})}><svg viewBox="0 0 20 20" aria-hidden="true"><path d={sidebarCollapsed?'M7 4l6 6-6 6':'M13 4l-6 6 6 6'} /></svg></button>
-      {sidebarNavGroups.map(group=><section className="admin-nav-group" key={group.title}><h2>{group.title}</h2>{group.items.map(item=>{if(!Array.isArray(item)){const active=item.children.some(([,target,, ,screen])=>page===target&&(!screen||adminScreen===screen));return <div className="admin-nav-accordion" key={item.label}><button type="button" className={active?'active':''} title={item.label} aria-label={item.label} aria-expanded={applicationNavOpen} onClick={()=>setApplicationNavOpen(value=>!value)}><WorkspaceIcon name={item.icon}/><span>{item.label}</span><span className="admin-nav-chevron">{applicationNavOpen?'⌄':'›'}</span></button>{applicationNavOpen&&<div className="admin-nav-submenu">{item.children.map(([label,target,permission,fallback,screen])=>{const childActive=page===target&&(!screen||adminScreen===screen);return <button type="button" key={`${target}-${label}`} className={childActive?'active':''} aria-current={childActive?'page':undefined} onClick={()=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={target}/><span>{label}</span></button>;})}</div>}</div>}const [label,target,permission,fallback,screen]=item;const active=page===target&&(!screen||adminScreen===screen);return <button type="button" title={label} aria-label={label} key={`${target}-${screen||label}`} aria-current={active?'page':undefined} onClick={()=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={target==='organization'?'organization':target==='products'?'products':target==='policies'?'policies':target==='support_master'?'register':target==='audit'?'audit':target==='settings'?'workflow':target}/><span>{label}</span></button>;})}</section>)}
-    </nav></aside>
+    <div className={`branch-layout app-shell${sidebarCollapsed?' admin-sidebar-collapsed':''}`}>
+    {mobileDrawerOpen&&<button type="button" className="drawer-backdrop" aria-label="Close navigation" onClick={()=>setMobileDrawerOpen(false)}/>}
+    <aside className={`branch-sidebar admin-sidebar app-sidebar${mobileDrawerOpen?' drawer-open':''}`}><AccordionSidebar items={globalNavItems} collapsed={sidebarCollapsed&&!mobileDrawerOpen} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileDrawerOpen} onCloseMobile={()=>setMobileDrawerOpen(false)}/></aside>
     <main className="workspace">
       {alert}
-      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
-        <div className="application-meta-bar">
-          <div><span>Branch</span><strong>Branch {detail.branch_id||branch}</strong></div>
-          <div><span>SM / BM</span><strong>{detail.sourced_by_name||detail.sourced_by_user_name||`User ID ${detail.sourced_by_user_id||'—'}`}</strong></div>
-          <div><span>Product</span><strong>{detail.product_code}</strong></div>
-          <div><span>Stage</span><strong>{stageLabels[detail.stage]||detail.stage}</strong></div>
-          <div><span>Status</span><strong>{detail.status}</strong></div>
-          <div className="meta-app-id"><span>Application</span><strong>{detail.application_number}</strong></div>
-        </div>
-        <div className="workflow-ribbon-wrap"><nav className="workflow-ribbon" aria-label="Application workflow stages">
-          {stages.map((stageName,index)=>{
-            const label=stageLabels[stageName]||(stageName==='Application'?'Application':stageName==='Disbursal'?'Disbursal':stageName);
-            const tooltip=`${label}${detail.stage===stageName?' · Current stage':''}. Sub-stages: ${(stageSubstages[stageName]||[]).join(', ')}`;
-            const currentIndex=stages.indexOf(detail.stage);
-            const state=index===currentIndex?'current':index<currentIndex?'completed':'locked';
-            const locked=index>currentIndex;
-            return <button type="button" key={stageName} className={`workflow-step ${state} ${viewedStage===stageName?'inspected':''}`} title={tooltip} aria-label={tooltip} aria-current={state==='current'?'step':undefined} aria-disabled={locked} disabled={locked} onClick={()=>openWorkflowStage(stageName)}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{label}</span></button>;
-          })}
-        </nav><div className="workflow-quick-actions">
-          <details className="workflow-ribbon-popover"><summary aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><section className="workflow-ribbon-panel"><h3>Notifications</h3>{notificationItems.length?notificationItems.map(item=><article key={item.key}><strong>{item.title}</strong><span>{item.detail}</span><small>{item.time||'—'}</small></article>):<p>No open queries or rejected documents for this application.</p>}</section></details>
-          <details className="workflow-ribbon-popover"><summary aria-label="Application audit log" title="Application audit log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5" /></svg></summary><section className="workflow-ribbon-panel"><h3>Application audit log</h3>{applicationAudit.length?applicationAudit.slice(0,30).map(item=><article key={item.key}><strong>{item.action}</strong><span>{item.detail}</span><small>{item.time||'—'} · {item.actor}</small></article>):<p>No application activity is recorded yet.</p>}</section></details>
-          <details className="workflow-ribbon-popover"><summary aria-label="Workflow settings" title="Workflow settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 3.1-.2-.1a1.7 1.7 0 0 0-1.9.3l-.1.1h-3.6l-.1-.2a1.7 1.7 0 0 0-1.5-1h-.3l-3.1-1.8.1-.2a1.7 1.7 0 0 0-.3-1.9l-.1-.1v-3.6l.2-.1a1.7 1.7 0 0 0 1-1.5v-.3l1.8-3.1.2.1a1.7 1.7 0 0 0 1.9-.3l.1-.1h3.6l.1.2a1.7 1.7 0 0 0 1.5 1h.3l3.1 1.8-.1.2a1.7 1.7 0 0 0 .3 1.9l.1.1v3.6z" /></svg></summary><section className="workflow-ribbon-panel workflow-settings-panel"><h3>Settings</h3>{session?.access_admin&&<><button type="button" onClick={()=>openWorkspacePage('workflow')}>Workflow master</button><button type="button" onClick={()=>openWorkspacePage('access')}>Employee access</button><button type="button" onClick={()=>openWorkspacePage('organization')}>Organization masters</button><button type="button" onClick={()=>openWorkspacePage('products')}>Product setup</button><button type="button" onClick={()=>openWorkspacePage('policies')}>Policy master</button></>}{(session?.policy_admin||session?.can_check_approvals)&&<button type="button" onClick={()=>openWorkspacePage('audit')}>Audit & approvals</button>}<button type="button" onClick={signOut}>Sign out</button></section></details>
-        </div></div>
-        <div className="workflow-step-row" aria-label={`${stageLabels[viewedStage]||viewedStage} steps`}>
-          {stepDefinitions.map((step,index)=>{const status=getStepStatus(step,index);return <button type="button" key={step.code} className={`workflow-step-chip ${status.toLowerCase().replaceAll(' ','-')}`} aria-current={status==='In Progress'?'step':undefined} aria-label={`${step.label}: ${status}`} aria-pressed={viewedSubstage===step.label} onClick={()=>selectWorkflowStep(step)}><span className="step-status-icon">{status==='Completed'?'✓':status==='In Progress'?'●':status==='Query Raised'?'!':status==='Rework'?'↶':'○'}</span><span>{step.label}</span></button>;})}
-        </div>
-        <div className="application-tabs" aria-label="Application sections">
-          {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab===menu.screen_key?'selected':''} type="button" aria-pressed={detailTab===menu.screen_key} onClick={()=>setDetailTab(menu.screen_key)}>{menu.label}</button>)}
-        </div>
-        <div className="application-layout">
+      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+        <section className="case-summary-strip" aria-label="Application summary">
+          <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
+            <span>Application ID</span><strong>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
+          </button>
+          <div className="case-summary-item"><span>Branch</span><strong>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
+          <div className="case-summary-item"><span>SM / BM</span><strong>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
+          <div className="case-summary-item product-summary"><span>Product</span><strong>{displayName(detail.product_name||detail.product_code)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
+          <div className="case-summary-item"><span>Amount</span><strong>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
+          <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
+          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[detail.stage]||detail.stage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
+          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div><span>Source <strong>{detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span></div></details>
+        </section>
+        <div className="application-detail-layout">
+          <aside className="application-detail-menu">
+            {((session?.role_codes||[]).some(code=>['BM','ADMIN','SUPER_ADMIN'].includes(code))&&!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot)&&<details className="application-sourcing-change"><summary>Change sourcing officer</summary><form className="form-grid" onSubmit={saveSourcingChange}><label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={e=>setSourcingChange({...sourcingChange,employee_id:e.target.value})}><option value="">Choose officer</option>{employees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label><label>Reason<input required minLength="3" value={sourcingChange.reason} onChange={e=>setSourcingChange({...sourcingChange,reason:e.target.value})}/></label><button className="accent" disabled={busy}>Save assignment</button></form></details>}
+            <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${detail.stage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
+          </aside>
+          <div className="application-detail-content">
+            <div className="application-tabs" aria-label="Application sections">
+              {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab===menu.screen_key?'selected':''} type="button" aria-pressed={detailTab===menu.screen_key} onClick={()=>setDetailTab(menu.screen_key)}>{menu.label}</button>)}
+            </div>
+
           <div className="application-content">
         {detailTab === 'PSR' && visiblePsrSubmenus.length>0 && <nav className="psr-subtabs" aria-label="PSR sections">{visiblePsrSubmenus.map(item=><button type="button" key={item.code} className={psrSubTab===item.code?'selected':''} aria-pressed={psrSubTab===item.code} onClick={()=>setPsrSubTab(item.code)}>{item.label}</button>)}</nav>}
         {detailTab === 'Stage' && <><section className="panel workflow">
@@ -924,9 +980,9 @@ function App() {
             <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role"><option>PREOPS</option><option>CREDIT</option><option>PRESANCTION</option><option>SANCTION</option><option>POSTOPS</option><option>DISBURSEMENT</option><option>QC</option><option>SM</option><option>BM</option></select></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label><button className="accent" disabled={busy}>Raise query</button>
           </form><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Query</th><th>Assigned role</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td>{item.subject}</td><td>{item.query_text}</td><td>{item.assigned_role}</td><td>{item.status}</td><td>{item.response_text||'—'}</td><td>{item.status==='OPEN'&&<button type="button" onClick={async()=>{const response_text=window.prompt('Enter query response');if(!response_text)return;try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text,close_query:true});await load();}catch(failure){setError(failure.message);}}}>Respond</button>}</td></tr>)}</tbody></table></div>
         </section>}
-        {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{file.reviewed_at||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
-        {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{item.created_at}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
-        {detailTab === 'PSR' && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{file.uploaded_at}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
+        {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{formatDate(file.reviewed_at)}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
+        {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
+        {detailTab === 'PSR' && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{formatDate(file.uploaded_at)}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
         {(detailTab === 'Stage' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>{detailTab==='PSR'?'PSR images':detailTab==='Documents'?'Application documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
           <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
             {detailTab==='PSR' ? <><input type="hidden" name="stage" value="PSR" /><input type="hidden" name="sub_stage" value={psrFormTab} /></> : <>
@@ -940,6 +996,7 @@ function App() {
         </section>}
           {!detailTabSection&&!['Stage','PSR','Query','Rejected Docs','TAT','Documents'].includes(detailTab)&&<section className="panel workflow-tab-placeholder"><span className="eyebrow">{detail.product_code} · CASE DETAILS</span><h2>{detailTab}</h2><p className="muted-copy">This product tab is configured in Workflow master. Its dedicated data screen will appear here when that section is implemented.</p></section>}
           </div>
+        </div>
         </div>
       </> : <>
         <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
@@ -966,7 +1023,7 @@ function App() {
           </section>
           <section className="dashboard-wide-widget"><h2>▤&nbsp; Cluster Performance</h2><div className="cluster-toolbar"><span>Branch {branch}</span><span>Current month</span><span>Last month</span></div><div className="cluster-summary"><strong>Branch total</strong><span>{dashboardRows.length} applications</span><span>—</span><span>—</span></div></section>
           <section className="dashboard-lower-grid">
-            <article className="dashboard-table-widget"><h2>▤&nbsp; Approval Requests</h2><div className="table-scroll"><table><thead><tr><th>App ID</th><th>Loan Amount</th><th>Requested By</th><th>Requested Date</th><th>Requested To</th><th>Status</th></tr></thead><tbody>{dashboardRows.filter(row=>row.status!=='Draft'&&!row.is_application_stage_lead).slice(0,6).map(row=><tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number}</a></td><td>{money.format(row.requested_amount)}</td><td>Employee {row.user_id}</td><td>{lastUpdated(row)}</td><td>{row.stage}</td><td>{row.status}</td></tr>)}</tbody></table></div>{!dashboardRows.some(row=>row.status!=='Draft'&&!row.is_application_stage_lead)&&<p className="empty">No approval requests</p>}</article>
+            <article className="dashboard-table-widget"><h2>▤&nbsp; Approval Requests</h2><div className="table-scroll"><table><thead><tr><th>App ID</th><th>Loan Amount</th><th>Requested By</th><th>Requested Date</th><th>Requested To</th><th>Status</th></tr></thead><tbody>{dashboardRows.filter(row=>row.status!=='Draft'&&!row.is_application_stage_lead).slice(0,6).map(row=><tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number}</a></td><td>{formatIndianAmount(row.requested_amount)}</td><td>Employee {row.user_id}</td><td>{lastUpdated(row)}</td><td>{row.stage}</td><td>{row.status}</td></tr>)}</tbody></table></div>{!dashboardRows.some(row=>row.status!=='Draft'&&!row.is_application_stage_lead)&&<p className="empty">No approval requests</p>}</article>
             <article className="dashboard-table-widget"><h2>▤&nbsp; Queries</h2><div className="table-scroll"><table><thead><tr><th>Query ID</th><th>Application</th><th>Raised By</th><th>Query</th><th>Raised At</th></tr></thead><tbody><tr><td colSpan="5" className="no-query">No query records available</td></tr></tbody></table></div></article>
           </section>
         </div>}
@@ -991,7 +1048,7 @@ function App() {
           <div className="register-head"><div><h2>{registerMetric ? registerMetric + ' applications' : stage ? stage + ' applications' : 'Application register'}</h2><small>{period} · {visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
           <nav className="register-stage-filters" aria-label="Filter by stage"><button className={!stage?'selected':''} onClick={()=>{setStage('');setRegisterMetric('');setSubStageFilter('');}}>All <small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)).length}</small></button>{stages.map(name=><button key={name} className={stage===name?'selected':''} onClick={()=>{setStage(name);setRegisterMetric('');setSubStageFilter('');}}>{name}<small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)&&row.stage===name).length}</small></button>)}</nav>
           {stage && <nav className="register-substage-filters" aria-label={`${stage} sub-stage filter`}>{(stageSubstages[stage]||[]).map(name=><button key={name} className={subStageFilter===name?'selected':''} onClick={()=>setSubStageFilter(subStageFilter===name?'':name)}>{name}<small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)&&row.stage===stage&&String(row.sub_stage||'').toLowerCase()===name.toLowerCase()).length}</small></button>)}</nav>}
-          <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Customer</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Requested amount</th><th>Created</th><th>Status</th></tr></thead><tbody>{visible.map(row => <tr key={row._registerKey||'application-'+row.id}><td>{row.is_application_stage_lead?<a href={leadCaseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a>:<a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a>}</td><td>{row.customer_name||'—'}</td><td>{row.product_code}{row.sub_product_code?' / '+row.sub_product_code:''}</td><td><span className="status-pill">{row.stage}</span></td><td><strong className="substage-cell">{row.sub_stage}</strong></td><td>{money.format(row.requested_amount)}</td><td>{lastUpdated(row)}</td><td>{row.status}</td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Customer</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Requested amount</th><th>Created</th><th>Status</th></tr></thead><tbody>{visible.map(row => <tr key={row._registerKey||'application-'+row.id}><td>{row.is_application_stage_lead?<a href={leadCaseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a>:<a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a>}</td><td>{row.customer_name||'—'}</td><td>{row.product_code}{row.sub_product_code?' / '+row.sub_product_code:''}</td><td><span className="status-pill">{row.stage}</span></td><td><strong className="substage-cell">{row.sub_stage}</strong></td><td>{formatIndianAmount(row.requested_amount)}</td><td>{lastUpdated(row)}</td><td>{row.status}</td></tr>)}</tbody></table></div>
           {!visible.length && <p className="empty">{search ? 'No matching applications.' : 'No applications in this queue.'}</p>}
         </section>}
       </>}

@@ -59,7 +59,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await page.getByLabel('Mobile number, email or employee code').fill('SM007');
   await page.getByLabel('Password').fill('test-password');
   await page.getByRole('button',{name:'Sign in'}).click();
-  await page.getByRole('button',{name:'Application stage'}).click();
+  await page.getByRole('button',{name:'Leads'}).click();
   await expect(page.getByRole('heading',{name:'New Lead'}).first()).toBeVisible();
 
   const form=page.locator('.application-stage-page form').first();

@@ -27,7 +27,7 @@ from app.shared.events.contracts import (
     LMS_BOARDING_REQUESTED, LMS_BOARDING_REQUESTED_VERSION, LmsBoardingRequestedV1,
 )
 from app.modules.identity_org.public import (
-    Actor, branch_access, create_router as create_identity_router, current_actor as actor, identify,
+    Actor, branch_access, branch_snapshot, create_router as create_identity_router, current_actor as actor, identify,
     register_approval_handlers, require_access_admin, require_master_role, require_super_admin,
 )
 from app.modules.los.public import create_application_stage_router, handle_branch_changed_v1
@@ -36,7 +36,7 @@ from app.modules.notification.public import create_router as create_notification
 from app.modules.notification.public import consume_notification_requested
 from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer
 from app.modules.product_policy.public import (
-    calculate_application_fees, calculate_schedule, check_eligibility, create_router as create_policy_engine_router,
+    calculate_application_fees, calculate_schedule, check_eligibility, get_application_product, create_router as create_policy_engine_router,
     subscribe_snapshot_consumer,
 )
 from app.shared.maker_checker import register_approval_handler, request_change
@@ -711,7 +711,16 @@ def case_detail(branch: int, number: str, user: Actor):
         )).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "Application not found")
-    return include_customer_names([row])[0]
+    record = include_customer_names([row])[0]
+    branch_record = branch_snapshot(user, branch)
+    try:
+        product_record = get_application_product(record["product_code"], record["sub_product_code"])
+    except (HTTPException, KeyError, ValueError):
+        product_record = {}
+    return record | {
+        "branch_name": branch_record.get("name") if branch_record else None,
+        "product_name": product_record.get("product_name"),
+    }
 
 
 @app.get("/api/branches/{branch}/entry-options")

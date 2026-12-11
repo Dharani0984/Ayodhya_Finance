@@ -1,0 +1,32 @@
+import {test, expect} from '@playwright/test';
+
+test('application case opens with compact ribbon, summary and configured workflow accordion',async({page})=>{
+  const stages=[
+    {code:'Application',label:'Application',sort_order:1,steps:[{code:'lead-registration',label:'Lead Registration',sort_order:1},{code:'application-entry',label:'Application Entry',sort_order:2}]},
+    {code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document-scrutiny',label:'Document Scrutiny',sort_order:1}]},
+    ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,steps:[{code:label.toLowerCase(),label:`${label} review`,sort_order:1}]})),
+  ];
+  const session={employee_id:9,employee_code:'ADMIN09',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true};
+  const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',
+    sourcing_employee_name_snapshot:'Sample BM',sourcing_employee_role_snapshot:'BM',product_code:'PERSONAL_LOAN',
+    product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,
+    stage:'Application',sub_stage:'Application Entry',status:'Draft',created_at:'2026-12-11T10:00:00Z',step_state:{'Lead Registration':'Completed','Application Entry':'In Progress'}};
+  await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    let body={};
+    if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_LOAN:{stages,tabs:['Summary','Borrower','Documents','Timeline']}}},revision:1};
+    else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
+  });
+  await page.goto('/?branch=1&case=APP-DEMO-003');
+  await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
+  await expect(page.getByLabel('Application summary')).toContainText('Branch 1');
+  await expect(page.getByLabel('Application summary')).toContainText('₹ 3,00,000');
+  await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Application Entry'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Pre-Ops'})).toHaveAttribute('aria-expanded','false');
+  await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
+});
