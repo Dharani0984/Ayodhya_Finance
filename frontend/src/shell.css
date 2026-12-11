@@ -54,3 +54,18 @@
 .app-shell.admin-sidebar-collapsed .app-sidebar .accordion-number{width:22px;height:22px}
 .app-sidebar .accordion-flyout{max-height:calc(100dvh - 24px);min-width:205px}
 @media(max-width:900px){.application-detail-layout{grid-template-columns:190px minmax(0,1fr)}}
+
+/* Keep legacy admin navigation rules from changing the shared shell geometry. */
+.branch-layout.app-shell .app-sidebar{padding:0!important;overflow:visible!important}
+.app-sidebar .accordion-sidebar{position:relative!important;top:auto!important;display:flex!important;flex-direction:column!important;gap:0!important;justify-items:stretch!important;max-height:none!important;height:100%!important;overflow:visible!important}
+.app-sidebar .accordion-sidebar-head{position:sticky!important;top:0!important;display:flex!important;flex:none!important;align-items:center!important;justify-content:flex-end!important;gap:0!important;min-height:44px!important;height:44px!important;padding:5px 8px!important;overflow:visible!important}
+.app-sidebar .accordion-sidebar-scroll{position:static!important;display:block!important;flex:1 1 auto!important;min-height:0!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;padding:5px!important}
+.app-sidebar .accordion-item{margin:0 0 2px!important}
+.app-sidebar .accordion-main{width:100%!important;min-height:35px!important;height:35px!important;padding:5px 8px!important;gap:8px!important;font-size:12px!important}
+.app-sidebar .accordion-child{min-height:30px!important;padding:5px 7px!important}
+.app-sidebar .accordion-collapse-toggle{display:grid!important;place-items:center!important;flex:none!important;width:34px!important;min-width:34px!important;height:34px!important;min-height:34px!important;padding:7px!important;white-space:nowrap!important}
+.app-sidebar .accordion-collapse-toggle span{display:none!important}
+.app-sidebar .mobile-drawer-close{display:none!important}
+.app-shell.admin-sidebar-collapsed .app-sidebar .accordion-sidebar-scroll{padding:4px 2px!important}
+.app-shell.admin-sidebar-collapsed .app-sidebar .accordion-main{width:38px!important;height:36px!important;min-height:36px!important;padding:5px!important;margin:0 auto!important;justify-content:center!important}
+@media(max-width:680px){.app-sidebar .mobile-drawer-close{display:grid!important;place-items:center!important;width:34px!important;height:34px!important;min-height:34px!important;padding:6px!important}.app-sidebar .accordion-sidebar-head{justify-content:space-between!important}.app-sidebar .accordion-collapse-toggle{display:none!important}}

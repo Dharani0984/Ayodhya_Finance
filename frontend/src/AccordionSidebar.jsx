@@ -112,7 +112,7 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
   return <nav ref={rootRef} className={`accordion-sidebar ${collapsed ? 'is-collapsed' : ''} ${mobileOpen ? 'is-drawer-open' : ''} ${className}`} aria-label={ariaLabel}>
     <div className="accordion-sidebar-head">
       {onCloseMobile && <button type="button" className="mobile-drawer-close" aria-label="Close navigation" onClick={onCloseMobile}><SidebarIcon name="nav"/></button>}
-      {onToggleCollapsed && <button type="button" className="accordion-collapse-toggle" aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'} aria-expanded={!collapsed} title={collapsed ? 'Expand navigation' : 'Collapse navigation'} onClick={onToggleCollapsed}><SidebarIcon name={collapsed ? 'expand' : 'collapse'} size={18}/><span>{collapsed ? 'Expand' : 'Collapse'} menu</span></button>}
+      {onToggleCollapsed && <button type="button" className="accordion-collapse-toggle sidebar-collapse-toggle" aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'} aria-expanded={!collapsed} title={collapsed ? 'Expand navigation' : 'Collapse navigation'} onClick={onToggleCollapsed}><SidebarIcon name={collapsed ? 'expand' : 'collapse'} size={18}/><span>{collapsed ? 'Expand' : 'Collapse'} menu</span></button>}
     </div>
     <div className="accordion-sidebar-scroll">
       {visibleItems.map((item, index) => {
