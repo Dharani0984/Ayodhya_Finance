@@ -593,3 +593,24 @@ button,input,select{border-radius:6px}
 .application-lead-preview dd{margin:4px 0 0;color:#283a53;font-size:12px;font-weight:650;overflow-wrap:anywhere}
 @keyframes application-menu-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 @media(max-width:560px){.application-lead-preview dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* One Application parent in the workspace navigation, with its related destinations nested. */
+.admin-nav-accordion{display:grid;gap:3px}
+.admin-nav-accordion>button{border-radius:8px!important;transition:background .18s,color .18s,transform .18s}
+.admin-nav-accordion>button:hover{background:#f1f5ff!important;color:#315fe8!important;transform:translateX(2px)}
+.admin-nav-accordion>button.active{background:#eef3ff!important;color:#315fe8!important;box-shadow:inset 3px 0 #315fe8!important}
+.admin-nav-accordion>button .admin-nav-chevron{margin-left:auto;color:#8290a3;font-size:14px}
+.admin-nav-submenu{display:grid;gap:2px;margin-left:14px;padding:3px 0 3px 9px;border-left:1px solid #dfe6f2;animation:application-menu-in .18s ease-out}
+.admin-nav-submenu>button{min-height:33px!important;padding:6px 8px!important;border-radius:7px!important;font-size:12px}
+.admin-nav-submenu>button:hover,.admin-nav-submenu>button.active{background:#f1f5ff!important;color:#315fe8!important}
+.admin-nav-submenu>button .workspace-icon{width:15px!important;height:15px!important}
+.admin-sidebar-collapsed .admin-nav-submenu{display:none}
+.application-stage-summary{grid-template-columns:minmax(170px,1.15fr) repeat(4,minmax(0,1fr));align-items:stretch}
+.application-stage-summary .application-case-ribbon{display:grid;align-content:center;gap:3px;min-height:54px;padding:8px 11px;border-radius:9px;background:linear-gradient(115deg,#315fe8,#724de0 60%,#258bb5);color:#fff;box-shadow:0 5px 14px #315fe82c}
+.application-stage-summary .application-case-ribbon small,.application-stage-summary .application-case-ribbon span{color:#e6edff;font-size:9px}
+.application-stage-summary .application-case-ribbon strong{color:#fff;font-size:12px;overflow-wrap:anywhere}
+.application-detail-mode .page-heading h1{font-size:17px;font-weight:700;color:#5d6a7e}
+.application-detail-menu .application-menu-section{transition:border-color .18s,box-shadow .18s}
+.application-detail-menu .application-menu-section[open]{border-color:#dce5f7;box-shadow:0 4px 12px #243d5b09}
+@media(max-width:900px){.application-stage-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
