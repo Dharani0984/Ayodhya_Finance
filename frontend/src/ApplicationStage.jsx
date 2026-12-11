@@ -1,0 +1,190 @@
+import React, {useEffect, useMemo, useState} from 'react';
+
+const appTabs = ['Summary','Borrower','Financial','Co-applicants & Guarantors','References','Communication','Documents','PSR','Fees','Timeline'];
+const borrowerFields = [
+  ['full_name','Full name','text'],['mobile','Mobile number','tel'],['email','Email','email'],
+  ['date_of_birth','Date of birth','date'],['pan','PAN','text'],['current_address','Current address','text'],
+  ['current_pincode','Current pincode','text'],['permanent_address','Permanent address','text'],
+  ['permanent_pincode','Permanent pincode','text'],['residence_type','Residence type','text'],
+  ['years_at_residence','Years at residence','number'],['marital_status','Marital status','text'],
+  ['dependants','Dependants','number']
+];
+const financialFields = [
+  ['employer_name','Employer name','text'],['employer_type','Employer type','text'],
+  ['designation','Designation','text'],['employment_since','Employment since','date'],
+  ['net_salary','Net salary','number'],['other_income','Other income','number'],
+  ['existing_emis','Existing EMIs / obligations','number'],['salary_bank_name','Salary bank','text'],
+  ['salary_account_last_four','Salary account last four digits','text'],['salary_account','Salary account','checkbox']
+];
+const referenceFields = [
+  ['reference_1_name','Reference 1 name','text'],['reference_1_relation','Reference 1 relation','text'],
+  ['reference_1_mobile','Reference 1 mobile','tel'],['reference_2_name','Reference 2 name','text'],
+  ['reference_2_relation','Reference 2 relation','text'],['reference_2_mobile','Reference 2 mobile','tel']
+];
+const coApplicantFields = [
+  ['co_applicant_name','Co-applicant name','text'],['co_applicant_mobile','Co-applicant mobile','tel'],
+  ['co_applicant_pan','Co-applicant PAN','text'],['guarantor_name','Guarantor name','text'],
+  ['guarantor_mobile','Guarantor mobile','tel'],['guarantor_pan','Guarantor PAN','text']
+];
+const communicationFields = [
+  ['nominee_name','Nominee name','text'],['nominee_relation','Nominee relation','text'],
+  ['communication_language','Preferred language','select'],['communication_channel','Communication preference','text']
+];
+
+export default function ApplicationStage({request, branch, session, onBranchChange}) {
+  const [options,setOptions]=useState({branches:[],employees:[],products:[]});
+  const [selectedBranch,setSelectedBranch]=useState(branch||'');
+  const [employees,setEmployees]=useState([]);
+  const [leads,setLeads]=useState([]);
+  const [filters,setFilters]=useState({search:'',status:'',product_code:''});
+  const [lead,setLead]=useState({branch_id:branch||'',product_code:'',sub_product_code:'STANDARD',source:''});
+  const [activeCase,setActiveCase]=useState(null);
+  const [detail,setDetail]=useState(null);
+  const [tab,setTab]=useState('Summary');
+  const [draft,setDraft]=useState({});
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [preview,setPreview]=useState(null);
+  const currentProduct=useMemo(()=>options.products.find(x=>x.product_code===lead.product_code&&x.sub_product_code===lead.sub_product_code),[options.products,lead.product_code,lead.sub_product_code]);
+
+  async function loadOptions(branchId) {
+    try {
+      const result=await request('/los/application/options'+(branchId?'?branch_id='+encodeURIComponent(branchId):''));
+      setOptions(result);
+      if(branchId) setEmployees(result.employees||[]);
+    } catch(e) {setError(e.message);}
+  }
+  async function loadLeads() {
+    try {
+      const query=new URLSearchParams();
+      if(selectedBranch)query.set('branch_id',selectedBranch);
+      if(filters.status)query.set('status',filters.status);
+      if(filters.product_code)query.set('product_code',filters.product_code);
+      if(filters.search)query.set('search',filters.search);
+      const data=await request('/los/application/leads?'+query.toString());
+      setLeads(data.items||[]);
+    } catch(e) {setError(e.message);}
+  }
+  async function loadCase(id) {
+    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);}
+    catch(e){setError(e.message);}
+  }
+  useEffect(()=>{loadOptions(selectedBranch);},[]);
+  useEffect(()=>{loadLeads();},[selectedBranch,filters.status,filters.product_code,filters.search]);
+  useEffect(()=>{if(selectedBranch)loadOptions(selectedBranch);},[selectedBranch]);
+  useEffect(()=>{if(branch&&String(branch)!==String(selectedBranch))setSelectedBranch(String(branch));},[branch]);
+
+  const canCreate=(session?.role_codes||[]).some(code=>['SM','BM','ADMIN','SUPER_ADMIN'].includes(code));
+  const setLeadField=(key,value)=>setLead(current=>({...current,[key]:value}));
+  async function submitLead(event) {
+    event.preventDefault();setBusy(true);setError('');setNotice('');
+    const body={...lead,branch_id:Number(lead.branch_id),sourcing_employee_id:Number(lead.sourcing_employee_id),
+      requested_amount:Number(lead.requested_amount),tenure_months:Number(lead.tenure_months),
+      customer_name:lead.customer_name?.trim(),mobile:lead.mobile?.trim(),pan:lead.pan?.trim().toUpperCase()||null,
+      email:lead.email?.trim()||null};
+    try {
+      const created=await request('/los/application/leads',body,'POST');
+      setLead({branch_id:selectedBranch,product_code:body.product_code,sub_product_code:body.sub_product_code,source:''});
+      setNotice('Lead '+created.lead_number+' saved. Possible matches: '+(created.possible_duplicates?.length||0)+'.');
+      await loadLeads();await loadCase(created.id);
+    } catch(e) {setError(e.message);} finally {setBusy(false);}
+  }
+  async function convert() {
+    if(!activeCase)return;
+    setBusy(true);setError('');
+    try {const result=await request('/los/application/leads/'+activeCase+'/convert',{},'POST');setNotice('Application '+result.application_number+' created.');await loadCase(activeCase);await loadLeads();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  async function saveSection(event,code) {
+    event.preventDefault();setBusy(true);setError('');
+    const form=event.currentTarget;const payload=Object.fromEntries(new FormData(form));
+    for(const field of form.querySelectorAll('input[type=checkbox]'))payload[field.name]=field.checked;
+    try {await request('/los/application/cases/'+activeCase+'/sections/'+code,{payload,completion_status:'COMPLETE'},'PUT');setNotice('Tab saved.');await loadCase(activeCase);}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  async function lookupPincode(field,value) {
+    if(!/^\d{6}$/.test(value||''))return;
+    try {const result=await request('/los/application/pincodes/'+value);setDraft(current=>({...current,[field+'_city']:result.city,[field+'_state']:result.state}));}
+    catch(e){setError(e.message);}
+  }
+  async function uploadDocument(event) {
+    event.preventDefault();setBusy(true);setError('');
+    const form=new FormData(event.currentTarget);
+    try {
+      const response=await fetch('/api/los/application/cases/'+activeCase+'/documents',{method:'POST',credentials:'include',
+        headers:{'X-Request-ID':globalThis.crypto?.randomUUID?.()||String(Date.now())},body:form});
+      const data=await response.json().catch(()=>null);if(!response.ok)throw new Error(typeof data?.detail==='string'?data.detail:JSON.stringify(data?.detail||'Document upload failed'));
+      setNotice('Document uploaded. Virus scan was queued.');event.currentTarget.reset();await loadCase(activeCase);
+    } catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  async function postFee(event) {
+    event.preventDefault();setBusy(true);setError('');
+    const values=Object.fromEntries(new FormData(event.currentTarget));
+    try {const result=await request('/los/application/cases/'+activeCase+'/login-fee?'+new URLSearchParams(values).toString(),{},'POST');
+      setNotice('Receipt '+result.receipt_number+' posted. Total ₹'+result.total_amount+'.');await loadCase(activeCase);}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  async function submitSales() {
+    setBusy(true);setError('');
+    try {const result=await request('/los/application/cases/'+activeCase+'/submit',{},'POST');setNotice('Submitted to '+result.stage+' · '+result.status+'.');await loadCase(activeCase);await loadLeads();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  function renderFields(fields,sectionCode,title) {
+    const saved=detail?.sections?.find(x=>x.section_code===sectionCode)?.payload||{};
+    return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>{title}</h2><small>Complete and save this tab to update the Application Entry step.</small></div><span className="status-pill">{detail?.sections?.find(x=>x.section_code===sectionCode)?.completion_status||'Not started'}</span></div>
+      <form className="form-grid" onSubmit={event=>saveSection(event,sectionCode)}>{fields.map(([name,label,type])=><label key={name}>{label}{type==='select'?<select name={name} defaultValue={saved[name]||''}>{name==='communication_language'?<><option value="">Choose</option><option>English</option><option>Telugu</option></>:<option value="">Choose</option>}</select>:<input name={name} type={type} defaultValue={saved[name]||''} onBlur={name.includes('pincode')?event=>lookupPincode(name,event.target.value):undefined} />}{name.includes('pincode')&&draft[name+'_city']&&<small>{draft[name+'_city']}, {draft[name+'_state']}</small>}</label>)}<button className="accent" disabled={busy}>Save tab</button></form>
+    </section>;
+  }
+  const checklist=detail?.document_checklist||[];
+  const uploadedCodes=new Set((detail?.documents||[]).filter(x=>x.review_status!=='REJECTED').map(x=>x.document_code));
+  return <div className="application-stage-page">
+    <div className="page-heading"><div><span className="eyebrow">PERSONAL / EMPLOYEE LOAN · APPLICATION STAGE</span><h1>{detail?.application_number||'New Lead'}</h1><p>Lead registration through Sales Submission.</p></div><button type="button" onClick={()=>{setActiveCase(null);setDetail(null);setTab('Summary');}}>＋ New Lead</button></div>
+    {error&&<p className="org-alert error" role="alert">{error}</p>}{notice&&<p className="org-alert success" role="status">{notice}</p>}
+    <section className="panel application-stage-filters">
+      <label>Branch<select value={selectedBranch} onChange={e=>{setSelectedBranch(e.target.value);onBranchChange?.(Number(e.target.value));setLead(current=>({...current,branch_id:e.target.value,sourcing_employee_id:''}));}}>{options.branches.map(x=><option key={x.id} value={x.id}>{x.name} · {x.branch_code}</option>)}</select></label>
+      <label>Search<input type="search" value={filters.search} placeholder="Name, mobile, PAN or application number" onChange={e=>setFilters({...filters,search:e.target.value})}/></label>
+      <label>Status<select value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}><option value="">All</option><option>Lead</option><option>Draft</option><option>Submitted</option></select></label>
+      <label>Product<select value={filters.product_code} onChange={e=>setFilters({...filters,product_code:e.target.value})}><option value="">All</option>{options.products.map(p=><option key={p.id} value={p.product_code}>{p.product_code} / {p.sub_product_code}</option>)}</select></label>
+    </section>
+    {!detail&&canCreate&&<section className="panel entry application-stage-form"><div className="register-head"><div><h2>New Lead</h2><small>Branch and sourcing officer are snapshotted when the lead is registered.</small></div></div>
+      <form className="form-grid" onSubmit={submitLead}>
+        <label>Product<select required value={lead.product_code||''} onChange={e=>{const item=options.products.find(p=>p.product_code===e.target.value);setLead({...lead,product_code:e.target.value,sub_product_code:item?.sub_product_code||'STANDARD'});}}><option value="">Choose approved product</option>{options.products.map(p=><option key={p.id} value={p.product_code}>{p.product_name||p.product_code} / {p.sub_product_code}</option>)}</select></label>
+        <label>Branch<select required value={lead.branch_id||selectedBranch} onChange={e=>{setLead({...lead,branch_id:e.target.value,sourcing_employee_id:''});setSelectedBranch(e.target.value);}}>{options.branches.map(x=><option key={x.id} value={x.id}>{x.name} · {x.branch_code}</option>)}</select></label>
+        <label>SM / BM<select required value={lead.sourcing_employee_id||''} onChange={e=>setLeadField('sourcing_employee_id',e.target.value)}><option value="">Choose active SM or BM</option>{employees.map(e=><option key={e.id} value={e.id}>{e.full_name} · {e.employee_code} · {e.role_code}</option>)}</select></label>
+        <label>Customer name<input required minLength="2" name="customer_name" value={lead.customer_name||''} onChange={e=>setLeadField('customer_name',e.target.value)}/></label>
+        <label>Mobile<input required pattern="[6-9][0-9]{9}" maxLength="10" name="mobile" value={lead.mobile||''} onChange={e=>setLeadField('mobile',e.target.value)}/></label>
+        <label>PAN (optional)<input pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" maxLength="10" value={lead.pan||''} onChange={e=>setLeadField('pan',e.target.value.toUpperCase())}/></label>
+        <label>Email<input type="email" value={lead.email||''} onChange={e=>setLeadField('email',e.target.value)}/></label>
+        <label>Date of birth<input required type="date" value={lead.date_of_birth||''} onChange={e=>setLeadField('date_of_birth',e.target.value)}/></label>
+        <label>Loan amount (₹)<input required type="number" min={currentProduct?.amount_min||0.01} max={currentProduct?.amount_max||undefined} step="0.01" value={lead.requested_amount||''} onChange={e=>setLeadField('requested_amount',e.target.value)}/></label>
+        <label>Tenure (months)<input required type="number" min={currentProduct?.tenure_min||1} max={currentProduct?.tenure_max||undefined} value={lead.tenure_months||''} onChange={e=>setLeadField('tenure_months',e.target.value)}/></label>
+        <label>Loan purpose<input maxLength="255" value={lead.loan_purpose||''} onChange={e=>setLeadField('loan_purpose',e.target.value)}/></label>
+        <label>Source<input list="application-stage-sources" value={lead.source||''} onChange={e=>setLeadField('source',e.target.value)} required/><datalist id="application-stage-sources">{(currentProduct?.configuration?.application_stage?.sources||[]).map(v=><option key={v} value={v}/>)}</datalist></label>
+        <label>Source name / code<input value={lead.source_name_code||''} onChange={e=>setLeadField('source_name_code',e.target.value)}/></label>
+        <label className="field-wide">Remarks<textarea value={lead.remarks||''} onChange={e=>setLeadField('remarks',e.target.value)}/></label>
+        <label>Duplicate override reason code<input value={lead.duplicate_override_reason_code||''} onChange={e=>setLeadField('duplicate_override_reason_code',e.target.value)}/></label>
+        <label>Duplicate override reason<input value={lead.duplicate_override_reason||''} onChange={e=>setLeadField('duplicate_override_reason',e.target.value)}/></label>
+        <button className="accent" disabled={busy||!canCreate}>{busy?'Saving…':'Save lead'}</button>
+      </form>
+    </section>}
+    {!detail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{x.mobile} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_code} / {x.sub_product_code}</td><td>₹{x.requested_amount}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
+    {detail&&<><section className="panel application-stage-summary"><div><small>Branch</small><strong>{detail.branch_name_snapshot}</strong></div><div><small>SM / BM</small><strong>{detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot}</strong></div><div><small>Product</small><strong>{detail.product_code} / {detail.sub_product_code}</strong></div><div><small>Amount / tenure</small><strong>₹{detail.requested_amount} · {detail.tenure_months} months</strong></div><div><small>Stage / status</small><strong>{detail.stage} · {detail.status}</strong></div><div><small>Application</small><strong>{detail.application_number||detail.lead_number}</strong></div></section>
+      <nav className="org-tabs application-stage-tabs" aria-label="Application tabs">{appTabs.map(name=><button type="button" className={tab===name?'selected':''} key={name} onClick={()=>setTab(name)}>{name}</button>)}</nav>
+      {!detail.application_number&&<section className="panel entry"><h2>Lead registration complete</h2><p>Convert this lead to an application to unlock entry tabs.</p><button className="accent" onClick={convert} disabled={busy}>Convert to Application</button></section>}
+      {detail.application_number&&<>
+        {tab==='Borrower'&&renderFields(borrowerFields,'borrower','Borrower')}
+        {tab==='Financial'&&renderFields(financialFields,'employment_income','Employment and Income')}
+        {tab==='References'&&renderFields(referenceFields,'references','References')}
+        {tab==='Co-applicants & Guarantors'&&renderFields(coApplicantFields,'co_applicants_guarantors','Co-applicants & Guarantors')}
+        {tab==='Communication'&&renderFields(communicationFields,'communication','Nominee and communication preferences')}
+        {tab==='Summary'&&<section className="panel entry"><h2>Application checklist</h2><div className="table-scroll"><table><thead><tr><th>Step</th><th>Status</th></tr></thead><tbody>{Object.entries(detail.step_state||{}).map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></div><button className="accent" type="button" onClick={submitSales} disabled={busy||detail.sales_locked}>Sales Submission</button></section>}
+        {tab==='Documents'&&<section className="panel entry application-stage-form"><h2>Documents Upload</h2><p>Approved checklist controls required documents, formats and size.</p>
+          <form className="form-grid" onSubmit={uploadDocument}><label>Document<select name="document_code" required><option value="">Choose checklist document</option>{checklist.map(item=><option key={item.document_code||item.code} value={item.document_code||item.code}>{item.name||item.document_type||item.document_code||item.code}{item.mandatory?' · Mandatory':''}</option>)}</select></label><label>File<input type="file" name="file" required onChange={e=>{const file=e.target.files?.[0];setPreview(file?URL.createObjectURL(file):null);}} /></label><label>Password protected PDF<input type="checkbox" name="password_protected" value="true"/></label><label>Received physically<input type="checkbox" name="received_physically" value="true"/></label><button className="accent" disabled={busy}>Upload</button></form>{preview&&<iframe title="Selected document preview" src={preview} className="application-document-preview"/>}
+          <div className="table-scroll"><table><thead><tr><th>Document</th><th>File</th><th>Status</th><th>Uploaded</th></tr></thead><tbody>{(detail.documents||[]).map(x=><tr key={x.id}><td>{x.document_code}</td><td><a href={'/api/los/application/cases/'+activeCase+'/documents/'+x.id+'/download'} target="_blank" rel="noreferrer">{x.file_name}</a></td><td>{x.review_status}</td><td>{x.uploaded_at}</td></tr>)}</tbody></table></div></section>}
+        {tab==='PSR'&&renderFields([['visit_date','Visit date','date'],['officer','Field officer','text'],['visit_notes','Field visit notes','text'],['latitude','Latitude','number'],['longitude','Longitude','number']],'psr','PSR Upload')}
+        {tab==='Fees'&&<section className="panel entry application-stage-form"><h2>Login Fee</h2><form className="form-grid" onSubmit={postFee}><label>Payment mode<select name="payment_mode"><option>CASH</option><option>UPI</option><option>CHEQUE</option><option>BANK_TRANSFER</option></select></label><label>Reference number<input name="reference_number"/></label><label>Payment date<input type="date" name="payment_date" required defaultValue={new Date().toISOString().slice(0,10)}/></label><button className="accent" disabled={busy}>Post fee from approved charge master</button></form><div className="table-scroll"><table><thead><tr><th>Receipt</th><th>Amount</th><th>GST</th><th>Total</th><th>Mode</th><th>Status</th><th>PDF</th></tr></thead><tbody>{(detail.login_fee_receipts||[]).map(x=><tr key={x.id}><td>{x.receipt_number}</td><td>{x.amount}</td><td>{x.gst_amount}</td><td>{x.total_amount}</td><td>{x.payment_mode}</td><td>{x.status}</td><td><a href={'/api/los/application/cases/'+activeCase+'/login-fees/'+x.id+'/receipt.pdf'} target="_blank" rel="noreferrer">Receipt</a></td></tr>)}</tbody></table></div></section>}
+        {tab==='Timeline'&&<section className="panel entry"><h2>Timeline</h2><div className="table-scroll"><table><thead><tr><th>When</th><th>Action</th><th>Step</th><th>Status</th><th>Actor</th></tr></thead><tbody>{(detail.timeline||[]).map(x=><tr key={x.id}><td>{x.created_at}</td><td>{x.action}</td><td>{x.from_step||'—'} → {x.to_step||'—'}</td><td>{x.from_status||'—'} → {x.to_status||'—'}</td><td>{x.actor_id||'System'}</td></tr>)}</tbody></table></div></section>}
+      </>}</>}
+  </div>;
+}
