@@ -401,3 +401,21 @@ must differ from maker. Case movement history remains available at
 `GET /api/branches/{branch}/cases/{number}/history`.
 
 Workflow tests: `python -m pytest -q tests/test_workflow_redesign.py`.
+
+## Personal / Employee Application stage
+
+The Application-stage dashboard is available from the LOS workspace as **New Lead**. It supports lead intake, branch and active SM/BM assignment snapshots, duplicate checking, conversion, application sections, checklist documents, PSR visit evidence, login-fee receipts, timeline, tasks, and Sales Submission. The flow is product- and workflow-configured; only approved, effective product/policy/checklist data is accepted.
+
+Apply the incremental LOS migrations through revision `0020_personal_employee_product_flows` before starting the API. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
+
+Relevant endpoints are rooted at `/api/los/application`:
+- `GET /options`, `GET /branches/{branch_id}/sourcing-employees`, `GET /pincodes/{pincode}`
+- `POST /leads`, `GET /leads`, `GET /leads/export.csv`, `GET /dedupe`
+- `POST /leads/{case_id}/convert`, `GET /cases/{case_id}`, `PUT /cases/{case_id}/sections/{section_code}`
+- `POST /cases/{case_id}/documents`, `GET /cases/{case_id}/documents/{document_id}/download`
+- `POST /cases/{case_id}/psr/photos`, `GET /cases/{case_id}/psr/photos/{photo_id}`
+- `POST /cases/{case_id}/login-fee`, `GET /cases/{case_id}/login-fees/{fee_id}/receipt.pdf`
+- `POST /cases/{case_id}/login-fees/{fee_id}/reversal`, `POST /cases/{case_id}/login-fees/{fee_id}/reversal/decision`
+- `POST /cases/{case_id}/submit`, `GET /tasks`
+
+The React dashboard runs from `frontend` with `npm install` and `npm run dev`. Build verification uses `npm run build`; component tests use `npm test`; browser tests use `npm run test:e2e`.
