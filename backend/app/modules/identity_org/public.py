@@ -7,7 +7,8 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from app.modules.identity_org.services.application_context import accessible_branches, branch_snapshot, branch_sourcing_employees, employee_snapshot\nfrom app.modules.identity_org.services.identity_service import (
+from app.modules.identity_org.services.application_context import accessible_branches, branch_snapshot, branch_sourcing_employees, employee_snapshot
+from app.modules.identity_org.services.identity_service import (
     branch_access,
     current_actor,
     has_role,
@@ -45,6 +46,6 @@ def register_approval_handlers():
 
 
 __all__ = [
-    "Actor", "branch_access", "create_router", "current_actor", "has_role", "identify",
+    "accessible_branches", "branch_snapshot", "branch_sourcing_employees", "employee_snapshot", "Actor", "branch_access", "create_router", "current_actor", "has_role", "identify",
     "permission_codes", "register_approval_handlers", "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
 ]
