@@ -25,7 +25,13 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
   const filtered = useMemo(()=>{
     const needle=searchValue.trim().toLowerCase();
     let result=rows.filter(row=>!needle||JSON.stringify(row).toLowerCase().includes(needle));
-    if(statusValue) result=result.filter(row=>String(row.approval_status||row.status||'ACTIVE').toUpperCase()===statusValue.toUpperCase());
+    if(statusValue) result=result.filter(row=>{
+      const status=String(row.approval_status||row.status||'ACTIVE').toUpperCase();
+      if(statusValue==='ACTIVE')return ['ACTIVE','APPROVED'].includes(status);
+      if(statusValue==='DRAFT_PENDING_APPROVAL')return ['DRAFT','PENDING','DRAFT_PENDING_APPROVAL'].includes(status);
+      if(statusValue==='INACTIVE')return ['INACTIVE','REJECTED','DELETED'].includes(status);
+      return status===statusValue.toUpperCase();
+    });
     if(sort.key) result=[...result].sort((a,b)=>{
       const left=a[sort.key]??'', right=b[sort.key]??'';
       const comparison=typeof left==='number'&&typeof right==='number'?left-right:String(left).localeCompare(String(right),undefined,{numeric:true,sensitivity:'base'});
@@ -42,8 +48,8 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
     const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));link.download='master-export.csv';link.click();URL.revokeObjectURL(link.href);
   }
   return <section className="admin-table-card">
-    <div className="admin-table-tools"><label className="admin-search">Search<input value={searchValue} onChange={event=>onSearch?onSearch(event.target.value):setLocalSearch(event.target.value)} placeholder="Search this master" /></label>
-      <label className="admin-filter">Status<select value={statusValue} onChange={event=>filters?.onStatus?filters.onStatus(event.target.value):setLocalStatus(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="DRAFT_PENDING_APPROVAL">Pending approval</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></label>
+    <div className="admin-table-tools"><label className="admin-search">Search<input type="search" aria-label="Search records" value={searchValue} onChange={event=>onSearch?onSearch(event.target.value):setLocalSearch(event.target.value)} placeholder="Search by name, type, applicant or status" /></label>
+      <label className="admin-filter">Status<select aria-label="Filter records by status" value={statusValue} onChange={event=>filters?.onStatus?filters.onStatus(event.target.value):setLocalStatus(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">Active / approved</option><option value="INACTIVE">Inactive / rejected</option><option value="DRAFT_PENDING_APPROVAL">Draft / pending approval</option></select></label>
       <div className="admin-table-actions">{actions}<div className="admin-column-picker"><button type="button" className="secondary" aria-expanded={columnMenu} onClick={()=>setColumnMenu(value=>!value)}>Columns</button>{columnMenu&&<div className="admin-column-menu">{columns.map(column=><label key={column.key}><input type="checkbox" checked={visible.includes(column.key)} onChange={event=>setVisible(current=>event.target.checked?[...current,column.key]:current.filter(key=>key!==column.key))}/>{column.label}</label>)}</div>}</div><button type="button" className="secondary" onClick={exportCsv}>Export CSV</button></div>
     </div>
     {loading?<div className="admin-table-state" role="status">Loading records…</div>:!filtered.length?<div className="admin-table-state">{emptyText}</div>:<div className="admin-table-scroll"><table><thead><tr>{columns.filter(column=>visible.includes(column.key)).map(column=><th key={column.key}><button type="button" className="admin-sort" onClick={()=>setSort(current=>({key:column.key,direction:current.key===column.key&&current.direction==='asc'?'desc':'asc'}))}>{column.label}{sort.key===column.key?(sort.direction==='asc'?' ↑':' ↓'):''}</button></th>)}{(onOpen||onDelete)&&<th>Actions</th>}</tr></thead><tbody>{current.map(row=><tr key={row[rowKey]}>{columns.filter(column=>visible.includes(column.key)).map(column=><td key={column.key}>{column.render?column.render(row):row[column.key]??'—'}</td>)}{(onOpen||onDelete)&&<td className="admin-row-actions">{onOpen&&<button type="button" className="text-action" onClick={()=>onOpen(row)}>Open</button>}{onDelete&&<button type="button" className="text-action danger" onClick={()=>onDelete(row)}>Deactivate</button>}</td>}</tr>)}</tbody></table></div>}
