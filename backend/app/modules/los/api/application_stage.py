@@ -855,7 +855,8 @@ def create_application_stage_router(actor_dependency):
             state[sales_step["label"]] = "Completed"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
                 step=next_stage_step, stage="Pre-Ops", status="Submitted", step_state=state,
-                sales_locked=True, submitted_at=stamp, updated_at=stamp))
+                sales_locked=True, submitted_at=stamp, updated_at=stamp, pre_ops_due_at=due_at,
+                pre_ops_tat_hours=tat_hours if tat_hours else None, pre_ops_tat_policy_key=tat_key))
             history_entry(connection, case_id, user, "SALES_SUBMITTED", old_step, next_stage_step,
                 row["status"], "Submitted", {"submitted_at": stamp.isoformat()})
         tat_key = (pre_ops_stage.get("steps") or [{}])[0].get("tat_policy_key")
