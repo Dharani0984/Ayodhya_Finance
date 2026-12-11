@@ -1,0 +1,456 @@
+"""Application-stage routes for Personal and Employee loan origination."""
+from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+import hashlib
+import json
+import re
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import select, text
+
+from app.modules.identity_org.public import (
+    accessible_branches, branch_snapshot, branch_sourcing_employees,
+    employee_snapshot, has_role, branch_access,
+)
+from app.modules.product_policy.public import (
+    calculate_application_fees, check_eligibility, get_application_product,
+    get_document_checklist, list_application_products,
+)
+from app.modules.masters.public import get_reason_code, get_city_by_pincode, add_working_hours
+from app.modules.audit.public import make_event, publish_event
+from app.shared.db import database, table
+from app.shared.events.bus import event_bus
+
+
+def create_application_stage_router(actor_dependency):
+    router = APIRouter(prefix="/api/los/application", tags=["Application Stage"])
+    stages = table("los", "application_stage_cases")
+    sections = table("los", "application_stage_sections")
+    docs = table("los", "application_stage_documents")
+    fees = table("los", "application_stage_login_fees")
+    history = table("los", "application_stage_history")
+
+    def now():
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    def actor_role(user_id, branch_id):
+        roles = {row["code"] for row in __import__(
+            "app.modules.identity_org.public", fromlist=["identify"]
+        ).identify(user_id, branch_id)}
+        return roles
+
+    def ensure_branch(user_id, branch_id, write=False):
+        branch = branch_snapshot(user_id, branch_id)
+        if not branch:
+            raise HTTPException(404, "Branch is unavailable")
+        roles = actor_role(user_id, branch_id)
+        if write and not roles.intersection({"SM", "BM", "ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Only SM, BM or Admin can edit the Application stage")
+        return branch
+
+    def get_case(case_id, user_id, write=False):
+        with database("los").connect() as connection:
+            row = connection.execute(select(stages).where(stages.c.id == case_id,
+                stages.c.deleted_at.is_(None))).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, "Lead or application not found")
+        ensure_branch(user_id, row["branch_id"], write)
+        roles = actor_role(user_id, row["branch_id"])
+        if write and "SM" in roles and row["sourcing_employee_id"] != user_id:
+            raise HTTPException(403, "SM can edit only cases sourced by them")
+        return dict(row)
+
+    def publish_change(user_id, entity, entity_id, action, branch_id, old_value=None,
+                       new_value=None, reason=None, request=None):
+        values = dict(event_id=str(uuid.uuid4()), actor_id=user_id, actor_name=f"Employee {user_id}",
+            actor_role=",".join(sorted(actor_role(user_id, branch_id))) or "UNKNOWN",
+            branch_id=branch_id, occurred_at=now().isoformat(), module="los",
+            entity=entity, entity_id=str(entity_id), action=action,
+            old_value=old_value, new_value=new_value, reason=reason)
+        if request is not None:
+            values["ip_address"] = request.client.host if request.client else None
+            values["request_id"] = request.headers.get("X-Request-ID")
+        publish_event(make_event(**values))
+
+    def history_entry(connection, case_id, user_id, action, old_step, new_step,
+                      old_status, new_status, details=None, reason=None):
+        connection.execute(history.insert().values(case_id=case_id, actor_id=user_id, action=action,
+            from_step=old_step, to_step=new_step, from_status=old_status, to_status=new_status,
+            reason=reason, details=details or {}, created_at=now()))
+
+    class LeadInput(BaseModel):
+        branch_id: int = Field(gt=0)
+        sourcing_employee_id: int = Field(gt=0)
+        product_code: str = Field(min_length=1, max_length=48)
+        sub_product_code: str = Field(default="STANDARD", max_length=48)
+        customer_name: str = Field(min_length=2, max_length=200)
+        mobile: str = Field(pattern=r"^[6-9][0-9]{9}$")
+        pan: str | None = Field(default=None, pattern=r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+        email: str | None = Field(default=None, max_length=254)
+        date_of_birth: date
+        requested_amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
+        tenure_months: int = Field(gt=0)
+        loan_purpose: str | None = Field(default=None, max_length=255)
+        source: str = Field(min_length=1, max_length=64)
+        source_name_code: str | None = Field(default=None, max_length=160)
+        remarks: str | None = Field(default=None, max_length=2000)
+        duplicate_override_reason_code: str | None = Field(default=None, max_length=64)
+        duplicate_override_reason: str | None = Field(default=None, max_length=500)
+
+    @router.get("/options")
+    def options(branch_id: int | None = None, user: int = Depends(actor_dependency)):
+        branches = accessible_branches(user)
+        employees = branch_sourcing_employees(user, branch_id) if branch_id else []
+        return {"branches": branches, "employees": employees, "products": list_application_products()}
+
+    @router.get("/branches/{branch_id}/sourcing-employees")
+    def source_employees(branch_id: int, user: int = Depends(actor_dependency)):
+        return {"branch_id": branch_id, "items": branch_sourcing_employees(user, branch_id)}
+
+    @router.get("/pincodes/{pincode}")
+    def pincode(pincode: str, user: int = Depends(actor_dependency)):
+        if not re.fullmatch(r"[0-9]{6}", pincode):
+            raise HTTPException(422, "Enter a valid 6-digit pincode")
+        result = get_city_by_pincode(pincode)
+        if result is None:
+            raise HTTPException(404, "Pincode not found")
+        return result
+
+    @router.post("/leads", status_code=201)
+    def create_lead(data: LeadInput, request: Request, user: int = Depends(actor_dependency)):
+        branch = ensure_branch(user, data.branch_id, write=True)
+        employee = employee_snapshot(user, data.branch_id, data.sourcing_employee_id)
+        if employee is None:
+            raise HTTPException(422, "Choose an active SM or BM assigned to this branch")
+        if data.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", data.email):
+            raise HTTPException(422, "Enter a valid email address")
+        product = get_application_product(data.product_code, data.sub_product_code)
+        evaluation = check_eligibility({
+            "product_code": data.product_code, "sub_product_code": data.sub_product_code,
+            "requested_amount": str(data.requested_amount), "tenure_months": data.tenure_months,
+            "date_of_birth": data.date_of_birth.isoformat(), "as_of_date": date.today().isoformat(),
+        }, actor_id=user)
+        failed = [item for item in evaluation.get("rules", []) if not item.get("passed")]
+        if failed:
+            raise HTTPException(422, {"message": "Lead does not meet approved product limits or policy",
+                                      "failed_rules": failed})
+        matches = []
+        with database("los").connect() as connection:
+            query = select(stages.c.id, stages.c.application_number, stages.c.lead_number,
+                stages.c.customer_name, stages.c.product_code, stages.c.status, stages.c.stage,
+                stages.c.mobile, stages.c.pan).where(stages.c.deleted_at.is_(None))
+            query = query.where((stages.c.mobile == data.mobile) |
+                (stages.c.pan == data.pan if data.pan else stages.c.id == -1))
+            matches = [dict(row) for row in connection.execute(query.order_by(stages.c.created_at.desc()).limit(30)).mappings()]
+        active_same = [row for row in matches if row["product_code"] == data.product_code and
+                       row["pan"] and data.pan and row["pan"] == data.pan and
+                       row["status"] not in {"Rejected", "Cancelled", "Closed"}]
+        override = bool(matches)
+        if active_same and not has_role(user, {"ADMIN", "SUPER_ADMIN"}, data.branch_id):
+            raise HTTPException(409, {"message": "An active application already exists for this PAN and product",
+                                      "matches": matches, "admin_override_required": True})
+        if matches:
+            if not data.duplicate_override_reason_code:
+                raise HTTPException(409, {"message": "Possible duplicate applications found. Select a reason to proceed.",
+                                          "matches": matches})
+            reason = get_reason_code(data.duplicate_override_reason_code, "DUPLICATE", "Application")
+            if reason is None:
+                raise HTTPException(422, "Select an active duplicate override reason code")
+            if active_same and not has_role(user, {"ADMIN", "SUPER_ADMIN"}, data.branch_id):
+                raise HTTPException(403, "Only Admin can override an active same-product PAN match")
+        code = uuid.uuid4().hex[:10].upper()
+        payload = {"product_version_id": product["id"], "application_stage": "Application"}
+        steps = {name: "Pending" for name in ("Lead Registration", "Application Entry",
+            "Documents Upload", "PSR Upload", "Login Fee", "Sales Submission")}
+        steps["Lead Registration"] = "Completed"
+        stamp = now()
+        values = {
+            "lead_number": f"LD-{stamp:%Y%m%d}-{code}", "application_number": None,
+            "branch_id": branch["id"], "branch_name_snapshot": branch["name"],
+            "sourcing_employee_id": employee["id"], "sourcing_employee_name_snapshot": employee["full_name"],
+            "sourcing_employee_code_snapshot": employee["employee_code"],
+            "sourcing_employee_role_snapshot": employee["role_code"],
+            "product_code": data.product_code, "sub_product_code": data.sub_product_code,
+            "customer_name": data.customer_name.strip(), "mobile": data.mobile,
+            "pan": data.pan.upper() if data.pan else None, "email": data.email,
+            "date_of_birth": data.date_of_birth, "requested_amount": data.requested_amount,
+            "tenure_months": data.tenure_months, "loan_purpose": data.loan_purpose,
+            "source": data.source, "source_name_code": data.source_name_code,
+            "remarks": data.remarks, "duplicate_override": override,
+            "duplicate_override_reason_code": data.duplicate_override_reason_code,
+            "duplicate_override_reason": data.duplicate_override_reason,
+            "stage": "Application", "step": "Application Entry", "status": "Lead",
+            "step_state": steps, "payload": payload, "sales_locked": False,
+            "created_by": user, "created_at": stamp, "updated_at": stamp,
+        }
+        with database("los").begin() as connection:
+            result = connection.execute(stages.insert().values(**values))
+            case_id = result.inserted_primary_key[0]
+            history_entry(connection, case_id, user, "LEAD_REGISTERED", None, "Lead Registration",
+                          None, "Lead", {"duplicates": matches, "policy_version": product["version"]})
+        publish_change(user, "application_lead", case_id, "CREATE", branch["id"], new_value=values, request=request)
+        return {"id": case_id, **values, "possible_duplicates": matches}
+
+    @router.get("/leads")
+    def list_leads(branch_id: int | None = None, sourcing_employee_id: int | None = None,
+                   status: str | None = None, product_code: str | None = None,
+                   source: str | None = None, search: str | None = None,
+                   from_date: date | None = None, to_date: date | None = None,
+                   page: int = 1, page_size: int = 25, user: int = Depends(actor_dependency)):
+        permitted = {item["id"] for item in accessible_branches(user)}
+        query = select(stages).where(stages.c.deleted_at.is_(None))
+        requested = branch_id or None
+        if requested and requested not in permitted:
+            raise HTTPException(403, "Branch access denied")
+        if requested: query = query.where(stages.c.branch_id == requested)
+        elif permitted: query = query.where(stages.c.branch_id.in_(permitted))
+        if sourcing_employee_id: query = query.where(stages.c.sourcing_employee_id == sourcing_employee_id)
+        if status: query = query.where(stages.c.status == status)
+        if product_code: query = query.where(stages.c.product_code == product_code)
+        if source: query = query.where(stages.c.source == source)
+        if from_date: query = query.where(stages.c.created_at >= datetime.combine(from_date, datetime.min.time()))
+        if to_date: query = query.where(stages.c.created_at < datetime.combine(to_date, datetime.max.time()))
+        if search:
+            needle = f"%{search.strip()}%"
+            query = query.where((stages.c.customer_name.like(needle)) | (stages.c.mobile.like(needle)) |
+                (stages.c.pan.like(needle)) | (stages.c.application_number.like(needle)) | (stages.c.lead_number.like(needle)))
+        page = max(1, page); page_size = min(100, max(1, page_size))
+        with database("los").connect() as connection:
+            total = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(query.subquery())) or 0
+            rows = connection.execute(query.order_by(stages.c.created_at.desc())
+                .offset((page-1)*page_size).limit(page_size)).mappings().all()
+        return {"items": [dict(row) for row in rows], "page": page, "page_size": page_size, "total": total}
+
+    @router.post("/leads/{case_id}/convert")
+    def convert_lead(case_id: int, request: Request, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if row["application_number"]:
+            return {"id": case_id, "application_number": row["application_number"], "status": row["status"]}
+        year = date.today().year
+        counters = table("los", "application_number_counters")
+        with database("los").begin() as connection:
+            current = connection.execute(select(stages).where(stages.c.id == case_id).with_for_update()).mappings().one()
+            if current["application_number"]:
+                number = current["application_number"]
+            else:
+                connection.execute(text("INSERT INTO application_number_counters (branch_id, product_code, year, last_value) VALUES (:branch, :product, :year, 0) ON DUPLICATE KEY UPDATE last_value=last_value"),
+                    {"branch": current["branch_id"], "product": current["product_code"], "year": year})
+                counter = connection.execute(select(counters).where(counters.c.branch_id == current["branch_id"],
+                    counters.c.product_code == current["product_code"], counters.c.year == year).with_for_update()).mappings().one()
+                next_value = counter["last_value"] + 1
+                connection.execute(counters.update().where(counters.c.branch_id == current["branch_id"],
+                    counters.c.product_code == current["product_code"], counters.c.year == year)
+                    .values(last_value=next_value))
+                branch_code = re.sub(r"[^A-Z0-9]", "", current["branch_name_snapshot"].upper())[:8] or str(current["branch_id"])
+                product_code = re.sub(r"[^A-Z0-9]", "", current["product_code"].upper())[:8]
+                number = f"{branch_code}-{product_code}-{year}-{next_value:06d}"
+                old_step, old_status = current["step"], current["status"]
+                step_state = dict(current["step_state"] or {})
+                step_state["Application Entry"] = "In Progress"
+                connection.execute(stages.update().where(stages.c.id == case_id).values(
+                    application_number=number, step="Application Entry", status="Draft",
+                    step_state=step_state, updated_at=now()))
+                history_entry(connection, case_id, user, "LEAD_CONVERTED", old_step, "Application Entry",
+                              old_status, "Draft", {"application_number": number})
+        publish_change(user, "application", case_id, "CONVERT", current["branch_id"],
+                       old_value={"status": current["status"]},
+                       new_value={"application_number": number, "status": "Draft"}, request=request)
+        return {"id": case_id, "application_number": number, "status": "Draft"}
+
+    @router.get("/cases/{case_id}")
+    def detail(case_id: int, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user)
+        with database("los").connect() as connection:
+            sections_rows = connection.execute(select(sections).where(sections.c.case_id == case_id)).mappings().all()
+            documents = connection.execute(select(docs).where(docs.c.case_id == case_id)
+                .order_by(docs.c.uploaded_at.desc())).mappings().all()
+            receipts = connection.execute(select(fees).where(fees.c.case_id == case_id)
+                .order_by(fees.c.created_at.desc())).mappings().all()
+            timeline = connection.execute(select(history).where(history.c.case_id == case_id)
+                .order_by(history.c.created_at.desc())).mappings().all()
+        return {**row, "sections": [dict(x) for x in sections_rows],
+            "documents": [dict(x) for x in documents], "login_fee_receipts": [dict(x) for x in receipts],
+            "timeline": [dict(x) for x in timeline]}
+
+    @router.put("/cases/{case_id}/sections/{section_code}")
+    def save_section(case_id: int, section_code: str, data: dict, request: Request,
+                     user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if row["sales_locked"]:
+            raise HTTPException(423, "Application stage is locked after Sales Submission")
+        payload = data.get("payload", data)
+        code = section_code.lower()
+        if code in {"borrower", "references", "employment_income"}:
+            mobile = payload.get("mobile")
+            if mobile and not re.fullmatch(r"[6-9][0-9]{9}", str(mobile)):
+                raise HTTPException(422, "Enter a valid 10-digit mobile number")
+            for key in ("current_pincode", "permanent_pincode"):
+                if payload.get(key):
+                    lookup = get_city_by_pincode(str(payload[key]))
+                    if not lookup:
+                        raise HTTPException(422, f"{key.replace('_',' ').title()} is not serviceable")
+        existing = None
+        with database("los").begin() as connection:
+            existing = connection.execute(select(sections).where(sections.c.case_id == case_id,
+                sections.c.section_code == code).with_for_update()).mappings().one_or_none()
+            values = {"payload": payload, "completion_status": data.get("completion_status", "DRAFT"),
+                      "updated_by": user, "updated_at": now()}
+            if existing:
+                connection.execute(sections.update().where(sections.c.id == existing["id"]).values(**values))
+            else:
+                connection.execute(sections.insert().values(case_id=case_id, section_code=code, **values))
+            old_step = row["step"]
+            step = "Application Entry" if row["application_number"] else "Lead Registration"
+            state = dict(row["step_state"] or {})
+            state[step] = "Completed" if data.get("completion_status") == "COMPLETE" else "In Progress"
+            connection.execute(stages.update().where(stages.c.id == case_id).values(
+                step_state=state, updated_at=now()))
+        publish_change(user, "application_section", case_id, "UPDATE", row["branch_id"],
+                       old_value=dict(existing) if existing else None, new_value={code: payload}, request=request)
+        return {"case_id": case_id, "section_code": code, "completion_status": values["completion_status"]}
+
+    @router.post("/cases/{case_id}/documents", status_code=201)
+    async def upload_document(case_id: int, document_code: str = Form(...),
+        password_protected: bool = Form(False), received_physically: bool = Form(False),
+        file: UploadFile = File(...), request: Request = None, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if row["sales_locked"]:
+            raise HTTPException(423, "Application stage is locked after Sales Submission")
+        checklist = get_document_checklist(row["product_code"], row["sub_product_code"])
+        specification = next((item for item in checklist if item.get("document_code") == document_code
+            or item.get("code") == document_code), None)
+        if not specification:
+            raise HTTPException(422, "Document is not in this product's approved checklist")
+        content = await file.read()
+        limit = int(specification.get("max_size_mb", 10)) * 1024 * 1024
+        formats = {str(value).lower().lstrip(".") for value in specification.get("allowed_formats", ["pdf", "jpg", "jpeg", "png"])}
+        extension = (file.filename or "").rsplit(".", 1)[-1].lower()
+        if extension not in formats or len(content) > limit:
+            raise HTTPException(422, "File format or size is outside the approved checklist")
+        digest = hashlib.sha256(content).hexdigest()
+        from app.modules.los.services.document_storage import put_private_object
+        storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{file.filename}", content,
+                                         file.content_type or "application/octet-stream")
+        stamp = now()
+        with database("los").begin() as connection:
+            result = connection.execute(docs.insert().values(case_id=case_id, document_code=document_code,
+                file_name=file.filename or "upload", mime_type=file.content_type or "application/octet-stream",
+                size_bytes=len(content), sha256=digest, storage_key=storage_key,
+                password_protected=password_protected, received_physically=received_physically,
+                review_status="PENDING", uploaded_by=user, uploaded_at=stamp))
+            doc_id = result.inserted_primary_key[0]
+            state = dict(row["step_state"] or {})
+            state["Documents Upload"] = "In Progress"
+            connection.execute(stages.update().where(stages.c.id == case_id).values(step_state=state, updated_at=stamp))
+            history_entry(connection, case_id, user, "DOCUMENT_UPLOADED", row["step"], row["step"],
+                          row["status"], row["status"], {"document_id": doc_id, "document_code": document_code})
+        publish_change(user, "application_document", doc_id, "UPLOAD", row["branch_id"],
+                       new_value={"document_code": document_code, "sha256": digest, "size_bytes": len(content)}, request=request)
+        event_bus.publish("los.document.scan.requested", 1, __import__(
+            "app.modules.los.events.contracts", fromlist=["DocumentScanRequestedV1"]
+        ).DocumentScanRequestedV1(document_id=doc_id, storage_key=storage_key, sha256=digest))
+        return {"id": doc_id, "document_code": document_code, "sha256": digest, "uploaded_at": stamp.isoformat()}
+
+    @router.post("/cases/{case_id}/login-fee", status_code=201)
+    def post_login_fee(case_id: int, payment_mode: str, payment_date: date,
+        reference_number: str | None = None, request: Request = None, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if payment_mode not in {"CASH", "UPI", "CHEQUE", "BANK_TRANSFER"}:
+            raise HTTPException(422, "Unsupported payment mode")
+        fee_data = calculate_application_fees({"application_id": case_id, "product_code": row["product_code"],
+            "sub_product_code": row["sub_product_code"], "requested_amount": str(row["requested_amount"])}, actor_id=user)
+        login_charges = [item for item in fee_data.get("charges", []) if item.get("stage") == "LOGIN"]
+        if not login_charges:
+            raise HTTPException(409, "No approved LOGIN-stage charge is configured for this product")
+        amount = sum((Decimal(item["base"]) for item in login_charges), Decimal("0"))
+        gst = sum((Decimal(item["gst"]) for item in login_charges), Decimal("0"))
+        total = (amount + gst).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        stamp = now()
+        receipt_number = f"LF-{row['branch_id']}-{date.today():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
+        with database("los").begin() as connection:
+            result = connection.execute(fees.insert().values(case_id=case_id, receipt_number=receipt_number,
+                amount=amount, gst_amount=gst, total_amount=total, payment_mode=payment_mode,
+                reference_number=reference_number, payment_date=payment_date, collected_by=user,
+                status="POSTED", created_at=stamp))
+            fee_id = result.inserted_primary_key[0]
+            state = dict(row["step_state"] or {}); state["Login Fee"] = "Completed"
+            connection.execute(stages.update().where(stages.c.id == case_id).values(step_state=state, updated_at=stamp))
+            history_entry(connection, case_id, user, "LOGIN_FEE_POSTED", row["step"], row["step"],
+                          row["status"], row["status"], {"receipt_number": receipt_number, "total_amount": str(total)})
+        publish_change(user, "login_fee", fee_id, "CREATE", row["branch_id"],
+                       new_value={"receipt_number": receipt_number, "total_amount": str(total)}, request=request)
+        event_bus.publish("los.login_fee.received", 1, __import__(
+            "app.modules.los.events.contracts", fromlist=["LoginFeeReceivedV1"]
+        ).LoginFeeReceivedV1(case_id=case_id, application_number=row["application_number"] or row["lead_number"],
+            receipt_number=receipt_number, amount=str(total), payment_mode=payment_mode,
+            collected_by=user, occurred_at=stamp.isoformat()))
+        return {"id": fee_id, "receipt_number": receipt_number, "amount": str(amount),
+                "gst_amount": str(gst), "total_amount": str(total), "status": "POSTED"}
+
+    @router.post("/cases/{case_id}/submit")
+    def submit(case_id: int, request: Request, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if not row["application_number"]:
+            raise HTTPException(409, "Convert the lead to an application first")
+        if row["sales_locked"]:
+            raise HTTPException(409, "Application has already been submitted")
+        with database("los").connect() as connection:
+            saved_sections = {item["section_code"]: item for item in connection.execute(
+                select(sections).where(sections.c.case_id == case_id)).mappings()}
+            uploaded = connection.execute(select(docs).where(docs.c.case_id == case_id)).mappings().all()
+            posted_fee = connection.execute(select(fees.c.id).where(fees.c.case_id == case_id,
+                fees.c.status == "POSTED")).first()
+        mandatory = [item for item in get_document_checklist(row["product_code"], row["sub_product_code"])
+                     if item.get("mandatory")]
+        missing_docs = [item.get("document_code") or item.get("code") for item in mandatory
+                        if not any(doc["document_code"] == (item.get("document_code") or item.get("code"))
+                                   and doc["review_status"] != "REJECTED" for doc in uploaded)]
+        required_sections = {"borrower", "employment_income", "references"}
+        missing_sections = [code for code in required_sections
+                            if code not in saved_sections or saved_sections[code]["completion_status"] != "COMPLETE"]
+        if missing_docs or missing_sections or not posted_fee:
+            raise HTTPException(409, {"message": "Application stage checklist is incomplete",
+                "missing_documents": missing_docs, "missing_sections": missing_sections,
+                "login_fee_posted": bool(posted_fee)})
+        stamp = now()
+        with database("los").begin() as connection:
+            old_step = row["step"]
+            state = dict(row["step_state"] or {}); state["Sales Submission"] = "Completed"
+            connection.execute(stages.update().where(stages.c.id == case_id).values(
+                step="Document Scrutiny", stage="Pre-Ops", status="Submitted", step_state=state,
+                sales_locked=True, submitted_at=stamp, updated_at=stamp))
+            history_entry(connection, case_id, user, "SALES_SUBMITTED", old_step, "Document Scrutiny",
+                row["status"], "Submitted", {"submitted_at": stamp.isoformat()})
+        tat_hours = Decimal(str((get_application_product(row["product_code"], row["sub_product_code"])
+            .get("policies", {}).get("tat_pre_ops_hours") or {}).get("value", 0)))
+        due_at = add_working_hours(stamp, float(tat_hours), row["branch_id"]) if tat_hours else None
+        publish_change(user, "application", case_id, "SALES_SUBMIT", row["branch_id"],
+            old_value={"stage": row["stage"], "status": row["status"]},
+            new_value={"stage": "Pre-Ops", "status": "Submitted", "pre_ops_due_at": str(due_at)},
+            request=request)
+        event_bus.publish("los.application.sales_submitted", 1, __import__(
+            "app.modules.los.events.contracts", fromlist=["SalesSubmittedV1"]
+        ).SalesSubmittedV1(case_id=case_id, application_number=row["application_number"],
+            branch_id=row["branch_id"], product_code=row["product_code"], submitted_by=user,
+            occurred_at=stamp.isoformat(), pre_ops_due_at=due_at.isoformat() if due_at else None))
+        return {"id": case_id, "application_number": row["application_number"], "stage": "Pre-Ops",
+                "status": "Submitted", "pre_ops_due_at": due_at.isoformat() if due_at else None}
+
+    @router.get("/tasks")
+    def my_tasks(branch_id: int | None = None, user: int = Depends(actor_dependency)):
+        allowed = {item["id"] for item in accessible_branches(user)}
+        query = select(stages).where(stages.c.deleted_at.is_(None), stages.c.sales_locked.is_(False),
+            stages.c.status.in_({"Lead", "Draft"}))
+        if branch_id:
+            if branch_id not in allowed: raise HTTPException(403, "Branch access denied")
+            query = query.where(stages.c.branch_id == branch_id)
+        elif allowed:
+            query = query.where(stages.c.branch_id.in_(allowed))
+        with database("los").connect() as connection:
+            rows = connection.execute(query.order_by(stages.c.created_at)).mappings().all()
+        return {"items": [dict(row) | {"age_hours": round((now()-row["created_at"]).total_seconds()/3600, 1)}
+                          for row in rows]}
+
+    return router
