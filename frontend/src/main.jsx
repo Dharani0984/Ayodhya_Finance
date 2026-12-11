@@ -248,7 +248,7 @@ function WorkflowMaster({request,data,onSaved,setError}) {
   const current=stages.find(item=>item.code===selectedStage)||stages[0];
   const catalog=[...(data?.menu_catalog||[]),...(draft?.custom_menus||[]).filter(item=>!(data?.menu_catalog||[]).some(entry=>entry.code===item.code)).map(item=>({...item,screen_key:'Custom',custom:true}))];
   const assigned=current?.menus||[];
-  function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===selectedStage?next:item)}));}
+  function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===current?.code?next:item)}));}
   function toggleMenu(entry,checked) {
     if(!current)return;
     let menus=assigned;
@@ -275,7 +275,7 @@ function WorkflowMaster({request,data,onSaved,setError}) {
     if([...(draft.custom_menus||[])].some(item=>item.code===code)){setError('A menu with this name already exists.');return;}
     const entry={code,label,screen_key:'Custom',custom:true};
     const menus=[...assigned,{...entry,sort_order:Math.max(0,...assigned.map(item=>item.sort_order||0))+1,active:true,submenus:[]}];
-    setDraft(old=>({...old,custom_menus:[...(old.custom_menus||[]),{code,label}],stages:old.stages.map(item=>item.code===selectedStage?{...item,menus}:item)}));
+    setDraft(old=>({...old,custom_menus:[...(old.custom_menus||[]),{code,label}],stages:old.stages.map(item=>item.code===current?.code?{...item,menus}:item)}));
     setNewMenuLabel('');
   }
   function addCustomSubmenu(menu) {
