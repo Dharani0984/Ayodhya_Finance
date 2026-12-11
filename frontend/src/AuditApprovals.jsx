@@ -1,43 +1,39 @@
-import React, {useEffect, useState} from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
+import {DataTable,DiffViewer,StatusChip} from './admin/SharedComponents';
 
-export default function AuditApprovals({request}) {
-  const [filters, setFilters] = useState({user_id:'',module:'',entity:'',action:'',date_from:'',date_to:''});
-  const [events, setEvents] = useState([]);
-  const [pending, setPending] = useState([]);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const query = Object.fromEntries(Object.entries(filters).filter(([,value])=>value!==''));
-  const params = new URLSearchParams(query).toString();
-  async function reload() {
-    setError('');
-    try {
-      const [audit, approvals] = await Promise.all([
-        request('/audit/events?'+params), request('/audit/pending-changes')
-      ]);
-      setEvents(audit.items||[]); setPending(approvals.items||[]);
-    } catch (failure) {setError(failure.message);}
-  }
-  useEffect(()=>{reload();},[]);
-  async function decide(id, approved) {
-    const reason = approved ? '' : window.prompt('Enter rejection reason:');
-    if (!approved && !reason?.trim()) return;
-    setBusy(true); setError('');
-    try {await request('/audit/pending-changes/'+id+'/decision',{approved,reason}); await reload();}
-    catch (failure) {setError(failure.message);}
-    finally {setBusy(false);}
-  }
-  return <>
-    <div className="page-heading"><div><span className="eyebrow">CONTROL & GOVERNANCE</span><h1>Audit & approvals</h1><p>Review append-only activity and changes awaiting a checker.</p></div></div>
-    {error&&<p className="alert" role="alert">{error}</p>}
-    <section className="panel register"><div className="section-title"><div><span className="eyebrow">MAKER-CHECKER</span><h2>Pending approvals</h2></div><span className="status-pill">{pending.length} pending</span></div>
-      {!pending.length?<p className="empty">No changes are waiting for your approval.</p>:<div className="table-scroll"><table><thead><tr><th>Module / entity</th><th>Change</th><th>Maker</th><th>Branch</th><th>Requested</th><th>Reason</th><th>Decision</th></tr></thead><tbody>
-        {pending.map(item=><tr key={item.id}><td>{item.module} · {item.entity} {item.entity_id||''}</td><td>{item.operation}</td><td>{item.maker_name||item.maker_id} <small>{item.maker_role}</small></td><td>{item.branch_id||'—'}</td><td>{String(item.created_at||'').replace('T',' ').slice(0,19)}</td><td>{item.reason||'—'}</td><td><button disabled={busy} onClick={()=>decide(item.id,true)}>Approve</button> <button disabled={busy} onClick={()=>decide(item.id,false)}>Reject</button></td></tr>)}
-      </tbody></table></div>}
+export default function AuditApprovals({request,mode='audit',session}){
+  const [filters,setFilters]=useState({user_id:'',module:'',entity:'',action:'',date_from:'',date_to:''});
+  const [events,setEvents]=useState([]);const [pending,setPending]=useState([]);const [templates,setTemplates]=useState([]);const [selected,setSelected]=useState(null);
+  const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [search,setSearch]=useState('');const [toast,setToast]=useState('');
+  const canCheck=Boolean(session?.can_check_approvals||session?.access_admin);
+  const params=useMemo(()=>new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([,value])=>value!==''))).toString(),[filters]);
+  async function reload(){setError('');try{
+    if(mode==='approvals'){
+      const [shared,notification]=await Promise.all([request('/audit/pending-changes?page=1&page_size=200'),request('/notification/templates?page=1&page_size=200')]);
+      setPending(shared.items||[]);setTemplates((notification.items||[]).filter(row=>row.approval_status==='DRAFT_PENDING_APPROVAL'));
+    }else {const audit=await request('/audit/events?'+params);setEvents(audit.items||[]);}
+  }catch(failure){setError(failure.message);}}
+  useEffect(()=>{reload();},[mode]);
+  async function decideShared(item,approved){const reason=approved?'Reviewed in approval inbox':window.prompt('Enter rejection reason:');if(!approved&&!reason?.trim())return;if(item.maker_id===session?.employee_id)return;setBusy(true);setError('');try{await request(`/audit/pending-changes/${item.id}/decision`,{approved,reason});await reload();setToast(approved?'Change approved.':'Change rejected.');setTimeout(()=>setToast(''),3000);}catch(failure){setError(failure.message);}finally{setBusy(false);}}
+  async function decideTemplate(item,approved){const remarks=approved?'Reviewed in approval inbox':window.prompt('Enter rejection reason:');if(!approved&&!remarks?.trim())return;if(item.maker_id===session?.employee_id)return;setBusy(true);setError('');try{await request(`/notification/templates/${item.id}/${approved?'approve':'reject'}`,{remarks});await reload();setToast(approved?'Template approved.':'Template rejected.');setTimeout(()=>setToast(''),3000);}catch(failure){setError(failure.message);}finally{setBusy(false);}}
+  const auditColumns=[
+    {key:'occurred_at',label:'When',render:row=>String(row.occurred_at||'').replace('T',' ').slice(0,19)},
+    {key:'actor_name',label:'User',render:row=><>{row.actor_name||row.actor_id||'System'}<small>{row.actor_role}</small></>},
+    {key:'branch_id',label:'Branch'}, {key:'module',label:'Module'}, {key:'entity',label:'Entity'},
+    {key:'action',label:'Action'}, {key:'entity_id',label:'Record ID'},
+    {key:'request_id',label:'Request ID'},
+  ];
+  const filteredEvents=events.filter(row=>!search||JSON.stringify(row).toLowerCase().includes(search.toLowerCase()));
+  if(mode==='approvals')return <section className="admin-master-page"><div className="page-heading"><div><span className="eyebrow">GOVERNANCE</span><h1>Pending Approvals</h1><p>Review changes and decide them with a comment. Makers cannot approve their own changes.</p></div><StatusChip value={pending.length+templates.length?'DRAFT_PENDING_APPROVAL':'APPROVED'}/></div>
+    {error&&<div className="alert" role="alert">{error}</div>}{toast&&<div className="admin-toast" role="status">{toast}</div>}
+    <section className="panel admin-table-card"><div className="section-title"><div><span className="eyebrow">MAKER-CHECKER</span><h2>Master and access changes</h2></div><strong>{pending.length} pending</strong></div>{!pending.length?<div className="admin-table-state">No shared changes are waiting for approval.</div>:<div className="admin-table-scroll"><table><thead><tr><th>Module / entity</th><th>Operation</th><th>Maker</th><th>Requested</th><th>Before / after</th><th>Decision</th></tr></thead><tbody>{pending.map(item=><tr key={item.id}><td>{item.module} · {item.entity} {item.entity_id||''}</td><td>{item.operation}</td><td>{item.maker_name||item.maker_id}<small>{item.maker_role} · Branch {item.branch_id||'—'}</small></td><td>{String(item.created_at||'').replace('T',' ').slice(0,19)}</td><td><DiffViewer oldValue={item.old_value} newValue={item.new_value||item.request_data}/></td><td>{item.maker_id===session?.employee_id?<small>Maker cannot approve own request</small>:canCheck&&<div className="admin-row-actions"><button disabled={busy} className="text-action" onClick={()=>decideShared(item,true)}>Approve</button><button disabled={busy} className="text-action danger" onClick={()=>decideShared(item,false)}>Reject</button></div>}</td></tr>)}</tbody></table></div>}</section>
+    <section className="panel admin-table-card"><div className="section-title"><div><span className="eyebrow">NOTIFICATIONS</span><h2>Notification template drafts</h2></div><strong>{templates.length} pending</strong></div>{!templates.length?<div className="admin-table-state">No notification templates are waiting for approval.</div>:<div className="admin-table-scroll"><table><thead><tr><th>Template</th><th>Channel / language</th><th>Version</th><th>Maker</th><th>Before / after</th><th>Decision</th></tr></thead><tbody>{templates.map(item=><tr key={item.id}><td><strong>{item.template_code}</strong><small>{item.event_name}</small></td><td>{item.channel} · {item.language}</td><td>v{item.version}</td><td>{item.maker_id}</td><td><DiffViewer oldValue={{template_code:item.template_code,version:(item.version||1)-1}} newValue={{subject:item.subject,body:item.body,variables:item.variables,effective_from:item.effective_from,effective_to:item.effective_to}}/></td><td>{item.maker_id===session?.employee_id?<small>Maker cannot approve own request</small>:canCheck&&<div className="admin-row-actions"><button disabled={busy} className="text-action" onClick={()=>decideTemplate(item,true)}>Approve</button><button disabled={busy} className="text-action danger" onClick={()=>decideTemplate(item,false)}>Reject</button></div>}</td></tr>)}</tbody></table></div>}</section>
+  </section>;
+  return <section className="admin-master-page"><div className="page-heading"><div><span className="eyebrow">GOVERNANCE · READ ONLY</span><h1>Audit Log</h1><p>Immutable activity history with actor, role, branch, request ID, and before/after values.</p></div><a className="accent admin-export-link" href={'/api/audit/events/export.csv'+(params?'?'+params:'')} download>Export CSV</a></div>
+    {error&&<div className="alert" role="alert">{error}</div>}
+    <section className="panel admin-table-card"><form className="admin-audit-filters" onSubmit={event=>{event.preventDefault();reload();}}>{[['user_id','User ID'],['module','Module'],['entity','Entity'],['action','Action'],['date_from','From'],['date_to','To']].map(([key,label])=><label key={key}>{label}<input type={key.startsWith('date_')?'date':'text'} value={filters[key]} onChange={event=>setFilters({...filters,[key]:event.target.value})}/></label>)}<button className="accent">Apply filters</button></form>
+      <DataTable rows={filteredEvents} columns={auditColumns} loading={false} search={search} onSearch={setSearch} onOpen={setSelected} pageSize={25} emptyText="No audit events match these filters."/>
     </section>
-    <section className="panel register"><div className="section-title"><div><span className="eyebrow">APPEND-ONLY RECORD</span><h2>Audit log</h2></div><a className="secondary" href={'/api/audit/events/export.csv'+(params?'?'+params:'')}>Export CSV</a></div>
-      <form className="audit-filters" onSubmit={event=>{event.preventDefault();reload();}}>{[['user_id','User ID'],['module','Module'],['entity','Entity'],['action','Action'],['date_from','From'],['date_to','To']].map(([key,label])=><label key={key}>{label}<input type={key.startsWith('date_')?'date':'text'} value={filters[key]} onChange={event=>setFilters({...filters,[key]:event.target.value})}/></label>)}<button className="accent">Filter</button></form>
-      <div className="table-scroll"><table><thead><tr><th>When</th><th>Who / role</th><th>Branch</th><th>Module</th><th>Entity</th><th>Action</th><th>IP / request</th></tr></thead><tbody>{events.map(item=><tr key={item.id}><td>{String(item.occurred_at||'').replace('T',' ').slice(0,19)}</td><td>{item.actor_name||item.actor_id||'System'}<small>{item.actor_role}</small></td><td>{item.branch_id||'—'}</td><td>{item.module}</td><td>{item.entity} {item.entity_id||''}</td><td>{item.action}</td><td>{item.ip_address||'—'}<small>{item.request_id||''}</small></td></tr>)}</tbody></table></div>
-      {!events.length&&<p className="empty">No audit events match these filters.</p>}
-    </section>
-  </>;
+    {selected&&<section className="panel admin-selected-audit"><div className="section-title"><div><span className="eyebrow">CHANGE DETAILS · {selected.module}</span><h2>{selected.entity} {selected.entity_id||''} · {selected.action}</h2></div><button className="secondary" onClick={()=>setSelected(null)}>Close detail</button></div><dl className="admin-audit-meta"><div><dt>When</dt><dd>{selected.occurred_at}</dd></div><div><dt>Who / role</dt><dd>{selected.actor_name} · {selected.actor_role}</dd></div><div><dt>Branch</dt><dd>{selected.branch_id||'—'}</dd></div><div><dt>IP / request</dt><dd>{selected.ip_address||'—'} · {selected.request_id||'—'}</dd></div></dl><DiffViewer oldValue={selected.old_value} newValue={selected.new_value}/></section>}
+  </section>;
 }

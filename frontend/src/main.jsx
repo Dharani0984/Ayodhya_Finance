@@ -6,21 +6,27 @@ import OrgMasters from './OrgMasters';
 import ProductMasters from './ProductMasters';
 import PolicyMaster from './PolicyMaster';
 import AuditApprovals from './AuditApprovals';
+import MasterAdmin from './admin/MasterAdmin';
 import './style.css';
 
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
+  const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const headers={'X-Request-ID':requestId};
+  if (payload !== undefined) headers['Content-Type']='application/json';
   const response = await fetch('/api' + path, {
     method,
-    headers: payload === undefined ? undefined : {'Content-Type': 'application/json'},
+    headers,
+    credentials:'include',
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   const data = response.headers.get('content-type')?.includes('application/json')
     ? await response.json().catch(() => null) : null;
+  if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
   if (!response.ok || data === null) {
-    const message = response.status >= 500 || data === null
+    const message = data?.detail || (response.status >= 500 || data === null
       ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
-      : 'Check the entered values.';
-    throw new Error(typeof data?.detail === 'string' ? data.detail : message);
+      : 'Check the entered values.');
+    throw new Error(typeof message==='string'?message:'The API rejected the request.');
   }
   return data;
 }
@@ -349,6 +355,7 @@ function App() {
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState('dashboard');
+  const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
   const [detailTab, setDetailTab] = useState('Borrower');
   const [psrSubTab, setPsrSubTab] = useState('business');
@@ -386,6 +393,7 @@ function App() {
     setStage(''); setSearch(''); setOptions(null); setCases([]); setDetail(null); setError('');
     load();
   }, [session, branch]);
+  useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
   useEffect(() => {
     if(!session)return;
     let active=true;
@@ -532,6 +540,19 @@ function App() {
   const lastUpdated = row => row.created_at ? new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z')).toLocaleDateString('en-IN') : '—';
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
   const alert = error && <p className="alert" role="alert">{error}</p>;
+  const permissionSet=new Set(session?.permissions||[]);
+  const allowed=(permission,fallback=false)=>permissionSet.has('*')||permissionSet.has(permission)||Boolean(fallback);
+  const adminNavGroups=[
+    {title:'Workspace',items:[['Dashboard','dashboard',null,true],['Application register','register',null,true],['Project checklist','checklist',null,true]]},
+    ...(session.access_admin?[{title:'Organisation',items:[['Branches','organization','org.branch.read',session.access_admin,'Branches'],['Employees','organization','org.employee.read',session.access_admin,'Employees'],['Roles & Permissions','organization','org.role.read',session.access_admin,'Roles & permissions']]}]:[]),
+    ...((session.access_admin||session.policy_admin)?[{title:'Products',items:[['Products','products','product.read',session.access_admin||session.policy_admin,'Products'],['Charges','products','charge.read',session.access_admin||session.policy_admin,'Charges'],['Documents','products','document.read',session.access_admin||session.policy_admin,'Documents'],['Policies','policies','policy.read',session.policy_admin,'Policies']]}]:[]),
+    ...(session.access_admin?[{title:'Vendors & Partners',items:[['Vendors','support_master','masters.vendor.read',true,'vendors'],['Banks','support_master','masters.bank.read',true,'banks'],['Lenders','support_master','masters.lender.read',true,'lenders']]},
+      {title:'Geography',items:[['States','support_master','masters.geography.read',true,'states'],['Cities','support_master','masters.geography.read',true,'cities'],['Pincodes','support_master','masters.geography.read',true,'pincodes'],['Branch serviceability','support_master','masters.geography.read',true,'branch_serviceability']]},
+      {title:'Support',items:[['Reason Codes','support_master','masters.reason.read',true,'reason_codes'],['Notification Templates','support_master','notification.template.read',true,'notification_templates'],['Holiday Calendar','support_master','masters.calendar.read',true,'holidays'],['Weekly Offs','support_master','masters.calendar.read',true,'weekly_offs'],['Working Hours','support_master','masters.calendar.read',true,'working_hours']]},
+      {title:'Governance',items:[['Pending Approvals','audit','approval.read',session.can_check_approvals,'approvals'],['Audit Log','audit','audit.read',session.policy_admin||session.can_check_approvals,'audit']]},
+      {title:'Settings',items:[['Settings','settings','settings.read',true,'settings'],['Employee access','access','org.employee.manage',true,'access'],['Workflow master','workflow','los.workflow.manage',true,'workflow'],['Bulk upload','organization','org.bulk.manage',true,'Excel import']]}]:[])
+  ].map(group=>({...group,items:group.items.filter(([, ,permission,fallback])=>!permission||allowed(permission,fallback))})).filter(group=>group.items.length);
+  const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setPeriod('All dates');setSearch('');};
 
   async function signOut() {
     try {
@@ -644,13 +665,12 @@ function App() {
       </div>
     </header>
     <div className="branch-layout">
-    <aside className="branch-sidebar"><nav aria-label="Branch workspace">
-      {Object.entries({dashboard:'Dashboard', register:'Application register', checklist:'Project checklist', ...(session.access_admin ? {organization:'Organization masters',workflow:'Workflow master',access:'Employee access'} : {}), ...(session.access_admin||session.policy_admin ? {products:'Product masters'} : {}), ...(session.policy_admin ? {policies:'Policy master'} : {}), ...(session.policy_admin||session.can_check_approvals ? {audit:'Audit & approvals'} : {})}).map(([key,label]) =>
-        <button title={label} aria-label={label} key={key} aria-current={page === key ? 'page' : undefined} onClick={() => {setPage(key);setOptions(null);setStage('');setPeriod('All dates');setSearch('');setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={key} /><span>{label}</span></button>)}
+    <aside className="branch-sidebar admin-sidebar"><nav aria-label="Main navigation">
+      {adminNavGroups.map(group=><section className="admin-nav-group" key={group.title}><h2>{group.title}</h2>{group.items.map(([label,target,permission,fallback,screen])=>{const active=page===target&&(!screen||adminScreen===screen);return <button title={label} aria-label={label} key={`${target}-${screen||label}`} aria-current={active?'page':undefined} onClick={()=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={target==='organization'?'organization':target==='products'?'products':target==='policies'?'policies':target==='support_master'?'register':target==='audit'?'audit':target==='settings'?'workflow':target} /><span>{label}</span></button>;})}</section>)}
     </nav></aside>
     <main className="workspace">
       {alert}
-      {page === 'audit' && (session.policy_admin||session.can_check_approvals) ? <AuditApprovals request={request} /> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session.access_admin||session.policy_admin) ? <ProductMasters request={request} session={session} /> : page === 'organization' && session.access_admin ? <OrgMasters request={request} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session.policy_admin ? <PolicyMaster request={request} session={session} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'audit' && (session.policy_admin||session.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session.full_name} · {session.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session.access_admin||session.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session.policy_admin ? <PolicyMaster request={request} session={session} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Lender</span><strong>Ayodhya Finance</strong></div><div><span>Product</span><strong>{detail.product_code}</strong></div>
           <div><span>Loan type</span><strong>{detail.product_code}</strong></div><div><span>Stage</span><strong>{stageLabels[detail.stage]||detail.stage}</strong></div>

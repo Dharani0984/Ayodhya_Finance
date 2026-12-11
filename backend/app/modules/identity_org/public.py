@@ -12,6 +12,7 @@ from app.modules.identity_org.services.identity_service import (
     current_actor,
     has_role,
     identify,
+    permission_codes,
     require_master_role,
     require_super_admin,
     role_codes,
@@ -45,5 +46,5 @@ def register_approval_handlers():
 
 __all__ = [
     "Actor", "branch_access", "create_router", "current_actor", "has_role", "identify",
-    "register_approval_handlers", "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
+    "permission_codes", "register_approval_handlers", "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
 ]

@@ -71,7 +71,7 @@ def revise_template(template_id, data, maker_id):
     return output
 
 
-def delete_template(template_id, actor_id):
+def delete_template(template_id, actor_id, reason=None):
     target = table("notification", "templates")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("notification").begin() as connection:
@@ -79,7 +79,7 @@ def delete_template(template_id, actor_id):
                                     .values(status="INACTIVE", deleted_at=now, updated_at=now))
         if not result.rowcount:
             raise HTTPException(404, "Notification template not found")
-        event = record_audit(connection, template_id, "SOFT_DELETE", actor_id, {})
+        event = record_audit(connection, template_id, "SOFT_DELETE", actor_id, {"reason": reason} if reason else {})
     publish_audit(event)
     return {"id": template_id, "status": "DELETED"}
 

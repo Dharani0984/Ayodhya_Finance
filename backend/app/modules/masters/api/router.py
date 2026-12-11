@@ -181,8 +181,11 @@ def create_router(actor_dependency):
         return update_master(resource, record_id, payload, user)
 
     @router.delete("/{resource}/{record_id}")
-    def delete_resource(resource: str, record_id: int, user: int = Depends(actor_dependency)):
+    def delete_resource(resource: str, record_id: int, payload: dict | None = None, user: int = Depends(actor_dependency)):
         authorize(user)
-        return delete_master(resource, record_id, user)
+        reason = (payload or {}).get("reason")
+        if reason is not None and (not isinstance(reason, str) or len(reason.strip()) < 5):
+            raise HTTPException(422, "Deletion reason must contain at least five characters")
+        return delete_master(resource, record_id, user, reason=reason)
 
     return router

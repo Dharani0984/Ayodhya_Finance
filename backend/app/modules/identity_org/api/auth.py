@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 
 from app.modules.identity_org.schemas.auth import Login
-from app.modules.identity_org.services.identity_service import authenticate, identify, issue_session_token
+from app.modules.identity_org.services.identity_service import authenticate, identify, issue_session_token, permission_codes
 from app.modules.audit.public import make_event, publish_event
 from datetime import datetime, timezone
 import uuid
@@ -35,8 +35,11 @@ def login(data: Login, response: Response, request: Request):
         entity_id=str(user["id"]), action="LOGIN", ip_address=request.client.host if request.client else None,
         request_id=request.headers.get("x-request-id")))
     return {
+        "employee_id": user["id"],
         "employee_code": user["employee_code"],
         "full_name": user["full_name"],
+        "role_codes": sorted({row["code"] for row in access}),
+        "permissions": permission_codes(user["id"]),
         "policy_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER", "POLICY_APPROVER"} for row in access),
         "can_check_approvals": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER", "CREDIT", "QC", "ACCOUNTS"} for row in access),
         "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"} for row in access),

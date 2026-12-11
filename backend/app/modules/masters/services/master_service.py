@@ -303,7 +303,7 @@ def update_master(resource, record_id, data, actor_id):
     return output
 
 
-def delete_master(resource, record_id, actor_id):
+def delete_master(resource, record_id, actor_id, reason=None):
     if resource not in RESOURCE_FIELDS:
         raise HTTPException(404, "Master not found")
     target = table("masters", resource)
@@ -313,6 +313,7 @@ def delete_master(resource, record_id, actor_id):
                                     .values(deleted_at=now, status="INACTIVE", updated_by=actor_id, updated_at=now))
         if not result.rowcount:
             raise HTTPException(404, "Master record not found")
-        event = _record_audit(connection, resource, record_id, "SOFT_DELETE", actor_id, {})
+        event = _record_audit(connection, resource, record_id, "SOFT_DELETE", actor_id,
+                              {"reason": reason} if reason else {})
     _emit(event)
     return {"id": record_id, "status": "DELETED"}

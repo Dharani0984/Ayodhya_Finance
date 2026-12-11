@@ -30,6 +30,21 @@ def role_codes(user_id: int, branch_id: int | None = None) -> set[str]:
     return {row["code"] for row in identify(user_id, branch_id)}
 
 
+def permission_codes(user_id: int) -> list[str]:
+    """Return the union of active, granted RBAC permissions for this employee."""
+    access = identify(user_id)
+    if any(row["code"] == "SUPER_ADMIN" for row in access):
+        return ["*"]
+    role_ids = sorted({row["role_id"] for row in access})
+    if not role_ids:
+        return []
+    permissions = table("identity", "role_permission")
+    with database("identity").connect() as connection:
+        return sorted(set(connection.execute(select(permissions.c.permission_code).where(
+            permissions.c.role_id.in_(role_ids), permissions.c.is_allowed.is_(True)
+        )).scalars().all()))
+
+
 def has_role(user_id: int, allowed: set[str], branch_id: int | None = None) -> bool:
     return bool(role_codes(user_id, branch_id).intersection(allowed))
 

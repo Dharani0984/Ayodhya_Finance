@@ -330,3 +330,39 @@ Run `python -m pytest -q` from repository root. The collection is `tests/postman
 | Workflow | Pre-Ops and Credit run eligibility; Sanction and Disbursement persist fee decisions | Each policy decision stores input, output and policy/product versions in `product_policy_decisions` |
 
 The shared maker-checker utility is used for role/permission/access and disbursement changes. Existing versioned product, charge, and policy master routes continue to enforce maker/checker separation in their owner flows. Disbursement now waits for an independent checker before moving the application to QC.
+
+## Admin dashboard masters
+
+The React dashboard reuses the Organization Masters, Product/Charge/Document
+Masters, Policy Master and Audit/Approvals screens inside a shared role-aware
+administration shell. The shell groups links under Organisation, Products,
+Vendors & Partners, Geography, Support, Governance and Settings. The authenticated
+login response now includes role codes and the union of granted permission-matrix
+codes; the API client sends the session cookie and an `X-Request-ID`, and returns
+expired sessions to the sign-in screen.
+
+Admin master screen inventory:
+
+- Organisation: Branches, Employees, Roles & Permissions, Branch/Employee Excel
+  import, and branch lead-form SM/BM preview.
+- Products: Products, Charges, Documents and Policies; selected product details
+  show charge/document mappings and product policy overrides beside global
+  defaults.
+- Vendors & Partners: Vendors, Banks and Lenders.
+- Geography: States, Cities, Pincodes and Branch serviceability.
+- Support: Reason Codes, Notification Templates, Holiday Calendar, Weekly Offs
+  and Working Hours.
+- Governance: Pending Approvals and read-only Audit Log with CSV export.
+- Vendor and Pincode pages provide template download, dry run with row errors,
+  and explicit commit. Branch and Employee Excel import remains in Organization.
+
+The shared admin components live under `frontend/src/admin/`: `DataTable`,
+`FormDrawer`, `StatusChip`, `ConfirmDialog`, `DiffViewer` and `FileUploader`.
+Support master forms validate mobile, PAN, GST, IFSC and Pincode formats before
+the API repeats server-side validation. Changes show effective dates, status,
+soft-delete reasons and available history. Vendor bank details remain masked.
+
+Run the React app from `frontend/` with `npm ci` and `npm run dev`. Run the
+component tests with `npm test`, menu-group browser smoke checks with
+`npm run test:e2e` (Chromium required), and produce the release bundle with
+`npm run build`.

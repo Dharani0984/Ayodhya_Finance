@@ -44,13 +44,13 @@ def create_router(actor_dependency):
         require_writer(user)
         return revise_template(template_id, data, user)
 
-    @router.delete("/{template_id}")
-    def remove(template_id: int, user: int = Depends(actor_dependency)):
-        require_writer(user)
-        return delete_template(template_id, user)
-
     class Decision(BaseModel):
         remarks: str | None = Field(default=None, max_length=1000)
+
+    @router.delete("/{template_id}")
+    def remove(template_id: int, data: Decision | None = None, user: int = Depends(actor_dependency)):
+        require_writer(user)
+        return delete_template(template_id, user, reason=data.remarks if data else None)
 
     @router.post("/{template_id}/approve")
     def approve(template_id: int, data: Decision, user: int = Depends(actor_dependency)):

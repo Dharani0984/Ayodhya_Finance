@@ -1,0 +1,68 @@
+import React, {useEffect, useMemo, useState} from 'react';
+
+export function StatusChip({value, needsReview=false}) {
+  const raw = String(value || 'ACTIVE').toUpperCase();
+  const label = needsReview ? 'Needs review' : ({ACTIVE:'Active', INACTIVE:'Inactive', DRAFT:'Draft',
+    DRAFT_PENDING_APPROVAL:'Pending approval', PENDING:'Pending approval', APPROVED:'Active',
+    REJECTED:'Inactive', DELETED:'Inactive'}[raw] || raw.replaceAll('_',' '));
+  return <span className={`admin-status ${/DRAFT|PENDING/.test(raw)?'pending':/INACTIVE|REJECTED|DELETED/.test(raw)?'inactive':needsReview?'review':'active'}`}>{label}</span>;
+}
+
+function csvCell(value) {
+  const text = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return `"${text.replaceAll('"','""')}"`;
+}
+
+export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, loading=false, emptyText='No records found.', pageSize=10, search='', onSearch, filters, actions}) {
+  const [sort, setSort] = useState({key: columns[0]?.key || '', direction: 'asc'});
+  const [page, setPage] = useState(1);
+  const [visible, setVisible] = useState(columns.map(column=>column.key));
+  const [columnMenu, setColumnMenu] = useState(false);
+  const filtered = useMemo(()=>{
+    const needle=search.trim().toLowerCase();
+    let result=rows.filter(row=>!needle||columns.some(col=>String(row[col.key]??'').toLowerCase().includes(needle)));
+    if(filters?.status) result=result.filter(row=>String(row.approval_status||row.status||'ACTIVE').toUpperCase()===filters.status.toUpperCase());
+    if(sort.key) result=[...result].sort((a,b)=>{
+      const left=a[sort.key]??'', right=b[sort.key]??'';
+      const comparison=typeof left==='number'&&typeof right==='number'?left-right:String(left).localeCompare(String(right),undefined,{numeric:true,sensitivity:'base'});
+      return sort.direction==='asc'?comparison:-comparison;
+    });
+    return result;
+  },[rows,columns,search,filters?.status,sort]);
+  useEffect(()=>setPage(1),[search,filters?.status,rows.length]);
+  const maxPage=Math.max(1,Math.ceil(filtered.length/pageSize));
+  const current=filtered.slice((page-1)*pageSize,page*pageSize);
+  function exportCsv(){
+    const chosen=columns.filter(column=>visible.includes(column.key));
+    const content=[chosen.map(column=>csvCell(column.label)).join(','),...filtered.map(row=>chosen.map(column=>csvCell(row[column.key])).join(','))].join('\r\n');
+    const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));link.download='master-export.csv';link.click();URL.revokeObjectURL(link.href);
+  }
+  return <section className="admin-table-card">
+    <div className="admin-table-tools"><label className="admin-search">Search<input value={search} onChange={event=>onSearch?.(event.target.value)} placeholder="Search this master" /></label>
+      <label className="admin-filter">Status<select value={filters?.status||''} onChange={event=>filters?.onStatus?.(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="DRAFT_PENDING_APPROVAL">Pending approval</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></label>
+      <div className="admin-table-actions">{actions}<div className="admin-column-picker"><button type="button" className="secondary" aria-expanded={columnMenu} onClick={()=>setColumnMenu(value=>!value)}>Columns</button>{columnMenu&&<div className="admin-column-menu">{columns.map(column=><label key={column.key}><input type="checkbox" checked={visible.includes(column.key)} onChange={event=>setVisible(current=>event.target.checked?[...current,column.key]:current.filter(key=>key!==column.key))}/>{column.label}</label>)}</div>}</div><button type="button" className="secondary" onClick={exportCsv}>Export CSV</button></div>
+    </div>
+    {loading?<div className="admin-table-state" role="status">Loading records…</div>:!filtered.length?<div className="admin-table-state">{emptyText}</div>:<div className="admin-table-scroll"><table><thead><tr>{columns.filter(column=>visible.includes(column.key)).map(column=><th key={column.key}><button type="button" className="admin-sort" onClick={()=>setSort(current=>({key:column.key,direction:current.key===column.key&&current.direction==='asc'?'desc':'asc'}))}>{column.label}{sort.key===column.key?(sort.direction==='asc'?' ↑':' ↓'):''}</button></th>)}{(onOpen||onDelete)&&<th>Actions</th>}</tr></thead><tbody>{current.map(row=><tr key={row[rowKey]}>{columns.filter(column=>visible.includes(column.key)).map(column=><td key={column.key}>{column.render?column.render(row):row[column.key]??'—'}</td>)}{(onOpen||onDelete)&&<td className="admin-row-actions">{onOpen&&<button type="button" className="text-action" onClick={()=>onOpen(row)}>Open</button>}{onDelete&&<button type="button" className="text-action danger" onClick={()=>onDelete(row)}>Deactivate</button>}</td>}</tr>)}</tbody></table></div>}
+    <div className="admin-table-footer"><span>{filtered.length?`${(page-1)*pageSize+1}–${Math.min(page*pageSize,filtered.length)} of ${filtered.length}`:'0 records'}</span><div><button type="button" className="secondary" disabled={page<=1} onClick={()=>setPage(value=>value-1)}>Previous</button><span>Page {page} of {maxPage}</span><button type="button" className="secondary" disabled={page>=maxPage} onClick={()=>setPage(value=>value+1)}>Next</button></div></div>
+  </section>;
+}
+
+export function FormDrawer({title,open,dirty=false,onClose,children,footer}) {
+  useEffect(()=>{if(!open||!dirty)return;const before=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',before);return()=>window.removeEventListener('beforeunload',before);},[open,dirty]);
+  if(!open)return null;
+  function close(){if(dirty&&!window.confirm('Discard unsaved changes?'))return;onClose?.();}
+  return <div className="admin-drawer-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><aside className="admin-drawer" role="dialog" aria-modal="true" aria-label={title}><header><div><span className="eyebrow">MASTER RECORD</span><h2>{title}</h2></div><button type="button" aria-label="Close drawer" className="secondary" onClick={close}>Close</button></header><div className="admin-drawer-content">{children}</div>{footer&&<footer>{footer}</footer>}</aside></div>;
+}
+
+export function ConfirmDialog({open,title='Confirm change',message,reason,requiresReason=false,onReasonChange,onCancel,onConfirm,busy=false}) {
+  if(!open)return null;
+  return <div className="admin-dialog-backdrop"><section className="admin-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title"><h2 id="confirm-title">{title}</h2><p>{message}</p>{requiresReason&&<label>Reason<textarea required minLength="5" maxLength="1000" value={reason||''} onChange={event=>onReasonChange?.(event.target.value)} placeholder="Enter a clear reason"/></label>}<div className="button-row"><button type="button" className="secondary" onClick={onCancel}>Cancel</button><button type="button" className="accent" disabled={busy||(requiresReason&&(reason||'').trim().length<5)} onClick={onConfirm}>{busy?'Working…':'Confirm'}</button></div></section></div>;
+}
+
+export function DiffViewer({oldValue,newValue}) {
+  return <div className="admin-diff"><section><h3>Before</h3><pre>{JSON.stringify(oldValue??{},null,2)}</pre></section><section><h3>After</h3><pre>{JSON.stringify(newValue??{},null,2)}</pre></section></div>;
+}
+
+export function FileUploader({file,onChange,accept='.xlsx',label='Choose Excel file'}) {
+  return <label className="admin-uploader">{label}<input type="file" accept={accept} onChange={event=>onChange?.(event.target.files?.[0]||null)} />{file&&<small>{file.name} · {Math.ceil(file.size/1024)} KB</small>}</label>;
+}
