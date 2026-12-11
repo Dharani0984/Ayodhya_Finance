@@ -335,20 +335,34 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(423, "Application stage is locked after Sales Submission")
         payload = data.get("payload", data)
         code = section_code.lower()
-        if code in {"borrower", "references", "employment_income"}:
-            mobile = payload.get("mobile")
-            if mobile and not re.fullmatch(r"[6-9][0-9]{9}", str(mobile)):
-                raise HTTPException(422, "Enter a valid 10-digit mobile number")
-            for key in ("current_pincode", "permanent_pincode"):
-                if payload.get(key):
-                    lookup = get_city_by_pincode(str(payload[key]))
-                    if not lookup:
-                        raise HTTPException(422, f"{key.replace('_',' ').title()} is not serviceable")
+        product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        app_rules = (product_master.get("configuration") or {}).get("application_stage") or {}
+        section_rules = app_rules.get("sections") or {}
+        rule = section_rules.get(code)
+        if rule is None:
+            raise HTTPException(422, "This section is not configured for the approved product")
+        payload = data.get("payload", data)
+        if payload.get("mobile") and not re.fullmatch(r"[6-9][0-9]{9}", str(payload["mobile"])):
+            raise HTTPException(422, "Enter a valid 10-digit mobile number")
+        for key in rule.get("pincode_fields", []):
+            if payload.get(key):
+                lookup = get_city_by_pincode(str(payload[key]))
+                if not lookup:
+                    raise HTTPException(422, "{} is not a valid serviceable pincode".format(key))
+        completion_status = data.get("completion_status", "DRAFT")
+        if completion_status == "COMPLETE":
+            missing = [key for key in rule.get("mandatory_fields", [])
+                       if payload.get(key) is None or str(payload.get(key)).strip() == ""]
+            if not rule.get("mandatory_fields"):
+                raise HTTPException(409, "Mandatory fields are not configured for this product section")
+            if missing:
+                raise HTTPException(422, {"message": "Complete the mandatory fields before saving this tab",
+                                          "missing_fields": missing})
         existing = None
         with database("los").begin() as connection:
             existing = connection.execute(select(sections).where(sections.c.case_id == case_id,
                 sections.c.section_code == code).with_for_update()).mappings().one_or_none()
-            values = {"payload": payload, "completion_status": data.get("completion_status", "DRAFT"),
+            values = {"payload": payload, "completion_status": completion_status,
                       "updated_by": user, "updated_at": now()}
             if existing:
                 connection.execute(sections.update().where(sections.c.id == existing["id"]).values(**values))
@@ -357,7 +371,11 @@ def create_application_stage_router(actor_dependency):
             old_step = row["step"]
             step = "Application Entry" if row["application_number"] else "Lead Registration"
             state = dict(row["step_state"] or {})
-            state[step] = "Completed" if data.get("completion_status") == "COMPLETE" else "In Progress"
+            required_sections = app_rules.get("mandatory_sections") or []
+            completed_sections = {item["section_code"] for item in connection.execute(
+                select(sections.c.section_code).where(sections.c.case_id == case_id,
+                    sections.c.completion_status == "COMPLETE")).mappings()}
+            state[step] = "Completed" if required_sections and set(required_sections).issubset(completed_sections) else "In Progress"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
                 step_state=state, updated_at=now()))
         publish_change(user, "application_section", case_id, "UPDATE", row["branch_id"],
