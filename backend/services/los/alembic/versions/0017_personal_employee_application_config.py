@@ -14,6 +14,8 @@ depends_on = None
 def _application_stage_config():
     return {
         "sources": ["walk-in", "referral", "DSA", "digital", "existing customer"],
+        "psr_photo_allowed_formats": ["jpg", "jpeg", "png", "webp"],
+        "psr_photo_max_size_mb": 10,
         "mandatory_sections": ["borrower", "employment_income", "references", "communication"],
         "tabs": ["Summary", "Borrower", "Financial", "Co-applicants & Guarantors",
                  "References", "Communication", "Documents", "PSR", "Fees", "Timeline"],
