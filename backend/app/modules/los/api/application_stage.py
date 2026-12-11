@@ -36,24 +36,40 @@ def _receipt_pdf(lines):
             commands.append("0 -22 Td")
         commands.append("({}) Tj".format(escape(line)))
     commands.append("ET")
-    stream = "\n".join(commands).encode("ascii")
+    stream = "
+".join(commands).encode("ascii")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Length %d >>
+stream
+" % len(stream) + stream + b"
+endstream",
     ]
-    output = bytearray(b"%PDF-1.4\n")
+    output = bytearray(b"%PDF-1.4
+")
     offsets = [0]
     for number, body in enumerate(objects, 1):
         offsets.append(len(output))
-        output.extend(("%d 0 obj\n" % number).encode("ascii") + body + b"\nendobj\n")
+        output.extend(("%d 0 obj
+" % number).encode("ascii") + body + b"
+endobj
+")
     xref = len(output)
-    output.extend(("xref\n0 %d\n0000000000 65535 f \n" % (len(objects)+1)).encode("ascii"))
+    output.extend(("xref
+0 %d
+0000000000 65535 f 
+" % (len(objects)+1)).encode("ascii"))
     for offset in offsets[1:]:
-        output.extend(("%010d 00000 n \n" % offset).encode("ascii"))
-    output.extend(("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" %
+        output.extend(("%010d 00000 n 
+" % offset).encode("ascii"))
+    output.extend(("trailer
+<< /Size %d /Root 1 0 R >>
+startxref
+%d
+%%%%EOF" %
                    (len(objects)+1, xref)).encode("ascii"))
     return bytes(output)
 
@@ -280,6 +296,73 @@ def create_application_stage_router(actor_dependency):
                           None, "Lead", {"duplicates": matches, "policy_version": product["version"]})
         publish_change(user, "application_lead", case_id, "CREATE", branch["id"], new_value=values, request=request)
         return {"id": case_id, **values, "possible_duplicates": matches}
+
+    @router.get("/dedupe")
+    def dedupe(mobile: str, product_code: str, pan: str | None = None,
+               branch_id: int | None = None, user: int = Depends(actor_dependency)):
+        if branch_id:
+            ensure_branch(user, branch_id)
+        query = select(stages).where(stages.c.deleted_at.is_(None),
+            (stages.c.mobile == mobile) | (stages.c.pan == pan if pan else stages.c.id == -1))
+        if branch_id:
+            query = query.where(stages.c.branch_id == branch_id)
+        with database("los").connect() as connection:
+            matches = [dict(row) for row in connection.execute(query.order_by(
+                stages.c.created_at.desc()).limit(50)).mappings()]
+        active = [row for row in matches if row["product_code"] == product_code
+                  and pan and row["pan"] == pan
+                  and row["status"] not in {"Rejected", "Cancelled", "Closed"}]
+        return {"matches": matches, "active_same_product_pan": active,
+                "admin_override_required": bool(active)}
+
+    @router.put("/cases/{case_id}/sourcing")
+    def change_sourcing(case_id: int, employee_id: int, reason: str,
+                        request: Request, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if not reason.strip():
+            raise HTTPException(422, "Enter a reason to change the sourcing employee")
+        employee = employee_snapshot(user, row["branch_id"], employee_id)
+        if not employee:
+            raise HTTPException(422, "Choose an active SM or BM in the same branch")
+        old = {"employee_id": row["sourcing_employee_id"], "name": row["sourcing_employee_name_snapshot"],
+               "employee_code": row["sourcing_employee_code_snapshot"], "role": row["sourcing_employee_role_snapshot"]}
+        new = {"employee_id": employee["id"], "name": employee["full_name"],
+               "employee_code": employee["employee_code"], "role": employee["role_code"]}
+        with database("los").begin() as connection:
+            connection.execute(stages.update().where(stages.c.id == case_id).values(
+                sourcing_employee_id=employee["id"], sourcing_employee_name_snapshot=employee["full_name"],
+                sourcing_employee_code_snapshot=employee["employee_code"],
+                sourcing_employee_role_snapshot=employee["role_code"], updated_at=now()))
+            history_entry(connection, case_id, user, "SOURCING_EMPLOYEE_CHANGED", row["step"], row["step"],
+                row["status"], row["status"], {"old": old, "new": new}, reason.strip())
+        publish_change(user, "application_sourcing", case_id, "UPDATE", row["branch_id"],
+            old_value=old, new_value=new, reason=reason.strip(), request=request)
+        return {"id": case_id, "sourcing_employee": new}
+
+    @router.get("/leads/export.csv")
+    def export_leads(branch_id: int | None = None, user: int = Depends(actor_dependency)):
+        permitted = {item["id"] for item in accessible_branches(user)}
+        query = select(stages).where(stages.c.deleted_at.is_(None))
+        if branch_id:
+            if branch_id not in permitted:
+                raise HTTPException(403, "Branch access denied")
+            query = query.where(stages.c.branch_id == branch_id)
+        elif permitted:
+            query = query.where(stages.c.branch_id.in_(permitted))
+        with database("los").connect() as connection:
+            rows = connection.execute(query.order_by(stages.c.created_at.desc())).mappings().all()
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(["Lead", "Application", "Customer", "Mobile", "PAN", "Branch", "SM/BM",
+            "Employee Code", "Role", "Product", "Amount", "Tenure", "Stage", "Step", "Status", "Created"])
+        for row in rows:
+            writer.writerow([row["lead_number"], row["application_number"], row["customer_name"],
+                row["mobile"], row["pan"], row["branch_name_snapshot"], row["sourcing_employee_name_snapshot"],
+                row["sourcing_employee_code_snapshot"], row["sourcing_employee_role_snapshot"],
+                row["product_code"], row["requested_amount"], row["tenure_months"], row["stage"],
+                row["step"], row["status"], row["created_at"]])
+        return Response(content=output.getvalue(), media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=application_leads.csv"})
 
     @router.get("/leads")
     def list_leads(branch_id: int | None = None, sourcing_employee_id: int | None = None,
