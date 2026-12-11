@@ -25,6 +25,54 @@ from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 
 
+
+def _receipt_pdf(lines):
+    def escape(value):
+        return str(value).encode("ascii", "replace").decode("ascii").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    commands = ["BT", "/F1 12 Tf", "50 760 Td"]
+    for index, line in enumerate(lines):
+        if index:
+            commands.append("0 -22 Td")
+        commands.append("({}) Tj".format(escape(line)))
+    commands.append("ET")
+    stream = "
+".join(commands).encode("ascii")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>
+stream
+" % len(stream) + stream + b"
+endstream",
+    ]
+    output = bytearray(b"%PDF-1.4
+")
+    offsets = [0]
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(output))
+        output.extend(("%d 0 obj
+" % number).encode("ascii") + body + b"
+endobj
+")
+    xref = len(output)
+    output.extend(("xref
+0 %d
+0000000000 65535 f 
+" % (len(objects)+1)).encode("ascii"))
+    for offset in offsets[1:]:
+        output.extend(("%010d 00000 n 
+" % offset).encode("ascii"))
+    output.extend(("trailer
+<< /Size %d /Root 1 0 R >>
+startxref
+%d
+%%%%EOF" %
+                   (len(objects)+1, xref)).encode("ascii"))
+    return bytes(output)
+
+
 def create_application_stage_router(actor_dependency):
     router = APIRouter(prefix="/api/los/application", tags=["Application Stage"])
     stages = table("los", "application_stage_cases")
@@ -490,6 +538,99 @@ def create_application_stage_router(actor_dependency):
             collected_by=user, occurred_at=stamp.isoformat()))
         return {"id": fee_id, "receipt_number": receipt_number, "amount": str(amount),
                 "gst_amount": str(gst), "total_amount": str(total), "status": "POSTED"}
+
+
+    @router.get("/cases/{case_id}/documents/{document_id}/download")
+    def download_document(case_id: int, document_id: int, user: int = Depends(actor_dependency)):
+        get_case(case_id, user)
+        with database("los").connect() as connection:
+            item = connection.execute(select(docs).where(docs.c.id == document_id,
+                docs.c.case_id == case_id)).mappings().one_or_none()
+        if item is None:
+            raise HTTPException(404, "Document not found")
+        from app.modules.los.services.document_storage import get_private_object
+        try:
+            content, content_type = get_private_object(item["storage_key"])
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "Private document object not found") from exc
+        return Response(content=content, media_type=content_type,
+            headers={"Content-Disposition": 'inline; filename="{}"'.format(item["file_name"])})
+
+    class ReversalRequest(BaseModel):
+        reason: str = Field(min_length=3, max_length=500)
+
+    class ReversalDecision(BaseModel):
+        approved: bool
+        comment: str | None = Field(default=None, max_length=500)
+
+    @router.post("/cases/{case_id}/login-fees/{fee_id}/reversal")
+    def request_fee_reversal(case_id: int, fee_id: int, data: ReversalRequest,
+                             request: Request, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        with database("los").begin() as connection:
+            receipt = connection.execute(select(fees).where(fees.c.id == fee_id,
+                fees.c.case_id == case_id).with_for_update()).mappings().one_or_none()
+            if receipt is None:
+                raise HTTPException(404, "Receipt not found")
+            if receipt["status"] != "POSTED":
+                raise HTTPException(409, "Only a posted receipt can be submitted for reversal")
+            connection.execute(fees.update().where(fees.c.id == fee_id).values(
+                status="PENDING_REVERSAL", reversal_reason=data.reason.strip(),
+                reversal_maker_id=user))
+            history_entry(connection, case_id, user, "LOGIN_FEE_REVERSAL_REQUESTED", row["step"], row["step"],
+                row["status"], row["status"], {"receipt_number": receipt["receipt_number"]}, data.reason)
+        publish_change(user, "login_fee", fee_id, "REVERSAL_REQUEST", row["branch_id"],
+            old_value={"status": "POSTED"}, new_value={"status": "PENDING_REVERSAL"},
+            reason=data.reason, request=request)
+        return {"receipt_id": fee_id, "status": "PENDING_REVERSAL"}
+
+    @router.post("/cases/{case_id}/login-fees/{fee_id}/reversal/decision")
+    def decide_fee_reversal(case_id: int, fee_id: int, data: ReversalDecision,
+                             request: Request, user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user)
+        if not has_role(user, {"BM", "ADMIN", "SUPER_ADMIN"}, row["branch_id"]):
+            raise HTTPException(403, "A BM or Admin checker is required")
+        with database("los").begin() as connection:
+            receipt = connection.execute(select(fees).where(fees.c.id == fee_id,
+                fees.c.case_id == case_id).with_for_update()).mappings().one_or_none()
+            if receipt is None:
+                raise HTTPException(404, "Receipt not found")
+            if receipt["status"] != "PENDING_REVERSAL":
+                raise HTTPException(409, "Receipt has no pending reversal")
+            if receipt["reversal_maker_id"] == user:
+                raise HTTPException(409, "Maker and checker must be different employees")
+            status = "REVERSED" if data.approved else "REVERSAL_REJECTED"
+            connection.execute(fees.update().where(fees.c.id == fee_id).values(
+                status=status, reversal_checker_id=user))
+            history_entry(connection, case_id, user, "LOGIN_FEE_REVERSAL_DECIDED", row["step"], row["step"],
+                row["status"], row["status"], {"receipt_number": receipt["receipt_number"],
+                "status": status, "comment": data.comment})
+        publish_change(user, "login_fee", fee_id, "REVERSAL_DECISION", row["branch_id"],
+            old_value={"status": "PENDING_REVERSAL"}, new_value={"status": status},
+            reason=data.comment, request=request)
+        return {"receipt_id": fee_id, "status": status}
+
+    @router.get("/cases/{case_id}/login-fees/{fee_id}/receipt.pdf")
+    def fee_receipt_pdf(case_id: int, fee_id: int, user: int = Depends(actor_dependency)):
+        get_case(case_id, user)
+        with database("los").connect() as connection:
+            receipt = connection.execute(select(fees).where(fees.c.id == fee_id,
+                fees.c.case_id == case_id)).mappings().one_or_none()
+        if receipt is None:
+            raise HTTPException(404, "Receipt not found")
+        lines = ["Ayodhya Finance - Login Fee Receipt",
+            "Receipt: " + receipt["receipt_number"],
+            "Application: " + str(receipt["case_id"]),
+            "Amount: " + str(receipt["amount"]),
+            "GST: " + str(receipt["gst_amount"]),
+            "Total: " + str(receipt["total_amount"]),
+            "Payment mode: " + receipt["payment_mode"],
+            "Payment date: " + receipt["payment_date"].isoformat(),
+            "Collected by employee ID: " + str(receipt["collected_by"]),
+            "Status: " + receipt["status"]]
+        pdf = _receipt_pdf(lines)
+        return Response(content=pdf, media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="{}.pdf"'.format(receipt["receipt_number"])})
 
     @router.post("/cases/{case_id}/submit")
     def submit(case_id: int, request: Request, user: int = Depends(actor_dependency)):
