@@ -138,7 +138,7 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(404, "Lead or application not found")
         ensure_branch(user_id, row["branch_id"], write)
         roles = actor_role(user_id, row["branch_id"])
-        if write and "SM" in roles and row["sourcing_employee_id"] != user_id:
+        if write and "SM" in roles and not roles.intersection({"BM", "ADMIN", "SUPER_ADMIN"}) and row["sourcing_employee_id"] != user_id:
             raise HTTPException(403, "SM can edit only cases sourced by them")
         return dict(row)
 
