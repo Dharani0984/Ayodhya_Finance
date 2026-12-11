@@ -388,6 +388,7 @@ function App() {
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState('dashboard');
+  const [registerMetric,setRegisterMetric]=useState('');
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
   const [detailTab, setDetailTab] = useState('Summary');
@@ -593,9 +594,22 @@ function App() {
     (!subProductFilter||row.sub_product_code===subProductFilter)&&
     !row.legacy_application_id&&
     (!row.application_number||!canonicalNumbers.has(row.application_number))
-  ).map(row=>({...row,application_number:row.application_number||row.lead_number,sub_stage:row.step}));
+  ).map(row=>({...row,is_application_stage_lead:true,_registerKey:'lead-'+row.id,application_number:row.application_number||row.lead_number,sub_stage:row.step}));
   const dashboardMatchingCases=[...matchingCases,...unconvertedLeads];
-  const visible = matchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
+  const matchesRegisterMetric=row=>{
+    if(!registerMetric||registerMetric==='Logins')return true;
+    if(registerMetric==='Submitted')return row.status!=='Draft';
+    if(registerMetric==='Disbursed')return row.stage==='Disbursal'||row.status==='Disbursed';
+    if(registerMetric==='Sanctioned')return row.stage==='Sanction'&&row.status==='Approved';
+    if(registerMetric==='Pre-Sanction / Post-Ops')return row.stage==='Pre-Sanction'||row.stage==='Post-Ops';
+    if(registerMetric==='Pre-Sanction Credit')return row.stage==='Pre-Sanction';
+    if(registerMetric==='Credit Approved')return row.stage==='Credit'&&row.status==='Approved';
+    if(registerMetric==='Rejected')return /reject|declin/i.test(String(row.status||''));
+    if(['Bureau Cleared','RTD','Insurance (Current Month)'].includes(registerMetric))return false;
+    return row.stage===registerMetric;
+  };
+  const visible = dashboardMatchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
+    matchesRegisterMetric(row) &&
     (!subStageFilter || row.sub_stage === subStageFilter) &&
     [row.application_number, row.customer_name, row.product_code, row.stage, row.sub_stage].some(value => String(value||'').toLowerCase().includes(search.trim().toLowerCase())));
   const dashboardRows = dashboardMatchingCases.filter(row => inPeriod(row, period));
@@ -618,6 +632,10 @@ function App() {
     [{label:'Pre-Ops'},{label:'Credit'},{label:'Sanctioned'},{label:'RTD'},{label:'Pre-Sanction / Post-Ops'}],
     [{label:'Pre-Sanction Credit'},{label:'Credit Approved'},{label:'QC'},{label:'Rejected'},{label:'Insurance (Current Month)'}],
   ];
+  const openDashboardMetric=(label,choice)=>{
+    const target=stages.find(name=>name===label)||(['Pre-Sanction Credit'].includes(label)?'Pre-Sanction':'');
+    setPeriod(choice);setStage(target);setSubStageFilter('');setRegisterMetric(label);setSearch('');setPage('register');
+  };
   const lastUpdated = row => row.created_at ? new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z')).toLocaleDateString('en-IN') : '—';
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
   const alert = error && <p className="alert" role="alert">{error}</p>;
@@ -638,7 +656,7 @@ function App() {
     ...adminNavGroups.filter(group=>group.title==='Workspace'),
     ...(settingsGroups.length?[{title:'Administration',items:[['Settings','settings_hub','settings.read',true,'settings_hub']]}]:[])
   ];
-  const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setPeriod('All dates');setSearch('');};
+  const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setRegisterMetric('');setPeriod('All dates');setSearch('');};
 
   async function signOut() {
     try {
@@ -925,15 +943,16 @@ function App() {
             <div className="dashboard-filters">
               <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
               <label>Branch<select aria-label="Branch" value={branch} onChange={event=>setBranch(Number(event.target.value))}>{session?.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
-              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All Products</option>{[...new Set(cases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(cases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All Products</option>{[...new Set(dashboardMatchingCases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(dashboardMatchingCases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <button className="accent" type="button" onClick={()=>setSearch('')}>Go</button>
             </div>
           </section>
           <section className="dashboard-stat-grid" aria-label="Application status metrics">
-            {dashboardGroups.map((group,index)=><div className={'dashboard-stat-row row-'+group.length} key={index}>{group.map((card,cardIndex)=><button className="dashboard-stat" key={card.label} onClick={()=>{const target=stages.find(name=>card.label.includes(name));setStage(target||'');setSubStageFilter('');setPage('register');}}>
-              <span className="dashboard-stat-icon" aria-hidden="true">{['◉','◌','▣','₹','⌂','▤','✓','↗','⌕','▧','♧','◷','×','◉'][index===0?cardIndex:index===1?4+cardIndex:9+cardIndex]}</span><span className="dashboard-stat-title">{card.label}</span><small>Today <strong>{dashboardMetric(card.label,'Today')}</strong></small><small>Current Month <strong>{dashboardMetric(card.label,'This month')}</strong></small><small>Last Month <strong>{dashboardMetric(card.label,'Last month')}</strong></small>
-            </button>)}</div>)}
+            {dashboardGroups.map((group,index)=><div className={'dashboard-stat-row row-'+group.length} key={index}>{group.map((card,cardIndex)=><article className="dashboard-stat" key={card.label}>
+              <span className="dashboard-stat-icon" aria-hidden="true">{['◉','◌','▣','₹','⌂','▤','✓','↗','⌕','▧','♧','◷','×','◉'][index===0?cardIndex:index===1?4+cardIndex:9+cardIndex]}</span><span className="dashboard-stat-title">{card.label}</span>
+              {['Today','This month','Last month'].map(choice=><button type="button" className="dashboard-stat-count" key={choice} onClick={()=>openDashboardMetric(card.label,choice)}><span>{choice==='This month'?'Current Month':choice==='Last month'?'Last Month':'Today'}</span><strong>{dashboardMetric(card.label,choice)}</strong></button>)}
+            </article>)}</div>)}
           </section>
           <section className="dashboard-chart-grid" aria-label="Portfolio analytics">
             <article className="dashboard-widget"><h2>♧&nbsp; Current Performance</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="bar-chart">{stages.slice(0,5).map((label,index)=><div key={label}><span style={{height:(stageCount(label)?Math.max(8,stageCount(label)*24):4)+'px'}}/><small>{label}</small></div>)}</div></article>
@@ -964,10 +983,10 @@ function App() {
           <button className="accent" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</button>
         </form>}
         {page === 'register' && <section id="register" className="panel register">
-          <div className="register-head"><div><h2>{stage ? stage + ' applications' : 'Application register'}</h2><small>{period} · {visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
-          <nav className="register-stage-filters" aria-label="Filter by stage"><button className={!stage?'selected':''} onClick={()=>{setStage('');setSubStageFilter('');}}>All <small>{matchingCases.filter(row=>inPeriod(row,period)).length}</small></button>{stages.map(name=><button key={name} className={stage===name?'selected':''} onClick={()=>{setStage(name);setSubStageFilter('');}}>{name}<small>{matchingCases.filter(row=>inPeriod(row,period)&&row.stage===name).length}</small></button>)}</nav>
-          {stage && <nav className="register-substage-filters" aria-label={`${stage} sub-stage filter`}>{(stageSubstages[stage]||[]).map(name=><button key={name} className={subStageFilter===name?'selected':''} onClick={()=>setSubStageFilter(subStageFilter===name?'':name)}>{name}<small>{matchingCases.filter(row=>inPeriod(row,period)&&row.stage===stage&&row.sub_stage.toLowerCase()===name.toLowerCase()).length}</small></button>)}</nav>}
-          <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Customer</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Requested amount</th><th>Created</th><th>Status</th></tr></thead><tbody>{visible.map(row => <tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a></td><td>{row.customer_name||'—'}</td><td>{row.product_code}{row.sub_product_code?' / '+row.sub_product_code:''}</td><td><span className="status-pill">{row.stage}</span></td><td><strong className="substage-cell">{row.sub_stage}</strong></td><td>{money.format(row.requested_amount)}</td><td>{lastUpdated(row)}</td><td>{row.status}</td></tr>)}</tbody></table></div>
+          <div className="register-head"><div><h2>{registerMetric ? registerMetric + ' applications' : stage ? stage + ' applications' : 'Application register'}</h2><small>{period} · {visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
+          <nav className="register-stage-filters" aria-label="Filter by stage"><button className={!stage?'selected':''} onClick={()=>{setStage('');setRegisterMetric('');setSubStageFilter('');}}>All <small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)).length}</small></button>{stages.map(name=><button key={name} className={stage===name?'selected':''} onClick={()=>{setStage(name);setRegisterMetric('');setSubStageFilter('');}}>{name}<small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)&&row.stage===name).length}</small></button>)}</nav>
+          {stage && <nav className="register-substage-filters" aria-label={`${stage} sub-stage filter`}>{(stageSubstages[stage]||[]).map(name=><button key={name} className={subStageFilter===name?'selected':''} onClick={()=>setSubStageFilter(subStageFilter===name?'':name)}>{name}<small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)&&row.stage===stage&&String(row.sub_stage||'').toLowerCase()===name.toLowerCase()).length}</small></button>)}</nav>}
+          <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Customer</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Requested amount</th><th>Created</th><th>Status</th></tr></thead><tbody>{visible.map(row => <tr key={row._registerKey||'application-'+row.id}><td>{row.is_application_stage_lead?<span title="Application-stage lead">{row.application_number}</span>:<a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">↗</span></a>}</td><td>{row.customer_name||'—'}</td><td>{row.product_code}{row.sub_product_code?' / '+row.sub_product_code:''}</td><td><span className="status-pill">{row.stage}</span></td><td><strong className="substage-cell">{row.sub_stage}</strong></td><td>{money.format(row.requested_amount)}</td><td>{lastUpdated(row)}</td><td>{row.status}</td></tr>)}</tbody></table></div>
           {!visible.length && <p className="empty">{search ? 'No matching applications.' : 'No applications in this queue.'}</p>}
         </section>}
       </>}
