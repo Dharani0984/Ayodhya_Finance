@@ -914,7 +914,9 @@ def create_application_stage_router(actor_dependency):
                                if step.get("label") == row["step"]), None)
             roles = actor_role(user, row["branch_id"])
             owner = configured.get("owner_role") if configured else None
-            if not roles.intersection({"ADMIN", "SUPER_ADMIN"}) and owner not in roles:
+            owner_roles = ({part.strip().upper() for part in re.split(r"[,/|+]", owner)}
+                           if isinstance(owner, str) else {str(part).upper() for part in (owner or [])})
+            if not roles.intersection({"ADMIN", "SUPER_ADMIN"}) and not roles.intersection(owner_roles):
                 continue
             items.append(dict(row) | {"age_hours": round((now()-row["created_at"]).total_seconds()/3600, 1),
                                       "owner_role": owner})
