@@ -26,6 +26,17 @@ def get_bank_by_ifsc(ifsc: str):
     return dict(row) if row else None
 
 
+def list_reason_codes(reason_type: str, stage: str | None = None):
+    reasons = table("masters", "reason_codes")
+    query = select(reasons).where(reasons.c.reason_type == reason_type.upper(),
+        reasons.c.deleted_at.is_(None), reasons.c.status == "ACTIVE")
+    if stage is not None:
+        query = query.where(reasons.c.stage == stage)
+    with database("masters").connect() as connection:
+        rows = connection.execute(query.order_by(reasons.c.code)).mappings().all()
+    return [dict(row) for row in rows]
+
+
 def get_reason_code(code: str, reason_type: str, stage: str | None = None):
     reasons = table("masters", "reason_codes")
     query = select(reasons).where(reasons.c.code == code, reasons.c.reason_type == reason_type.upper(),
@@ -63,4 +74,4 @@ def create_router(actor_dependency):
 
 
 __all__ = ["add_working_hours", "create_router", "get_bank_by_ifsc", "get_city_by_pincode",
-           "get_lender", "get_reason_code", "get_vendor", "is_working_day"]
+           "get_lender", "get_reason_code", "get_vendor", "is_working_day", "list_reason_codes"]
