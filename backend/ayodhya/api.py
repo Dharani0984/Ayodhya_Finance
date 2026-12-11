@@ -135,6 +135,7 @@ WORKFLOW_MENU_CATALOG = [
 
 class WorkflowMasterUpdate(BaseModel):
     configuration: dict[str, object]
+    change_reason: str = Field(default="Workflow configuration update", min_length=5, max_length=500)
 
 
 def validate_workflow_master(configuration):
@@ -290,43 +291,88 @@ def custom_application_field(record, section_code):
 @app.get("/api/workflow-master")
 def get_workflow_master(user: Actor):
     master = table("los", "workflow_master")
+    versions = table("los", "workflow_master_versions")
+    roles = {item["code"] for item in identify(user)}
     with database("los").connect() as connection:
         row = connection.execute(select(master).where(master.c.id == 1)).mappings().one_or_none()
+        pending = connection.execute(select(versions).where(versions.c.status == "PENDING_APPROVAL")
+            .order_by(versions.c.revision.desc())).mappings().all()
     if row is None:
         raise HTTPException(503, "Workflow master has not been initialized; apply LOS database migrations")
     custom_catalog = [{"code": item["code"], "label": item["label"], "screen_key": "Custom", "custom": True}
                       for item in (row["configuration"].get("custom_menus", []) or [])]
-    return {"configuration": row["configuration"], "menu_catalog": WORKFLOW_MENU_CATALOG + custom_catalog, "revision": row["revision"],
-            "can_edit": any(item["code"] == "SUPER_ADMIN" for item in identify(user))}
+    return {"configuration": row["configuration"], "menu_catalog": WORKFLOW_MENU_CATALOG + custom_catalog,
+            "revision": row["revision"], "can_edit": "SUPER_ADMIN" in roles,
+            "can_approve": "SUPER_ADMIN" in roles, "pending_versions": [dict(item) for item in pending]}
 
 
 @app.put("/api/workflow-master")
 def save_workflow_master(data: WorkflowMasterUpdate, user: Actor):
     require_super_admin(user)
     validate_workflow_master(data.configuration)
-    master = table("los", "workflow_master")
+    master, versions = table("los", "workflow_master"), table("los", "workflow_master_versions")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("los").begin() as connection:
         row = connection.execute(select(master).where(master.c.id == 1)).mappings().one_or_none()
         if row is None:
             raise HTTPException(503, "Workflow master has not been initialized; apply LOS database migrations")
         summary = table("los", "los_summary")
         live_cases = connection.execute(select(summary.c.stage, summary.c.sub_stage).distinct()).all()
-        requested_stages = {stage["code"]: stage for stage in data.configuration["stages"]}
-        stranded = sorted({
-            f"{stage}: {substage}" for stage, substage in live_cases
-            if stage in requested_stages and substage not in requested_stages[stage]["sub_stages"]
-        })
+        requested = {stage["code"]: stage for stage in data.configuration["stages"]}
+        stranded = sorted(f"{stage}: {substage}" for stage, substage in live_cases
+            if stage in requested and substage not in requested[stage]["sub_stages"])
         if stranded:
             raise HTTPException(409, "Keep sub-stages currently used by applications, or move those applications first: "
                                 + ", ".join(stranded[:8]))
-        revision = row["revision"] + 1
-        connection.execute(master.update().where(master.c.id == 1).values(
-            configuration=data.configuration, revision=revision, updated_by=user,
-            updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        revision = (connection.scalar(select(func.max(versions.c.revision))) or row["revision"]) + 1
+        result = connection.execute(versions.insert().values(
+            revision=revision, configuration=data.configuration, status="PENDING_APPROVAL",
+            maker_id=user, checker_id=None, change_reason=data.change_reason,
+            created_at=now, approved_at=None,
         ))
-    custom_catalog = [{"code": item["code"], "label": item["label"], "screen_key": "Custom", "custom": True}
-                      for item in (data.configuration.get("custom_menus", []) or [])]
-    return {"configuration": data.configuration, "menu_catalog": WORKFLOW_MENU_CATALOG + custom_catalog, "revision": revision}
+        pending_id = result.inserted_primary_key[0]
+    return {"configuration": row["configuration"], "menu_catalog": WORKFLOW_MENU_CATALOG,
+            "revision": row["revision"], "pending": {"id": pending_id, "revision": revision,
+            "status": "PENDING_APPROVAL"}}
+
+
+@app.post("/api/workflow-master/versions/{version_id}/approve")
+def approve_workflow_master(version_id: int, data: ReviewInput, user: Actor):
+    require_super_admin(user)
+    master, versions = table("los", "workflow_master"), table("los", "workflow_master_versions")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with database("los").begin() as connection:
+        pending = connection.execute(select(versions).where(versions.c.id == version_id)).mappings().one_or_none()
+        if pending is None or pending["status"] != "PENDING_APPROVAL":
+            raise HTTPException(404, "Pending workflow version not found")
+        if pending["maker_id"] == user:
+            raise HTTPException(409, "Workflow maker and checker must be different employees")
+        validate_workflow_master(pending["configuration"])
+        connection.execute(master.update().where(master.c.id == 1).values(
+            configuration=pending["configuration"], revision=pending["revision"],
+            updated_by=user, updated_at=now,
+        ))
+        connection.execute(versions.update().where(versions.c.id == version_id).values(
+            status="APPROVED", checker_id=user, approved_at=now,
+            change_reason=data.remarks or pending["change_reason"],
+        ))
+    return {"id": version_id, "revision": pending["revision"], "status": "APPROVED"}
+
+
+@app.post("/api/workflow-master/versions/{version_id}/reject")
+def reject_workflow_master(version_id: int, data: ReviewInput, user: Actor):
+    require_super_admin(user)
+    versions = table("los", "workflow_master_versions")
+    with database("los").begin() as connection:
+        pending = connection.execute(select(versions).where(versions.c.id == version_id)).mappings().one_or_none()
+        if pending is None or pending["status"] != "PENDING_APPROVAL":
+            raise HTTPException(404, "Pending workflow version not found")
+        if pending["maker_id"] == user:
+            raise HTTPException(409, "Workflow maker and checker must be different employees")
+        connection.execute(versions.update().where(versions.c.id == version_id).values(
+            status="REJECTED", checker_id=user, change_reason=data.remarks,
+        ))
+    return {"id": version_id, "revision": pending["revision"], "status": "REJECTED"}
 
 
 class ProductVersionInput(BaseModel):
