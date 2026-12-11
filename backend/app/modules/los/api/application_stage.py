@@ -504,6 +504,10 @@ def create_application_stage_router(actor_dependency):
         if completion_status == "COMPLETE":
             missing = [key for key in rule.get("mandatory_fields", [])
                        if payload.get(key) is None or str(payload.get(key)).strip() == ""]
+            for key in rule.get("must_be_true_fields", []):
+                value = payload.get(key)
+                if value not in (True, 1, "1") and str(value).lower() != "true":
+                    missing.append(key)
             if not rule.get("mandatory_fields"):
                 raise HTTPException(409, "Mandatory fields are not configured for this product section")
             if missing:
