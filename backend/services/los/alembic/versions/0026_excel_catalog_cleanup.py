@@ -10,7 +10,7 @@ from alembic import op
 
 
 revision = "0026_excel_catalog_cleanup"
-down_revision = "0025_product_value_seed"
+down_revision = "0025_product_seed"
 branch_labels = None
 depends_on = None
 
