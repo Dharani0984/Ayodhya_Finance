@@ -25,7 +25,21 @@ def build_product_configs(configuration):
                 stage["entry_substage"] = stage["sub_stages"][0] if stage["sub_stages"] else None
             configured_stages.append(stage)
         products[code] = {**product, "stages": configured_stages}
-    return {**configuration, "products": products}
+    return {**configuration, "products": products,
+        "back_loops": {
+            "credit_query": {"from_stage": "Credit", "to_stage": "Application", "to_step": "Sales Submission"},
+            "adverse_legal_or_valuation": {"from_stage": "Pre-Sanction", "to_stage": "Credit", "to_step": "Credit Appraisal"},
+            "qc_fail": {"from_stage": "QC", "to_stage": "Post-Ops", "to_step": "FAILED_POST_OPS_STEP"},
+            "disbursement_approval_reject": {"from_stage": "Disbursal", "to_stage": "Disbursal", "to_step": "Disbursement Request"},
+        },
+        "lock_rules": {"after_step": "Sales Submission", "stage": "Application", "reopen_only_when_query_open": True},
+        "maker_checker_rules": {
+            "Deviation Review": {"maker_must_differ_from_checker": True},
+            "Sanction Decision": {"maker_must_differ_from_checker": True},
+            "Disbursement Approval": {"maker_must_differ_from_checker": True},
+        },
+        "sequential_steps": True,
+    }
 
 def upgrade():
     bind = op.get_bind()
