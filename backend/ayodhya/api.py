@@ -1229,9 +1229,15 @@ def submit_case(branch: int, number: str, user: Actor):
 
 def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status, remarks, write_extra=None):
     summary, history = (table("los", name) for name in ("los_summary", "stage_history"))
+    workflow_master = table("los", "workflow_master")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     entered = record["stage_entered_at"]
     with database("los").begin() as connection:
+        config_row = connection.execute(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)).one_or_none()
+        configured_edges = (config_row[0] or {}).get("allowed_stage_transitions", []) if config_row else []
+        allowed_edges = {(edge.get("from"), edge.get("to")) for edge in configured_edges if isinstance(edge, dict)}
+        if (from_stage, to_stage) not in allowed_edges:
+            raise HTTPException(409, f"Workflow transition {from_stage} → {to_stage} is not configured")
         if write_extra is not None:
             write_extra(connection)
         result = connection.execute(summary.update().where(
