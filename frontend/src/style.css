@@ -447,3 +447,21 @@ button,input,select{border-radius:6px}
 .policy-form-actions .accent{min-height:36px;padding:0 16px}
 @media(max-width:1050px){.policy-form-fields{grid-template-columns:repeat(2,minmax(210px,360px))}}
 @media(max-width:680px){.policy-scope-filter{align-items:stretch;flex-direction:column;gap:8px}.policy-scope-filter label{width:100%}.policy-form-fields{grid-template-columns:minmax(0,1fr)}.policy-form-fields .policy-json-field,.policy-form-fields .policy-reason-field{grid-column:auto}.branch-layout.admin-sidebar-collapsed:has(.admin-sidebar){grid-template-columns:64px minmax(0,1fr)}}
+
+
+/* Redesigned LOS case workflow rows */
+.workflow-step-row{display:flex;align-items:center;gap:5px;overflow-x:auto;margin:0 0 8px;padding:6px 8px;background:#fff;border:1px solid #e5eaf0;border-radius:8px;box-shadow:var(--elevation)}
+.workflow-step-chip{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 9px;border:1px solid #e4e9f1;border-radius:6px;background:#fff;color:#53627a;font-size:10px;font-weight:650;white-space:nowrap}
+.workflow-step-chip:hover{background:#f4f7ff;border-color:#aebff3}
+.workflow-step-chip[aria-current=step]{border-color:#315fe8;background:#315fe8;color:#fff}
+.step-status-icon{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:800}
+.workflow-step-chip.completed .step-status-icon{background:#e6f5ed;color:#188452}
+.workflow-step-chip.pending .step-status-icon{background:#eff2f7;color:#738098}
+.workflow-step-chip.query-raised .step-status-icon,.workflow-step-chip.rework .step-status-icon{background:#fff1e5;color:#b84d17}
+.workflow-step-chip[aria-current=step] .step-status-icon{background:#ffffff24;color:#fff}
+.workflow-step:disabled{cursor:not-allowed;opacity:.8}
+.workflow-tab-placeholder{min-height:100px;padding:18px}
+.workflow-tab-placeholder h2{margin:4px 0 6px}
+.document-filter{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}
+.document-filter select{padding:5px 8px;font-size:11px}
+@media(max-width:760px){.workflow-step-row{padding:5px}.application-meta-bar{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:8px}.application-meta-bar>div:nth-child(2n){border:0}.application-meta-bar>div{padding:0 8px}}
