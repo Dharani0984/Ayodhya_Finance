@@ -318,8 +318,9 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
     @router.get("/employees")
     def list_employees(user: int = Depends(actor_dependency), branch_id: int | None = None):
         require_permission(user, "org.employee.read")
-        users, assignments, roles, branches, manager = (table("identity", name) for name in
-            ("users", "user_branch_roles", "roles", "branches", "users"))
+        users, assignments, roles, branches = (table("identity", name) for name in
+            ("users", "user_branch_roles", "roles", "branches"))
+        manager = users.alias("reporting_manager")
         query = select(users.c.id, users.c.employee_code.label("emp_code"), users.c.full_name.label("name"),
             users.c.mobile, users.c.email, users.c.status, users.c.joining_date, users.c.exit_date,
             manager.c.employee_code.label("reporting_to"), roles.c.code.label("role"), roles.c.display_name.label("role_name"),
