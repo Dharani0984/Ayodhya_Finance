@@ -36,9 +36,7 @@ def create_application_stage_router(actor_dependency):
         return datetime.now(timezone.utc).replace(tzinfo=None)
 
     def actor_role(user_id, branch_id):
-        roles = {row["code"] for row in __import__(
-            "app.modules.identity_org.public", fromlist=["identify"]
-        ).identify(user_id, branch_id)}
+        roles = {row["code"] for row in identify(user_id, branch_id)}
         return roles
 
     def ensure_branch(user_id, branch_id, write=False):
@@ -312,9 +310,10 @@ def create_application_stage_router(actor_dependency):
         return {"case_id": case_id, "section_code": code, "completion_status": values["completion_status"]}
 
     @router.post("/cases/{case_id}/documents", status_code=201)
-    async def upload_document(case_id: int, document_code: str = Form(...),
-        password_protected: bool = Form(False), received_physically: bool = Form(False),
-        file: UploadFile = File(...), request: Request = None, user: int = Depends(actor_dependency)):
+    async def upload_document(case_id: int, file: UploadFile = File(...),
+        document_code: str = Form(...), password_protected: bool = Form(False),
+        received_physically: bool = Form(False), request: Request = None,
+        user: int = Depends(actor_dependency)):
         row = get_case(case_id, user, write=True)
         if row["sales_locked"]:
             raise HTTPException(423, "Application stage is locked after Sales Submission")
