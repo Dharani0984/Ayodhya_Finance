@@ -369,6 +369,7 @@ function App() {
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>localStorage.getItem('ayodhya-admin-sidebar-collapsed')==='true');
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
   const [cases, setCases] = useState([]);
+  const [applicationLeads,setApplicationLeads]=useState([]);
   const [options, setOptions] = useState(null);
   const [detail, setDetail] = useState(null);
   const [history, setHistory] = useState([]);
@@ -419,13 +420,23 @@ function App() {
         setDocuments(files);
         setQueries(openQueries);
       }
-      else setCases(await request(base + '/cases'));
+      else {
+        const canonicalCases=await request(base + '/cases');
+        const leads=[];
+        let currentPage=1,total=0;
+        do {
+          const result=await request(`/los/application/leads?branch_id=${branch}&page=${currentPage}&page_size=100`);
+          leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
+        } while(leads.length<total);
+        setCases(canonicalCases);
+        setApplicationLeads(leads);
+      }
     } catch (failure) {setError(failure.message);}
   }
   useEffect(() => {
-    setStage(''); setSearch(''); setOptions(null); setCases([]); setDetail(null); setError('');
+    setStage(''); setSearch(''); setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');
     load();
-  }, [session, branch]);
+  }, [session, branch, page]);
   useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
   useEffect(() => {
     if(!session)return;
@@ -576,13 +587,21 @@ function App() {
     activeSubstage?.toLowerCase() === detail.sub_stage?.toLowerCase());
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
+  const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
+  const unconvertedLeads=applicationLeads.filter(row=>
+    (!productFilter||row.product_code===productFilter)&&
+    (!subProductFilter||row.sub_product_code===subProductFilter)&&
+    !row.legacy_application_id&&
+    (!row.application_number||!canonicalNumbers.has(row.application_number))
+  ).map(row=>({...row,application_number:row.application_number||row.lead_number,sub_stage:row.step}));
+  const dashboardMatchingCases=[...matchingCases,...unconvertedLeads];
   const visible = matchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
     (!subStageFilter || row.sub_stage === subStageFilter) &&
     [row.application_number, row.customer_name, row.product_code, row.stage, row.sub_stage].some(value => String(value||'').toLowerCase().includes(search.trim().toLowerCase())));
-  const dashboardRows = matchingCases.filter(row => inPeriod(row, period));
+  const dashboardRows = dashboardMatchingCases.filter(row => inPeriod(row, period));
   const stageCount = name => dashboardRows.filter(row => row.stage === name).length;
   const dashboardMetric = (label,choice) => {
-    const rows=matchingCases.filter(row=>inPeriod(row,choice));
+    const rows=dashboardMatchingCases.filter(row=>inPeriod(row,choice));
     if(label==='Logins') return rows.length;
     if(label==='Bureau Cleared'||label==='RTD'||label==='Insurance (Current Month)') return 0;
     if(label==='Submitted') return rows.filter(row=>row.status!=='Draft').length;
