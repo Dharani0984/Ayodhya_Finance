@@ -335,6 +335,7 @@ function WorkflowMaster({request,data,onSaved,setError}) {
 
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
+  const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>localStorage.getItem('ayodhya-admin-sidebar-collapsed')==='true');
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
   const [cases, setCases] = useState([]);
   const [options, setOptions] = useState(null);
@@ -664,8 +665,9 @@ function App() {
         </details>
       </div>
     </header>
-    <div className="branch-layout">
+    <div className={`branch-layout${sidebarCollapsed?' admin-sidebar-collapsed':''}`}>
     <aside className="branch-sidebar admin-sidebar"><nav aria-label="Main navigation">
+      <button type="button" className="sidebar-collapse-toggle" title={sidebarCollapsed?'Expand navigation':'Collapse navigation'} aria-label={sidebarCollapsed?'Expand navigation':'Collapse navigation'} aria-expanded={!sidebarCollapsed} onClick={()=>setSidebarCollapsed(value=>{localStorage.setItem('ayodhya-admin-sidebar-collapsed',String(!value));return !value;})}><svg viewBox="0 0 20 20" aria-hidden="true"><path d={sidebarCollapsed?'M7 4l6 6-6 6':'M13 4l-6 6 6 6'} /></svg></button>
       {adminNavGroups.map(group=><section className="admin-nav-group" key={group.title}><h2>{group.title}</h2>{group.items.map(([label,target,permission,fallback,screen])=>{const active=page===target&&(!screen||adminScreen===screen);return <button title={label} aria-label={label} key={`${target}-${screen||label}`} aria-current={active?'page':undefined} onClick={()=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={target==='organization'?'organization':target==='products'?'products':target==='policies'?'policies':target==='support_master'?'register':target==='audit'?'audit':target==='settings'?'workflow':target} /><span>{label}</span></button>;})}</section>)}
     </nav></aside>
     <main className="workspace">
