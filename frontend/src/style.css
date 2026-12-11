@@ -513,3 +513,33 @@ button,input,select{border-radius:6px}
 .dashboard-stat-count{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:7px;width:100%;min-width:0;padding:1px 2px;border:0;border-radius:4px;background:transparent;color:#8490a0;text-align:left;font-size:9px;font-weight:500;line-height:1.15}
 .dashboard-stat-count:hover,.dashboard-stat-count:focus-visible{background:#edf3ff;color:#315fe8}
 .dashboard-stat-count strong{color:#34445b;font-size:9px;font-weight:750}
+
+
+/* Application detail: compact navigation takes 20%, case workspace gets the rest. */
+.application-detail-layout{display:grid;grid-template-columns:minmax(220px,20%) minmax(0,1fr);gap:14px;align-items:start}
+.application-detail-menu{position:sticky;top:12px;display:grid;align-content:start;gap:8px;min-width:0;max-height:calc(100vh - 24px);overflow-y:auto;padding:10px;border:1px solid var(--line);border-radius:12px;background:#fff;box-shadow:var(--elevation)}
+.application-menu-label{padding:4px 3px 0;color:#8290a2;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.application-detail-menu .workflow-ribbon,.application-detail-menu .workflow-step-row,.application-detail-menu .application-stage-tabs{display:flex;flex-direction:column;gap:5px;min-width:0;max-width:100%;max-height:none;overflow:visible;margin:0;padding:0;border:0;background:transparent;box-shadow:none}
+.application-detail-menu .workflow-step{flex:0 0 auto;width:100%;min-height:34px;justify-content:flex-start;margin:0;padding:7px 9px;clip-path:none;border-radius:7px;font-size:11px}
+.application-detail-menu .workflow-step-number{flex:none}
+.application-detail-menu .workflow-step-chip,.application-detail-menu .application-stage-tabs button{width:100%;min-width:0;min-height:32px;justify-content:flex-start;white-space:normal;text-align:left;padding:6px 8px;border-radius:7px;font-size:11px}
+.application-detail-menu .application-stage-tabs button{border:1px solid #e7ebf2;background:#fff;color:#526176}
+.application-detail-menu .application-stage-tabs button.selected{border-color:#315fe8;background:#eef3ff;color:#244dc2;font-weight:750}
+.application-detail-content{display:grid;gap:12px;min-width:0}
+.application-detail-content>.panel{margin:0;min-width:0}
+.application-detail-content .application-stage-form .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.application-detail-content .application-stage-form .field-wide{grid-column:1/-1}
+.application-sourcing-change{padding:9px;border:1px solid #e7ebf2;border-radius:8px;background:#f9fbfe}
+.application-sourcing-change summary{cursor:pointer;color:#42536b;font-size:12px;font-weight:750}
+.application-sourcing-change .form-grid{display:grid;gap:8px;margin-top:9px}
+.application-sourcing-change .form-grid label{display:grid;gap:4px;font-size:11px}
+.application-sourcing-change input,.application-sourcing-change select{width:100%;min-width:0;min-height:34px;padding:6px 8px}
+.application-sourcing-change .accent{width:100%;min-height:36px}
+@media(max-width:850px){
+  .application-detail-layout{grid-template-columns:minmax(0,1fr)}
+  .application-detail-menu{position:static;max-height:none}
+  .application-detail-menu .workflow-ribbon,.application-detail-menu .workflow-step-row,.application-detail-menu .application-stage-tabs{flex-direction:row;overflow-x:auto;padding:3px 0}
+  .application-detail-menu .workflow-step{flex:0 0 auto;width:auto;min-width:120px}
+  .application-detail-menu .workflow-step-chip,.application-detail-menu .application-stage-tabs button{width:auto;flex:0 0 auto;white-space:nowrap}
+}
+@media(max-width:560px){.application-detail-content .application-stage-form .form-grid{grid-template-columns:1fr}}
