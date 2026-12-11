@@ -15,7 +15,7 @@ from app.modules.identity_org.public import (
     employee_snapshot, has_role, branch_access, identify,
 )
 from app.modules.product_policy.public import (
-    calculate_application_fees, check_eligibility, get_application_product,
+    calculate_application_fees, get_application_product,
     get_document_checklist, list_application_products,
 )
 from app.modules.masters.public import get_reason_code, get_city_by_pincode, add_working_hours
@@ -125,15 +125,38 @@ def create_application_stage_router(actor_dependency):
         if data.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", data.email):
             raise HTTPException(422, "Enter a valid email address")
         product = get_application_product(data.product_code, data.sub_product_code)
-        evaluation = check_eligibility({
-            "product_code": data.product_code, "sub_product_code": data.sub_product_code,
-            "requested_amount": str(data.requested_amount), "tenure_months": data.tenure_months,
-            "date_of_birth": data.date_of_birth.isoformat(), "as_of_date": date.today().isoformat(),
-        }, actor_id=user)
-        failed = [item for item in evaluation.get("rules", []) if not item.get("passed")]
-        if failed:
-            raise HTTPException(422, {"message": "Lead does not meet approved product limits or policy",
-                                      "failed_rules": failed})
+        failures = []
+        if product.get("amount_min") is not None and data.requested_amount < Decimal(str(product["amount_min"])):
+            failures.append({"rule_code": "AMOUNT_MIN", "actual": str(data.requested_amount), "threshold": str(product["amount_min"])})
+        if product.get("amount_max") is not None and data.requested_amount > Decimal(str(product["amount_max"])):
+            failures.append({"rule_code": "AMOUNT_MAX", "actual": str(data.requested_amount), "threshold": str(product["amount_max"])})
+        if product.get("tenure_min") is not None and data.tenure_months < int(product["tenure_min"]):
+            failures.append({"rule_code": "TENURE_MIN", "actual": data.tenure_months, "threshold": product["tenure_min"]})
+        if product.get("tenure_max") is not None and data.tenure_months > int(product["tenure_max"]):
+            failures.append({"rule_code": "TENURE_MAX", "actual": data.tenure_months, "threshold": product["tenure_max"]})
+        policy_values = product.get("policies", {})
+        today = date.today()
+        age = today.year - data.date_of_birth.year - ((today.month, today.day) < (data.date_of_birth.month, data.date_of_birth.day))
+        def policy_number(key):
+            value = policy_values.get(key, {})
+            return value.get("value") if isinstance(value, dict) else value
+        age_min = policy_number("age_min_at_application_years")
+        age_max = policy_number("age_max_at_application_years")
+        if age_min is not None and age < int(age_min):
+            failures.append({"rule_code": "AGE_MIN", "actual": age, "threshold": age_min})
+        if age_max is not None and age > int(age_max):
+            failures.append({"rule_code": "AGE_MAX_AT_APPLICATION", "actual": age, "threshold": age_max})
+        month_index = today.year * 12 + today.month - 1 + data.tenure_months
+        maturity_year, maturity_month = month_index // 12, month_index % 12 + 1
+        import calendar
+        maturity_date = date(maturity_year, maturity_month, min(today.day, calendar.monthrange(maturity_year, maturity_month)[1]))
+        maturity_age = maturity_date.year - data.date_of_birth.year - ((maturity_date.month, maturity_date.day) < (data.date_of_birth.month, data.date_of_birth.day))
+        maturity_max = policy_number("age_max_at_maturity_years")
+        if maturity_max is not None and maturity_age > int(maturity_max):
+            failures.append({"rule_code": "AGE_MAX_AT_MATURITY", "actual": maturity_age, "threshold": maturity_max})
+        if failures:
+            raise HTTPException(422, {"message": "Lead does not meet approved product limits or age policy",
+                                      "failed_rules": failures})
         matches = []
         with database("los").connect() as connection:
             query = select(stages.c.id, stages.c.application_number, stages.c.lead_number,
