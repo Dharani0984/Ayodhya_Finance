@@ -25,7 +25,9 @@ def put_private_object(key: str, content: bytes, content_type: str) -> str:
     target.write_bytes(content)
     return str(target)
 
-\n\ndef get_private_object(key: str) -> tuple[bytes, str]:
+
+
+def get_private_object(key: str) -> tuple[bytes, str]:
     if key.startswith("s3://"):
         import boto3
         from urllib.parse import urlparse
