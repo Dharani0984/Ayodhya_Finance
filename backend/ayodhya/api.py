@@ -1088,9 +1088,7 @@ async def upload_application_document(branch: int, number: str, user: Actor,
         valid_signature = (
             (mime_type == "application/pdf" and signature.startswith(b"%PDF-")) or
             (mime_type == "image/jpeg" and signature.startswith(b"\xff\xd8\xff")) or
-            (mime_type == "image/png" and signature.startswith(b"\x89PNG\r
-\x1a
-")) or
+            (mime_type == "image/png" and signature.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))) or
             (mime_type == "image/webp" and signature.startswith(b"RIFF") and signature[8:12] == b"WEBP")
         )
         if not valid_signature:
