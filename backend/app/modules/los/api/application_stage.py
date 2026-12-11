@@ -322,9 +322,14 @@ def create_application_stage_router(actor_dependency):
         return {"matches": matches, "active_same_product_pan": active,
                 "admin_override_required": bool(active)}
 
+    class SourcingChangeInput(BaseModel):
+        employee_id: int = Field(gt=0)
+        reason: str = Field(min_length=3, max_length=500)
+
     @router.put("/cases/{case_id}/sourcing")
-    def change_sourcing(case_id: int, employee_id: int, reason: str,
+    def change_sourcing(case_id: int, data: SourcingChangeInput,
                         request: Request, user: int = Depends(actor_dependency)):
+        employee_id, reason = data.employee_id, data.reason
         row = get_case(case_id, user, write=True)
         if not reason.strip():
             raise HTTPException(422, "Enter a reason to change the sourcing employee")
