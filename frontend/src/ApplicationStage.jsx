@@ -36,6 +36,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [selectedBranch,setSelectedBranch]=useState(branch||'');
   const [employees,setEmployees]=useState([]);
   const [leads,setLeads]=useState([]);
+  const [tasks,setTasks]=useState([]);
+  const [psrLocation,setPsrLocation]=useState({latitude:'',longitude:'',captured_at:new Date().toISOString().slice(0,16)});
   const [filters,setFilters]=useState({search:'',status:'',product_code:''});
   const [lead,setLead]=useState({branch_id:branch||'',product_code:'',sub_product_code:'STANDARD',source:''});
   const [activeCase,setActiveCase]=useState(null);
@@ -66,12 +68,16 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       setLeads(data.items||[]);
     } catch(e) {setError(e.message);}
   }
+  async function loadTasks() {
+    try {const result=await request('/los/application/tasks'+(selectedBranch?'?branch_id='+encodeURIComponent(selectedBranch):''));setTasks(result.items||[]);}
+    catch(e){setError(e.message);}
+  }
   async function loadCase(id) {
     try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);}
     catch(e){setError(e.message);}
   }
   useEffect(()=>{loadOptions(selectedBranch);},[]);
-  useEffect(()=>{loadLeads();},[selectedBranch,filters.status,filters.product_code,filters.search]);
+  useEffect(()=>{loadLeads();loadTasks();},[selectedBranch,filters.status,filters.product_code,filters.search]);
   useEffect(()=>{if(selectedBranch)loadOptions(selectedBranch);},[selectedBranch]);
   useEffect(()=>{if(branch&&String(branch)!==String(selectedBranch))setSelectedBranch(String(branch));},[branch]);
 
@@ -126,6 +132,17 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       setNotice('Document uploaded. Virus scan was queued.');event.currentTarget.reset();await loadCase(activeCase);
     } catch(e){setError(e.message);}finally{setBusy(false);}
   }
+  async function uploadPsrPhotos(event) {
+    event.preventDefault();setBusy(true);setError('');
+    const form=new FormData(event.currentTarget);
+    try {
+      const response=await fetch('/api/los/application/cases/'+activeCase+'/psr/photos',{method:'POST',credentials:'include',
+        headers:{'X-Request-ID':globalThis.crypto?.randomUUID?.()||String(Date.now())},body:form});
+      const data=await response.json().catch(()=>null);
+      if(!response.ok)throw new Error(typeof data?.detail==='string'?data.detail:JSON.stringify(data?.detail||'PSR photo upload failed'));
+      setNotice(data.items?.length+' PSR photo(s) uploaded.');event.currentTarget.reset();await loadCase(activeCase);
+    } catch(e){setError(e.message);}finally{setBusy(false);}
+  }
   async function postFee(event) {
     event.preventDefault();setBusy(true);setError('');
     const values=Object.fromEntries(new FormData(event.currentTarget));
@@ -159,6 +176,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       <label>Status<select value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}><option value="">All</option><option>Lead</option><option>Draft</option><option>Submitted</option></select></label>
       <label>Product<select value={filters.product_code} onChange={e=>setFilters({...filters,product_code:e.target.value})}><option value="">All</option>{options.products.map(p=><option key={p.id} value={p.product_code}>{p.product_code} / {p.sub_product_code}</option>)}</select></label>
     </section>
+    {!detail&&<section className="panel application-my-tasks"><div className="register-head"><div><h2>My Tasks</h2><small>{tasks.length} Application-stage cases waiting on your role</small></div></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Current step</th><th>Owner</th><th>TAT age</th><th></th></tr></thead><tbody>{tasks.map(item=><tr key={item.id}><td>{item.application_number||item.lead_number}</td><td>{item.customer_name}</td><td>{item.branch_name_snapshot}</td><td>{item.sourcing_employee_name_snapshot} · {item.sourcing_employee_role_snapshot}</td><td>{item.step}</td><td>{item.owner_role||'—'}</td><td>{item.age_hours} h</td><td><button type="button" onClick={()=>loadCase(item.id)}>Open</button></td></tr>)}{!tasks.length&&<tr><td colSpan="8">No Application-stage tasks for this branch.</td></tr>}</tbody></table></div></section>}
     {!detail&&canCreate&&<section className="panel entry application-stage-form"><div className="register-head"><div><h2>New Lead</h2><small>Branch and sourcing officer are snapshotted when the lead is registered.</small></div></div>
       <form className="form-grid" onSubmit={submitLead}>
         <label>Product<select required value={lead.product_code||''} onChange={e=>{const item=options.products.find(p=>p.product_code===e.target.value);setLead({...lead,product_code:e.target.value,sub_product_code:item?.sub_product_code||'STANDARD'});}}><option value="">Choose approved product</option>{options.products.map(p=><option key={p.id} value={p.product_code}>{p.product_name||p.product_code} / {p.sub_product_code}</option>)}</select></label>
@@ -190,8 +208,9 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       })}</nav>
       <nav className="workflow-step-row" aria-label={detail.stage+' steps'}>{(currentStage?.steps||[]).map(step=>{
         const status=detail.step_state?.[step.label]||'Pending';
+        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Login Fee':'Fees','Sales Submission':'Summary'})[step.label]||'Summary';
         return <button type="button" key={step.code||step.label} className={'workflow-step-chip '+status.toLowerCase().replaceAll(' ','-')}
-          aria-current={detail.step===step.label?'step':undefined} aria-label={step.label+': '+status}>
+          aria-current={detail.step===step.label?'step':undefined} aria-label={step.label+': '+status} onClick={()=>setTab(targetTab)}>
           <span className="step-status-icon">{status==='Completed'?'✓':status==='In Progress'?'●':status==='Rework'?'↶':'○'}</span><span>{step.label}</span>
         </button>;
       })}</nav>
@@ -210,7 +229,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         {tab==='Documents'&&<section className="panel entry application-stage-form"><h2>Documents Upload</h2><p>Approved checklist controls required documents, formats and size.</p>
           <form className="form-grid" onSubmit={uploadDocument}><label>Document<select name="document_code" required><option value="">Choose checklist document</option>{checklist.map(item=><option key={item.document_code||item.code} value={item.document_code||item.code}>{item.name||item.document_type||item.document_code||item.code}{item.mandatory?' · Mandatory':''}</option>)}</select></label><label>File<input type="file" name="file" required onChange={e=>{const file=e.target.files?.[0];setPreview(file?URL.createObjectURL(file):null);}} /></label><label>Password protected PDF<input type="checkbox" name="password_protected" value="true"/></label><label>Received physically<input type="checkbox" name="received_physically" value="true"/></label><button className="accent" disabled={busy}>Upload</button></form>{preview&&<iframe title="Selected document preview" src={preview} className="application-document-preview"/>}
           <div className="table-scroll"><table><thead><tr><th>Document</th><th>File</th><th>Status</th><th>Uploaded</th></tr></thead><tbody>{(detail.documents||[]).map(x=><tr key={x.id}><td>{x.document_code}</td><td><a href={'/api/los/application/cases/'+activeCase+'/documents/'+x.id+'/download'} target="_blank" rel="noreferrer">{x.file_name}</a></td><td>{x.review_status}</td><td>{x.uploaded_at}</td></tr>)}</tbody></table></div></section>}
-        {tab==='PSR'&&renderFields([['visit_date','Visit date','date'],['officer','Field officer','text'],['visit_notes','Field visit notes','text'],['latitude','Latitude','number'],['longitude','Longitude','number']],'psr','PSR Upload')}
+        {tab==='PSR'&&<>{renderFields([['visit_date','Visit date','date'],['officer','Field officer','text'],['visit_notes','Field visit notes','text']],'psr','PSR Upload')}<section className="panel entry application-stage-form"><h2>Visit photos</h2><p>Images are stored privately with uploader, timestamp and GPS coordinates.</p><form className="form-grid" onSubmit={uploadPsrPhotos}><label>Photos<input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required/></label><label>Captured at<input type="datetime-local" name="captured_at" required value={psrLocation.captured_at} onChange={e=>setPsrLocation({...psrLocation,captured_at:e.target.value})}/></label><label>Latitude<input type="number" name="latitude" min="-90" max="90" step="0.000001" required value={psrLocation.latitude} onChange={e=>setPsrLocation({...psrLocation,latitude:e.target.value})}/></label><label>Longitude<input type="number" name="longitude" min="-180" max="180" step="0.000001" required value={psrLocation.longitude} onChange={e=>setPsrLocation({...psrLocation,longitude:e.target.value})}/></label><button type="button" onClick={()=>navigator.geolocation?.getCurrentPosition(position=>setPsrLocation({...psrLocation,latitude:String(position.coords.latitude),longitude:String(position.coords.longitude)}),e=>setError(e.message))}>Use current location</button><button className="accent" disabled={busy}>Upload photos</button></form><div className="application-psr-gallery">{(detail.psr_photos||[]).map(photo=><figure key={photo.id}><img src={'/api/los/application/cases/'+activeCase+'/psr/photos/'+photo.id} alt={photo.file_name}/><figcaption>{photo.file_name}<br/>{photo.captured_at} · {photo.latitude}, {photo.longitude}</figcaption></figure>)}</div></section></>}
         {tab==='Fees'&&<section className="panel entry application-stage-form"><h2>Login Fee</h2><form className="form-grid" onSubmit={postFee}><label>Payment mode<select name="payment_mode"><option>CASH</option><option>UPI</option><option>CHEQUE</option><option>BANK_TRANSFER</option></select></label><label>Reference number<input name="reference_number"/></label><label>Payment date<input type="date" name="payment_date" required defaultValue={new Date().toISOString().slice(0,10)}/></label><button className="accent" disabled={busy}>Post fee from approved charge master</button></form><div className="table-scroll"><table><thead><tr><th>Receipt</th><th>Amount</th><th>GST</th><th>Total</th><th>Mode</th><th>Status</th><th>PDF</th></tr></thead><tbody>{(detail.login_fee_receipts||[]).map(x=><tr key={x.id}><td>{x.receipt_number}</td><td>{x.amount}</td><td>{x.gst_amount}</td><td>{x.total_amount}</td><td>{x.payment_mode}</td><td>{x.status}</td><td><a href={'/api/los/application/cases/'+activeCase+'/login-fees/'+x.id+'/receipt.pdf'} target="_blank" rel="noreferrer">Receipt</a></td></tr>)}</tbody></table></div></section>}
         {tab==='Timeline'&&<section className="panel entry"><h2>Timeline</h2><div className="table-scroll"><table><thead><tr><th>When</th><th>Action</th><th>Step</th><th>Status</th><th>Actor</th></tr></thead><tbody>{(detail.timeline||[]).map(x=><tr key={x.id}><td>{x.created_at}</td><td>{x.action}</td><td>{x.from_step||'—'} → {x.to_step||'—'}</td><td>{x.from_status||'—'} → {x.to_status||'—'}</td><td>{x.actor_id||'System'}</td></tr>)}</tbody></table></div></section>}
       </>}</>}
