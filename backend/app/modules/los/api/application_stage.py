@@ -158,9 +158,11 @@ def create_application_stage_router(actor_dependency):
 
     def history_entry(connection, case_id, user_id, action, old_step, new_step,
                       old_status, new_status, details=None, reason=None):
-        connection.execute(history.insert().values(case_id=case_id, at=None, max_length=2000)
-        duplicate_override_reason_code: str | None = Field(default=None, max_length=64)
-        duplicate_override_reason: str | None = Field(default=None, max_length=500)
+        connection.execute(history.insert().values(
+            case_id=case_id, actor_id=user_id, action=action, from_step=old_step,
+            to_step=new_step, from_status=old_status, to_status=new_status,
+            reason=reason, details=details or {}, created_at=now(),
+        ))
 
     @router.get("/options")
     def options(branch_id: int | None = None, user: int = Depends(actor_dependency)):
