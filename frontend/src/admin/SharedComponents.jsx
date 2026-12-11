@@ -13,8 +13,8 @@ function csvCell(value) {
   return `"${text.replaceAll('"','""')}"`;
 }
 
-export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, loading=false, emptyText='No records found.', pageSize=10, search='', onSearch, filters, actions}) {
-  const [sort, setSort] = useState({key: columns[0]?.key || '', direction: 'asc'});
+export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, loading=false, emptyText='No records found.', pageSize=10, search='', onSearch, filters, actions, initialSortKey}) {
+  const [sort, setSort] = useState({key: initialSortKey===undefined?(columns[0]?.key||''):initialSortKey, direction: 'asc'});
   const [page, setPage] = useState(1);
   const [visible, setVisible] = useState(columns.map(column=>column.key));
   const [columnMenu, setColumnMenu] = useState(false);

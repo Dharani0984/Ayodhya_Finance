@@ -226,16 +226,22 @@ def create_product_master_router(database, table, actor_dependency, identify):
                     raise HTTPException(422, "Enter at least one tenure bound or select a non-standard tenure type")
             charge_map, charges = read_table("product_charge_mappings"), read_table("charge_versions")
             document_map, documents = read_table("product_document_mappings"), read_table("document_checklist_versions")
-            charge_statuses = connection.execute(select(charges.c.status).select_from(
+            applicable_charges = connection.execute(select(charges.c.charge_code, charges.c.name, charges.c.status).select_from(
                 charge_map.join(charges, charges.c.id == charge_map.c.charge_version_id)
-            ).where(charge_map.c.product_version_id == version_id, charge_map.c.is_applicable.is_(True))).scalars().all()
-            document_statuses = connection.execute(select(documents.c.status).select_from(
+            ).where(charge_map.c.product_version_id == version_id, charge_map.c.is_applicable.is_(True))).mappings().all()
+            mapped_documents = connection.execute(select(documents.c.name, documents.c.status).select_from(
                 document_map.join(documents, documents.c.id == document_map.c.document_version_id)
-            ).where(document_map.c.product_version_id == version_id)).scalars().all()
-            if not charge_statuses or any(status != APPROVED for status in charge_statuses):
-                raise HTTPException(409, "Map at least one approved charge; every applicable charge must be approved")
-            if not document_statuses or any(status != APPROVED for status in document_statuses):
-                raise HTTPException(409, "Map at least one approved document checklist item; mapped documents must be approved")
+            ).where(document_map.c.product_version_id == version_id)).mappings().all()
+            if not applicable_charges:
+                raise HTTPException(409, "Select at least one applicable charge for this product")
+            pending_charges = [item["name"] for item in applicable_charges if item["status"] != APPROVED]
+            if pending_charges:
+                raise HTTPException(409, "Approve these selected charges first: " + ", ".join(pending_charges))
+            if not mapped_documents:
+                raise HTTPException(409, "Select the required approved document checklist for this product")
+            pending_documents = [item["name"] for item in mapped_documents if item["status"] != APPROVED]
+            if pending_documents:
+                raise HTTPException(409, "Approve these selected document checklist items first: " + ", ".join(pending_documents))
             configuration = dict(row["configuration"] or {})
             configuration["policy_limits_pending"] = False
             configuration["workflow_requirements_pending_business_approval"] = False
