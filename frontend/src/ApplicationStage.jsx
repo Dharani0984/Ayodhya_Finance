@@ -14,7 +14,7 @@ const financialFields = [
   ['designation','Designation','text'],['employment_since','Employment since','date'],
   ['net_salary','Net salary','number'],['other_income','Other income','number'],
   ['existing_emis','Existing EMIs / obligations','number'],['salary_bank_name','Salary bank','text'],
-  ['salary_account_last_four','Salary account last four digits','text'],['salary_account','Salary account','checkbox']
+  ['salary_account_last_four','Salary account last four digits','text'],['salary_account','Salary account','checkbox'],['bank_accounts_json','Other bank accounts (JSON)','textarea']
 ];
 const referenceFields = [
   ['reference_1_name','Reference 1 name','text'],['reference_1_relation','Reference 1 relation','text'],
@@ -163,7 +163,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     const saved=detail?.sections?.find(x=>x.section_code===sectionCode)?.payload||{};
     const leadDefaults={full_name:detail?.customer_name,mobile:detail?.mobile,email:detail?.email,date_of_birth:detail?.date_of_birth,pan:detail?.pan};
     return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>{title}</h2><small>Complete and save this tab to update the Application Entry step.</small></div><span className="status-pill">{detail?.sections?.find(x=>x.section_code===sectionCode)?.completion_status||'Not started'}</span></div>
-      <form className="form-grid" onSubmit={event=>saveSection(event,sectionCode)}>{fields.map(([name,label,type])=><label key={name}>{label}{type==='select'?<select name={name} defaultValue={saved[name]??leadDefaults[name]??''}>{name==='communication_language'?<><option value="">Choose</option><option>English</option><option>Telugu</option></>:<option value="">Choose</option>}</select>:<input name={name} type={type} defaultValue={saved[name]||''} onBlur={name.includes('pincode')?event=>lookupPincode(name,event.target.value):undefined} />}{name.includes('pincode')&&draft[name+'_city']&&<small>{draft[name+'_city']}, {draft[name+'_state']}</small>}</label>)}<button className="accent" disabled={busy}>Save tab</button></form>
+      <form className="form-grid" onSubmit={event=>saveSection(event,sectionCode)}>{fields.map(([name,label,type])=><label key={name}>{label}{type==='select'?<select name={name} defaultValue={saved[name]??leadDefaults[name]??''}>{name==='communication_language'?<><option value="">Choose</option><option>English</option><option>Telugu</option></>:<option value="">Choose</option>}</select>:type==='textarea'?<textarea name={name} defaultValue={saved[name]||'[]'} rows="3" placeholder='[{"bank_name":"...","account_last_four":"1234","salary_account":true}]'/>:<input name={name} type={type} defaultValue={saved[name]??leadDefaults[name]??''} onBlur={name.includes('pincode')?event=>lookupPincode(name,event.target.value):undefined} />}{name.includes('pincode')&&draft[name+'_city']&&<small>{draft[name+'_city']}, {draft[name+'_state']}</small>}</label>)}<button className="accent" disabled={busy}>Save tab</button></form>
     </section>;
   }
   const checklist=detail?.document_checklist||[];
