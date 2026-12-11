@@ -2,7 +2,6 @@ import React, {useEffect, useMemo, useState} from 'react';
 import AccordionSidebar from './AccordionSidebar';
 import {displayName, formatDate, formatIndianAmount, maskMobile} from './formatters';
 
-const appTabs = ['Summary','Borrower','Financial','Co-applicants & Guarantors','References','Communication','Documents','PSR','Fees','Timeline'];
 const borrowerFields = [
   ['full_name','Full name','text'],['mobile','Mobile number','tel'],['email','Email','email'],
   ['date_of_birth','Date of birth','date'],['pan','PAN','text'],['current_address','Current address','text'],
@@ -185,7 +184,18 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const currentStageIndex=workflowStages.findIndex(item=>item.label===detail?.stage);
   const currentStage=workflowStages[currentStageIndex];
   const configuredTabs=detail?.product_configuration?.application_stage?.tabs;
-  const visibleTabs=Array.isArray(configuredTabs)&&configuredTabs.length?configuredTabs:appTabs;
+  const visibleTabs=Array.isArray(configuredTabs)?configuredTabs:[];
+  const sectionItems=visibleTabs.flatMap((item,index)=>{
+    const name=typeof item==='string'?item:item.label;
+    if(!name)return [];
+    const code=(typeof item==='object'&&item.code)||name.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+    const children=typeof item==='object'&&Array.isArray(item.submenus)?item.submenus.filter(child=>child.active!==false):[];
+    const icon=(typeof item==='object'&&item.icon)||({Summary:'dashboard',Borrower:'employees',Financial:'fees',
+      'Co-applicants & Guarantors':'employees',References:'employees',Communication:'notifications',
+      Documents:'documents',PSR:'checklist',Fees:'charges',Timeline:'history'})[name]||'register';
+    if(children.length)return children.map(child=>({id:`application-stage-${code}-${child.code||child.label}`,label:`${name} · ${child.label}`,icon:child.icon||icon,active:tab===name&&((name==='PSR'&&psrSubTab===child.code)||(name!=='PSR'&&customSubTab===child.code)),onSelect:()=>{setTab(name);if(name==='PSR')setPsrSubTab(child.code);else setCustomSubTab(child.code);}}));
+    return [{id:`application-stage-${code}-${index}`,label:name,icon,active:tab===name,onSelect:()=>setTab(name)}];
+  });
   const stageMenuItems=workflowStages.map((stage,index)=>{
     const state=index<currentStageIndex?'completed':index===currentStageIndex?'current':'locked';
     const steps=(stage.steps||[]).slice().sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
@@ -198,9 +208,9 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   });
   useEffect(()=>{
     const id=detail?.application_number||detail?.lead_number;
-    onRibbonContext?.(detail?{title:`Leads  ›  ${id||'Application' }  ›  ${detail.step||'Application details'}`,stageChip:`${detail.stage||'Application'} · ${detail.step||'Lead Registration'}`}:{title:directDetail?'Applications  ›  Loading application':'Leads',stageChip:null});
+    onRibbonContext?.(detail?{title:`Leads  ›  ${id||'Application' }  ›  ${detail.step||'Application details'}`,stageChip:`${detail.stage||'Application'} · ${detail.step||'Lead Registration'}`,sectionItems,activeSectionId:sectionItems.find(item=>item.active)?.id||null}:{title:directDetail?'Applications  ›  Loading application':'Leads',stageChip:null,sectionItems:[],activeSectionId:null});
     return ()=>onRibbonContext?.(null);
-  },[detail?.application_number,detail?.lead_number,detail?.stage,detail?.step,directDetail,onRibbonContext]);
+  },[detail?.application_number,detail?.lead_number,detail?.stage,detail?.step,directDetail,onRibbonContext,visibleTabs,tab,psrSubTab,customSubTab]);
   return <div className={"application-stage-page"+(directDetail?" application-detail-mode":"")}>
     {error&&<p className="org-alert error" role="alert">{error}</p>}{notice&&<p className="org-alert success" role="status">{notice}</p>}
     {!directDetail&&<section className="panel application-stage-filters">
@@ -252,7 +262,6 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       {((session?.role_codes||[]).some(code=>['BM','ADMIN','SUPER_ADMIN'].includes(code))&&!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot)&&<details className="application-sourcing-change"><summary>Change sourcing officer</summary><form className="form-grid" onSubmit={saveSourcingChange}><label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={e=>setSourcingChange({...sourcingChange,employee_id:e.target.value})}><option value="">Choose officer</option>{employees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label><label>Reason<input required minLength="3" value={sourcingChange.reason} onChange={e=>setSourcingChange({...sourcingChange,reason:e.target.value})}/></label><button className="accent" disabled={busy}>Save assignment</button></form></details>}
       <AccordionSidebar items={stageMenuItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${currentStage?.code||currentStage?.label}`} activeId={`step-${currentStage?.code||currentStage?.label}-${currentStage?.steps?.find(step=>step.label===detail.step)?.code||''}`} className="case-workflow-accordion"/>
       </aside><main className="application-detail-content">
-      <nav className="application-tabs" aria-label="Application sections">{visibleTabs.map(item=>{const name=typeof item==='string'?item:item.label;return <button type="button" className={tab===name?'selected':''} key={name} aria-pressed={tab===name} onClick={()=>setTab(name)}>{name}</button>;})}</nav>
       {!detail.application_number&&!detail.legacy_application_id&&tab==='Summary'&&<section className="panel application-lead-preview"><h2>Lead details</h2><dl><div><dt>Customer</dt><dd>{detail.customer_name||'—'}</dd></div><div><dt>Mobile</dt><dd>{maskMobile(detail.mobile)}</dd></div><div><dt>PAN</dt><dd>{detail.pan||'Not provided'}</dd></div><div><dt>Email</dt><dd>{detail.email||'—'}</dd></div><div><dt>Purpose</dt><dd>{detail.loan_purpose||'—'}</dd></div><div><dt>Source</dt><dd>{detail.source||'—'}</dd></div></dl></section>}
       {!detail.application_number&&!detail.legacy_application_id&&<section className="panel application-conversion-prompt"><div><h2>This record is still a lead</h2><p>Its number starts with LD and its status is Lead. Convert it to create an application number and unlock application entry.</p></div><button className="accent" onClick={convert} disabled={busy}>{busy?'Converting…':'Convert to Application'}</button></section>}
       {detail.application_number&&<>

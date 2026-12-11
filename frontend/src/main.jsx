@@ -693,11 +693,15 @@ function App() {
   const groupItems=(...titles)=>adminNavGroups.filter(group=>titles.includes(group.title)).flatMap(group=>group.items.map(navChild));
   const workspaceApplication=(adminNavGroups.find(group=>group.title==='Workspace')?.items||[]).find(item=>!Array.isArray(item));
   const workspaceApplicationChildren=(workspaceApplication?.children||[]).map(navChild);
+  const applicationStageSections=page==='application_stage'&&Array.isArray(ribbonContext?.sectionItems)
+    ? ribbonContext.sectionItems : [];
   const globalNavItems=[
     {id:'dashboard',label:'Dashboard',icon:'dashboard',onSelect:()=>selectAdminPage('dashboard')},
     {id:'leads',label:'Leads',icon:'leads',onSelect:()=>selectAdminPage('application_stage')},
-    {id:'applications',label:'Applications',icon:'applications',children:number&&detail
-      ? [...caseSectionChildren,{id:'application-register',label:'Application register',icon:'register',onSelect:()=>{setPage('register');setDetailTab('');}}]
+    {id:'applications',label:'Applications',icon:'applications',children:applicationStageSections.length
+      ? [...applicationStageSections,{id:'application-stage-register',label:'Application register',icon:'register',onSelect:()=>selectAdminPage('register')}]
+      : number&&detail
+        ? [...caseSectionChildren,{id:'application-register',label:'Application register',icon:'register',onSelect:()=>{setPage('register');setDetailTab('');}}]
       : workspaceApplicationChildren.filter(item=>item.id!=='application_stage')},
     {id:'masters',label:'Masters',icon:'masters',children:groupItems('Organisation','Products','Vendors & Partners','Geography','Support')},
     {id:'reports',label:'Reports',icon:'reports',onSelect:()=>selectAdminPage('register')},
@@ -724,7 +728,7 @@ function App() {
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
       })};
   });
-  const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?'leads':number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
+  const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?(ribbonContext?.activeSectionId||'leads'):number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
     ['products','policies','organization','support_master'].includes(page)?'masters':page==='audit'?'governance':
     page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow'].includes(page)?'settings':null;
   const globalTitle=page==='application_stage'&&ribbonContext?.title?ribbonContext.title:number&&detail

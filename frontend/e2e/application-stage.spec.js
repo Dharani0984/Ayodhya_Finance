@@ -77,7 +77,10 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await form.getByRole('button',{name:'Save lead'}).click();
   await page.getByRole('button',{name:'Convert to Application'}).click();
 
-  await page.getByRole('button',{name:'Borrower',exact:true}).click();
+  const applicationsNav=page.getByRole('navigation',{name:'Main navigation'});
+  await expect(page.locator('.application-tabs')).toHaveCount(0);
+  await expect(applicationsNav.getByRole('button',{name:'Borrower',exact:true})).toBeVisible();
+  await applicationsNav.getByRole('button',{name:'Borrower',exact:true}).click();
   for(const [name,value] of Object.entries({current_address:'Current address',current_pincode:'500001',
     permanent_address:'Permanent address',permanent_pincode:'500001',residence_type:'OWNED',years_at_residence:'5',
     marital_status:'MARRIED',dependants:'1'}))await page.locator('[name="'+name+'"]').fill(value);
