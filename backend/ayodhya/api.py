@@ -99,18 +99,18 @@ def update_project_checklist(checklist_key: str, data: ChecklistUpdate, user: Ac
 
 
 WORKFLOW_STAGE_SUBSTAGES = {
-    "Sales": {"Lead Registration", "Application Entry", "PSR Upload", "Sales Submission"},
-    "Pre-Ops": {"KYC Verification", "Document Scrutiny", "Query Clearance"},
+    "Application": {"Lead Registration", "Application Entry", "Documents Upload", "PSR Upload", "Login Fee", "Sales Submission"},
+    "Pre-Ops": {"Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"},
     "Credit": {"Credit Allocation", "Credit Appraisal", "Deviation Review", "Credit Recommendation"},
-    "Pre-Sanction": {"Conditions Review", "Pre-Sanction Credit"},
-    "Sanction": {"Sanction Decision", "Generate Sanction Order"},
-    "Post-Ops": {"Agreement and KFS Verification", "eSign", "Pre-disbursement Clearance"},
-    "Disbursement": {"Disbursement Request", "Disbursement Approval", "Disbursement"},
-    "QC": {"Quality Check", "Completed", "Rework"},
+    "Pre-Sanction": {"Valuation", "Legal (TSR)", "Conditions Review", "Final Credit Approval"},
+    "Sanction": {"Sanction Decision", "Sanction Order + KFS", "Customer Acceptance"},
+    "Post-Ops": {"Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Security Creation", "Pre-disbursement Clearance"},
+    "QC": {"QC Checklist", "Rework", "QC Approval"},
+    "Disbursal": {"Bank Verification (penny-drop)", "Disbursement Request", "Disbursement Approval", "Payout (UTR)"},
 }
 WORKFLOW_MENU_SCREENS = {
     "Borrower", "Guarantor", "PSR", "Bureau", "Bank summary", "Deviation", "Query",
-    "Stage", "Financial", "Agreement", "Disbursement", "QC", "Rejected Docs", "TAT", "Custom",
+    "Stage", "Financial", "Agreement", "Disbursal", "QC", "Rejected Docs", "TAT", "Custom",
 }
 WORKFLOW_MENU_CATALOG = [
     {"code": "borrower", "label": "Borrower", "screen_key": "Borrower"},
@@ -126,7 +126,7 @@ WORKFLOW_MENU_CATALOG = [
     {"code": "stage", "label": "Stage", "screen_key": "Stage"},
     {"code": "financial", "label": "Financial", "screen_key": "Financial"},
     {"code": "agreement", "label": "Agreement", "screen_key": "Agreement"},
-    {"code": "disbursement", "label": "Disbursement", "screen_key": "Disbursement"},
+    {"code": "disbursement", "label": "Disbursal", "screen_key": "Disbursal"},
     {"code": "qc", "label": "QC", "screen_key": "QC"},
     {"code": "rejected_docs", "label": "Rejected Docs", "screen_key": "Rejected Docs"},
     {"code": "tat", "label": "TAT", "screen_key": "TAT"},
@@ -177,7 +177,7 @@ def validate_workflow_master(configuration):
         if not isinstance(entry_substage, str) or entry_substage not in sub_stages:
             raise HTTPException(422, f"Stage {code} entry sub-stage must be in its sub-stage list")
         outcomes = stage.get("outcome_substages", {})
-        expected_outcomes = {"Sanction": {"declined"}, "Post-Ops": {"rework"}, "QC": {"completed"}}.get(code, set())
+        expected_outcomes = set()
         if (not isinstance(outcomes, dict) or set(outcomes) != expected_outcomes
                 or any(not isinstance(value, str) or value not in sub_stages for value in outcomes.values())):
             raise HTTPException(422, f"Stage {code} needs valid configured sub-stages for its workflow outcomes")
@@ -269,7 +269,7 @@ def workflow_substage(code, outcome=None):
     stage = workflow_stage_config(code)
     if stage is None:
         raise HTTPException(503, f"Workflow stage {code} is missing from the workflow master")
-    return stage.get("outcome_substages", {}).get(outcome) if outcome else stage["entry_substage"]
+    return stage.get("outcome_substages", {}).get(outcome, stage["entry_substage"]) if outcome else stage["entry_substage"]
 
 
 def custom_application_field(record, section_code):
@@ -758,7 +758,7 @@ def create_case(branch: int, data: CaseInput, user: Actor):
                 product_fields=data.product_fields,
             ))
             connection.execute(summary.insert().values(
-                application_id=key, stage="Sales", sub_stage=workflow_substage("Sales"),
+                application_id=key, stage="Application", sub_stage=workflow_substage("Application"),
                 status="Draft", assignee_user_id=user, stage_entered_at=now,
             ))
     except Exception:
@@ -789,17 +789,17 @@ SECTION_REQUIRED_FIELDS = {
     "qc": ("identity_verified", "loan_documents_verified", "disbursement_verified", "review_remarks"),
 }
 SECTION_WORKFLOW_STATES = {
-    "borrower": {("Sales", "Draft")}, "loan_details": {("Sales", "Draft")},
-    "product_details": {("Sales", "Draft"), ("Credit", "Pending Review")},
-    "guarantor": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
-    "psr_business": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
-    "psr_residence": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
-    "psr_address": {("Sales", "Draft"), ("Pre-Ops", "Submitted")},
+    "borrower": {("Application", "Draft")}, "loan_details": {("Application", "Draft")},
+    "product_details": {("Application", "Draft"), ("Credit", "Pending Review")},
+    "guarantor": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
+    "psr_business": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
+    "psr_residence": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
+    "psr_address": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
     "bank_summary": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
     "bureau": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
     "deviation": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
     "agreement": {("Post-Ops", "Approved"), ("Post-Ops", "Rework Required")},
-    "disbursement": {("Disbursement", "Ready for Disbursement")},
+    "disbursement": {("Disbursal", "Ready for Disbursement")},
     "qc": {("QC", "Disbursed")},
 }
 
@@ -850,9 +850,9 @@ def save_application_section(branch: int, number: str, section_code: str,
     if section_code.startswith("custom_"):
         if custom_field is None:
             raise HTTPException(404, "Custom workflow section is not assigned to this stage")
-        custom_roles = {"Sales": {"SM", "BM"}, "Pre-Ops": {"PREOPS"}, "Credit": {"CREDIT"},
+        custom_roles = {"Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS"}, "Credit": {"CREDIT"},
                         "Pre-Sanction": {"PRESANCTION"}, "Sanction": {"SANCTION"},
-                        "Post-Ops": {"POSTOPS"}, "Disbursement": {"DISBURSEMENT"}, "QC": {"QC"}}
+                        "Post-Ops": {"POSTOPS"}, "Disbursal": {"DISBURSEMENT"}, "QC": {"QC"}}
         assignment = branch_access(user, branch, custom_roles[record["stage"]] | {"SUPER_ADMIN"})
         if record["status"] in {"Completed", "Declined"}:
             raise HTTPException(409, "Completed or declined applications are read-only")
@@ -996,15 +996,15 @@ async def upload_application_document(branch: int, number: str, user: Actor,
                                       sub_stage: str = Form(...),
                                       file: UploadFile = File(...)):
     record = case_detail(branch, number, user)
-    if stage not in {"Sales", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursement", "QC", "PSR", "Guarantor"}:
+    if stage not in {"Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC", "PSR", "Guarantor"}:
         raise HTTPException(422, "Unknown document stage")
     if stage in DOCUMENT_SUBSTAGES and sub_stage not in DOCUMENT_SUBSTAGES[stage]:
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
     if stage not in DOCUMENT_SUBSTAGES and sub_stage not in workflow_stage_config(stage)["sub_stages"]:
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
     require_section_role(user, branch, "psr_business" if stage == "PSR" else "guarantor" if stage == "Guarantor" else {
-        "Sales": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
-        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursement": "disbursement", "QC": "qc"
+        "Application": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
+        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"
     }.get(stage, "borrower"))
     category = category.strip().lower()
     if not re.fullmatch(r"[a-z0-9_-]{2,64}", category):
@@ -1095,7 +1095,7 @@ def review_application_document(branch: int, number: str, document_id: int,
         if doc is None:
             raise HTTPException(404, "Document not found")
         role_section = {"Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
-                        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursement": "disbursement", "QC": "qc"}.get(doc["stage"], "guarantor")
+                        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"}.get(doc["stage"], "guarantor")
         require_section_role(user, branch, role_section)
         connection.execute(documents.update().where(documents.c.id == document_id).values(
             review_status=data.review_status, reviewed_by=user,
@@ -1172,7 +1172,7 @@ def submit_case(branch: int, number: str, user: Actor):
     require_approved_product_policy(record)
     require_complete_sections(record["id"], (record.get("configuration") or {}).get("required_sections", []))
     require_no_open_queries(record["id"], "Sales submission")
-    move_case(record, user, "Sales", "Draft", "Pre-Ops", workflow_substage("Pre-Ops"), "Submitted", "")
+    move_case(record, user, "Application", "Draft", "Pre-Ops", workflow_substage("Pre-Ops"), "Submitted", "")
     return {"stage": "Pre-Ops"}
 
 
@@ -1375,12 +1375,12 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
             raise HTTPException(409, "Upload and verify the agreement, KFS and consent documents")
         if not data.confirmed:
             raise HTTPException(409, "Confirm that customer eSign or the approved manual signing evidence is verified")
-        move_case(record, user, "Post-Ops", record["status"], "Disbursement", workflow_substage("Disbursement"),
+        move_case(record, user, "Post-Ops", record["status"], "Disbursal", workflow_substage("Disbursal"),
                   "Ready for Disbursement", remarks)
-        return {"stage": "Disbursement", "status": "Ready for Disbursement"}
+        return {"stage": "Disbursal", "status": "Ready for Disbursement"}
 
     if action == "disburse":
-        if record["stage"] != "Disbursement" or record["status"] != "Ready for Disbursement":
+        if record["stage"] != "Disbursal" or record["status"] != "Ready for Disbursement":
             raise HTTPException(409, "Application is not ready for disbursement")
         if data.amount is None or not data.reference or not data.reference.strip():
             raise HTTPException(422, "Enter the disbursed amount and transaction reference")
@@ -1435,7 +1435,7 @@ def _approve_disbursement(change, checker_id, reason):
     data = change["request_data"]
     branch, number = int(data["branch_id"]), data["application_number"]
     record = case_detail(branch, number, checker_id)
-    if record["stage"] != "Disbursement" or record["status"] != "Ready for Disbursement":
+    if record["stage"] != "Disbursal" or record["status"] != "Ready for Disbursement":
         raise ValueError("Application is no longer ready for disbursement")
     sections = table("los", "application_sections")
     with database("los").connect() as connection:
@@ -1451,7 +1451,7 @@ def _approve_disbursement(change, checker_id, reason):
             connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
         else:
             connection.execute(sections.insert().values(application_id=record["id"], section_code="disbursement", **values))
-    move_case(record, checker_id, "Disbursement", "Ready for Disbursement", "QC", workflow_substage("QC"),
+    move_case(record, checker_id, "Disbursal", "Ready for Disbursement", "QC", workflow_substage("QC"),
               "Disbursed", reason or data["remarks"], write_extra=save_disbursement)
 
 
