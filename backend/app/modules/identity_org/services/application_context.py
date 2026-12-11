@@ -38,7 +38,7 @@ def branch_sourcing_employees(user_id: int, branch_id: int):
     from app.modules.identity_org.services.identity_service import branch_access
     branch_access(user_id, branch_id)
     users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
-    query = select(users.c.id, users.c.employee_code, users.c.full_name, users.c.status,
+    query = select(users.c.id, users.c.employee_code, users.c.full_name, users.c.status, users.c.mobile, users.c.email,
                    roles.c.code.label("role_code"), roles.c.display_name.label("role_name"),
                    assignments.c.branch_id).select_from(
         assignments.join(users, users.c.id == assignments.c.user_id)
