@@ -82,6 +82,9 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
     buttonRefs.current.get(next)?.focus();
   };
   const visibleFocusable = visibleItems.flatMap(item => [item.id, ...(openId === item.id && !collapsed ? item.children.map(child => child.id) : [])]);
+  const flyoutItem = collapsed ? visibleItems.find(item => item.id === flyoutId) : null;
+  const flyoutAnchor = flyoutItem ? buttonRefs.current.get(flyoutItem.id)?.getBoundingClientRect() : null;
+  const navBounds = flyoutItem ? rootRef.current?.getBoundingClientRect() : null;
   const handleKey = (event, item, isChild = false) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault(); focusAt(visibleFocusable, item.id, event.key === 'ArrowDown' ? 1 : -1);
@@ -127,9 +130,12 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
             {item.children.length > 0 && <ChevronDown className={`accordion-chevron ${expanded ? 'rotated' : ''}`} size={15} aria-hidden="true"/>}
           </button>
           {item.children.length > 0 && !collapsed && <div className="accordion-subitems" aria-hidden={!expanded} inert={!expanded}><div className="accordion-subitems-inner">{item.children.map(child => renderChild(child, item))}</div></div>}
-          {item.children.length > 0 && collapsed && expanded && <div className="accordion-flyout" role="group" aria-label={`${item.label} options`}><strong>{item.label}</strong>{item.children.map(child => renderChild(child, item, true))}</div>}
         </div>;
       })}
     </div>
+    {flyoutItem && <div className="accordion-flyout" role="group" aria-label={`${flyoutItem.label} options`}
+      style={{top:Math.max(6,(flyoutAnchor?.top||0)-(navBounds?.top||0)),left:'calc(100% + 7px)'}}>
+      <strong>{flyoutItem.label}</strong>{flyoutItem.children.map(child => renderChild(child, flyoutItem, true))}
+    </div>}
   </nav>;
 }

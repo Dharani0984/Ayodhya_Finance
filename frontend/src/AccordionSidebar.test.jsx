@@ -32,7 +32,10 @@ describe('AccordionSidebar',()=>{
   it('opens rail flyout and closes it on Escape or outside click',()=>{
     render(<AccordionSidebar items={menu} collapsed/>);
     fireEvent.click(screen.getByRole('button',{name:'First'}));
-    expect(screen.getByRole('group',{name:'First options'})).not.toBeNull();
+    const flyout=screen.getByRole('group',{name:'First options'});
+    expect(flyout).not.toBeNull();
+    expect(flyout.querySelector('svg')).not.toBeNull();
+    expect(flyout.parentElement.classList.contains('accordion-sidebar-scroll')).toBe(false);
     fireEvent.keyDown(document,{key:'Escape'});
     expect(screen.queryByRole('group',{name:'First options'})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Second'}));

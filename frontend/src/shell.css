@@ -20,3 +20,37 @@
 @media(max-width:680px){.app-ribbon{gap:8px;padding:0 8px}.app-ribbon .wordmark span{display:none}.app-ribbon .wordmark img{width:39px}.ribbon-hamburger{display:grid;flex:none}.ribbon-breadcrumb{font-size:10px}.ribbon-breadcrumb small{display:none}.app-ribbon .top-tools{gap:5px}.ribbon-search{width:32px!important;padding:7px}.ribbon-search input{display:none}.app-ribbon .branch-switch{display:none}.profile-label{display:none}.app-shell,.app-shell.admin-sidebar-collapsed{grid-template-columns:minmax(0,1fr)}.app-sidebar{position:fixed;top:56px;left:0;bottom:0;width:min(290px,84vw);height:auto;transform:translateX(-105%);transition:transform .2s ease;z-index:125;box-shadow:10px 0 26px #1b2d4515}.app-sidebar.drawer-open{transform:translateX(0)}.app-sidebar .accordion-sidebar-head{justify-content:space-between}.app-sidebar .mobile-drawer-close{display:grid;place-items:center;width:30px;height:30px;border:0;background:transparent;color:#5f6d82}.app-sidebar .accordion-sidebar.is-collapsed .accordion-main-label,.app-sidebar .accordion-sidebar.is-collapsed .accordion-chevron{display:block}.app-sidebar .accordion-sidebar.is-collapsed .accordion-main{width:100%;justify-content:flex-start}.app-sidebar .accordion-sidebar.is-collapsed .accordion-collapse-toggle span{display:inline}.drawer-backdrop{position:fixed;inset:56px 0 0;z-index:120;display:block;border:0;background:#14203366}.application-detail-layout{grid-template-columns:minmax(0,1fr)}.application-detail-menu{position:relative;top:auto;max-height:32vh}.application-detail-menu .case-workflow-accordion{max-height:32vh}.application-detail-content>.application-tabs{top:56px}.case-summary-strip{top:56px}.case-summary-item{min-width:calc(50% - 10px);flex:1}.case-summary-item.product-summary,.case-summary-item.case-stage-value{flex:1}.case-id-chip{max-width:none}.case-more-details{margin-left:auto}.application-stage-page .application-conversion-prompt{align-items:flex-start;flex-direction:column}.app-shell .workspace{padding:9px}.application-detail-content .panel{padding:10px}}
 .accordion-main:focus-visible,.accordion-child:focus-visible,.accordion-collapse-toggle:focus-visible,.case-id-chip:focus-visible,.application-detail-content>.application-tabs button:focus-visible{outline:2px solid #315fe8;outline-offset:2px}
 @media(max-width:680px){.app-sidebar .accordion-collapse-toggle{display:none}}
+
+/* Tighter rails and a compact case workflow column. */
+.application-detail-layout{grid-template-columns:minmax(190px,clamp(190px,14vw,240px)) minmax(0,1fr);gap:9px}
+.application-detail-menu .case-workflow-accordion{max-width:240px}
+.application-detail-menu .case-workflow-accordion .accordion-sidebar-scroll{padding:4px}
+.application-detail-menu .accordion-item{margin-bottom:2px}
+.application-detail-menu .accordion-main{min-height:31px;gap:7px;padding:4px 7px;font-size:11px}
+.application-detail-menu .accordion-number{width:19px;height:19px;font-size:9px}
+.application-detail-menu .accordion-chevron{width:13px;height:13px}
+.application-detail-menu .accordion-child{min-height:27px;margin:1px 0 1px 10px;padding:4px 6px;gap:6px;font-size:10px}
+.application-detail-menu .accordion-child svg{width:13px;height:13px}
+.application-detail-menu .accordion-item:nth-child(1)>.accordion-main{background:#dfc579;color:#354056}
+.application-detail-menu .accordion-item:nth-child(2)>.accordion-main{background:#9bb6dc;color:#293b57}
+.application-detail-menu .accordion-item:nth-child(3)>.accordion-main{background:#bed49d;color:#34462c}
+.application-detail-menu .accordion-item:nth-child(4)>.accordion-main{background:#dfd09b;color:#4b442e}
+.application-detail-menu .accordion-item:nth-child(5)>.accordion-main{background:#e2c48a;color:#4c3c26}
+.application-detail-menu .accordion-item:nth-child(6)>.accordion-main{background:#b2c1d3;color:#34445a}
+.application-detail-menu .accordion-item:nth-child(7)>.accordion-main{background:#a6cdbf;color:#29483e}
+.application-detail-menu .accordion-item:nth-child(8)>.accordion-main{background:#a7b8cd;color:#33445a}
+.application-detail-menu .accordion-item.active-parent:nth-child(1)>.accordion-main{background:#ad8325;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(2)>.accordion-main{background:#4f75ae;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(3)>.accordion-main{background:#789c4d;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(4)>.accordion-main{background:#a58a43;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(5)>.accordion-main{background:#ab7e35;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(6)>.accordion-main{background:#6e87a5;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(7)>.accordion-main{background:#538e7c;color:#fff}
+.application-detail-menu .accordion-item.active-parent:nth-child(8)>.accordion-main{background:#607993;color:#fff}
+.application-detail-menu .accordion-item.active-parent>.accordion-main .accordion-number{background:#ffffff26;border-color:#ffffff99;color:#fff}
+.app-shell.admin-sidebar-collapsed .app-sidebar .accordion-sidebar-scroll{padding:4px 2px!important}
+.app-shell.admin-sidebar-collapsed .app-sidebar .accordion-item{margin-bottom:1px}
+.app-shell.admin-sidebar-collapsed .app-sidebar .accordion-main{width:36px!important;height:34px!important;min-height:34px!important;margin:0 auto;padding:4px!important}
+.app-shell.admin-sidebar-collapsed .app-sidebar .accordion-number{width:22px;height:22px}
+.app-sidebar .accordion-flyout{max-height:calc(100dvh - 24px);min-width:205px}
+@media(max-width:900px){.application-detail-layout{grid-template-columns:190px minmax(0,1fr)}}
