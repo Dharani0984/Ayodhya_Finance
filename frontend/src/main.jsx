@@ -235,8 +235,17 @@ function WorkflowMaster({request,data,onSaved,setError}) {
   const [submenuDrafts,setSubmenuDrafts]=useState({});
   const [saving,setSaving]=useState(false);
   useEffect(()=>{if(data?.configuration)setDraft(data.configuration);},[data]);
-  const stages=(draft?.stages||[]).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const current=stages.find(item=>item.code===selectedStage);
+  const stages=(Array.isArray(draft?.stages)?draft.stages:[])
+    .filter(item=>item&&typeof item==='object')
+    .map((item,index)=>({
+      ...item,
+      sort_order:Number(item.sort_order)||index+1,
+      menus:Array.isArray(item.menus)?item.menus:[],
+      sub_stages:Array.isArray(item.sub_stages)?item.sub_stages:(Array.isArray(item.steps)?item.steps.map(step=>typeof step==='string'?step:step?.label).filter(Boolean):[]),
+      outcome_substages:item.outcome_substages&&typeof item.outcome_substages==='object'?item.outcome_substages:{}
+    }))
+    .sort((a,b)=>a.sort_order-b.sort_order);
+  const current=stages.find(item=>item.code===selectedStage)||stages[0];
   const catalog=[...(data?.menu_catalog||[]),...(draft?.custom_menus||[]).filter(item=>!(data?.menu_catalog||[]).some(entry=>entry.code===item.code)).map(item=>({...item,screen_key:'Custom',custom:true}))];
   const assigned=current?.menus||[];
   function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===selectedStage?next:item)}));}
@@ -296,10 +305,10 @@ function WorkflowMaster({request,data,onSaved,setError}) {
     <div className="page-heading"><div><span className="eyebrow">SUPER ADMIN · LOS WORKFLOW</span><h1>Workflow master</h1><p>Assign menus and sub-menus to every stage. These saved assignments control the application navigation.</p></div><span className="checklist-permission">Revision {data?.revision||1}</span></div>
     <form onSubmit={save}>
       <div className="panel workflow-master-stage-list" role="tablist" aria-label="Workflow stages">
-        {stages.map(item=><button type="button" role="tab" aria-selected={selectedStage===item.code} className={selectedStage===item.code?'selected':''} key={item.code} onClick={()=>setSelectedStage(item.code)}><span>{item.label}</span><small>{item.menus.filter(menu=>menu.active).length} menus</small></button>)}
+        {stages.map(item=><button type="button" role="tab" aria-selected={(current?.code||selectedStage)===item.code} className={(current?.code||selectedStage)===item.code?'selected':''} key={item.code} onClick={()=>setSelectedStage(item.code)}><span>{item.label||item.code}</span><small>{(item.menus||[]).filter(menu=>menu?.active).length} menus</small></button>)}
       </div>
       {current&&<section className="panel workflow-master-editor">
-        <div className="section-title"><div><span className="eyebrow">MAIN STAGE · {current.code}</span><h2>{current.label} menu assignment</h2></div><span className="status-pill">{current.sub_stages.length} workflow sub-stages</span></div>
+        <div className="section-title"><div><span className="eyebrow">MAIN STAGE · {current.code}</span><h2>{current.label} menu assignment</h2></div><span className="status-pill">{current.sub_stages.length} workflow steps</span></div>
         <label className="workflow-stage-label">Stage display name<input maxLength="80" value={current.label} onChange={event=>replaceStage({...current,label:event.target.value})} /></label>
         <div className="workflow-stage-steps"><strong>Workflow sub-stages</strong><label>Sub-stages · one per line<textarea rows="5" maxLength="2000" value={current.sub_stages.join('\n')} onChange={event=>replaceStage({...current,sub_stages:event.target.value.split('\n').map(value=>value.trim()).filter(Boolean)})} placeholder="KYC Verification&#10;Document Scrutiny&#10;Query Clearance" /></label><label>New application / incoming stage starts at<select value={current.entry_substage} onChange={event=>replaceStage({...current,entry_substage:event.target.value})}>{current.sub_stages.map(label=><option key={label} value={label}>{label}</option>)}</select></label>
           {Object.entries(current.outcome_substages||{}).map(([outcome,value])=><label key={outcome}>{({declined:'Declined decision',rework:'Rework destination',completed:'Completed outcome'}[outcome]||outcome)}<select value={value} onChange={event=>replaceStage({...current,outcome_substages:{...current.outcome_substages,[outcome]:event.target.value}})}>{current.sub_stages.map(label=><option key={label} value={label}>{label}</option>)}</select></label>)}
