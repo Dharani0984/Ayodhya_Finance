@@ -491,6 +491,8 @@ function App() {
   const viewedStage = inspectedStage || detail?.stage;
   const defaultCaseTabs=['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','Fees','TAT','Timeline'];
   const productWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
+  const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
+    || stageDefinitions.find(item=>item.code===viewedStage) || null;
   const entityTab=detail?.product_code==='GOLD_LOAN'?'Gold':
     ['HOUSING','LAP_MORTGAGE'].includes(detail?.product_code)?'Property':
     ['CAR_LOAN','TWO_WHEELER_LOAN','THREE_WHEELER_LOAN','COMMERCIAL_VEHICLE_LOAN'].includes(detail?.product_code)?'Vehicle':null;
