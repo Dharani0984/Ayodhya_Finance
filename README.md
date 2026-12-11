@@ -386,13 +386,15 @@ Apply the LOS migrations from the repository root:
 .\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
 ```
 
-The case detail layout displays the stage ribbon, current-stage steps and
-product-configured case tabs as three separate rows. Housing/LAP show Property,
-vehicle products show Vehicle, Gold shows Gold; other products omit the
-collateral tab. Valuation and Legal (TSR) are parallel and only shown for
-Housing/LAP. The Documents tab includes an All documents / Rejected Docs filter.
-Unimplemented product tabs render a configured placeholder. LMS boarding is
-published after payout as the `lms.boarding.requested` v1 event.
+The case detail layout keeps workflow stages and steps in the case sidebar. Case
+section links appear under **Applications** and are read from the active menu
+assignments for the selected stage in `workflow_master`; there is no duplicate
+horizontal section ribbon or hardcoded menu fallback. Configure menu and submenu
+visibility in Workflow master. Valuation and Legal (TSR) are parallel and only
+shown for products configured for those steps. The Documents section includes
+an All documents / Rejected Docs filter. Unimplemented configured sections render
+a placeholder. LMS boarding is published after payout as the
+`lms.boarding.requested` v1 event.
 
 Workflow master APIs: `GET /api/workflow-master`, `PUT /api/workflow-master`
 (create a pending version), and
@@ -427,8 +429,9 @@ global menu and each case's workflow stages. Pass ordered `items` with optional
 `children`, `status`, `permission`, `disabled`, and `onSelect` fields. The shell
 keeps one parent open, auto-expands the active route, supports keyboard navigation,
 and switches to an icon rail with flyouts when `collapsed` is true. The case detail
-uses the per-product `workflow_master` stage and step configuration; the global
-menu reuses existing role-filtered navigation entries. `frontend/src/formatters.js`
+uses the active stage's `workflow_master` menu assignments for case sections and
+the configured stage and step data for workflow navigation. The global menu
+reuses existing role-filtered navigation entries. `frontend/src/formatters.js`
 exports the shared Indian amount, DD MMM YYYY date, and mobile masking formatters.
 The global ribbon and case summary remain sticky while the sidebar scrolls inside
 its own viewport. Sidebar collapse preference is stored per employee when browser

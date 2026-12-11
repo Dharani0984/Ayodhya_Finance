@@ -10,6 +10,7 @@ import MasterAdmin from './admin/MasterAdmin';
 import ApplicationStage from './ApplicationStage';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
+import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
 import './style.css';
 import './shell.css';
 
@@ -39,24 +40,6 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
 
 const businessDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'});
 const dayLabel = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', weekday: 'short'});
-const WORKFLOW_MENU_FALLBACK = {
-  Application:['Summary','Borrower','Co-applicants & Guarantors','Financial','Documents','Query','Fees','TAT','Timeline'],
-  'Pre-Ops':['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Query','TAT','Timeline'],
-  Credit:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','TAT','Timeline'],
-  'Pre-Sanction':['Summary','Borrower','Co-applicants & Guarantors','Property','Financial','Bureau','Bank Summary','Documents','Deviation','Query','TAT','Timeline'],
-  Sanction:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Documents','Deviation','Query','Fees','TAT','Timeline'],
-  'Post-Ops':['Summary','Borrower','Co-applicants & Guarantors','Financial','Documents','Query','Fees','TAT','Timeline'],
-  QC:['Summary','Borrower','Co-applicants & Guarantors','Financial','Documents','Query','TAT','Timeline'],
-  Disbursal:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bank Summary','Documents','Fees','TAT','Timeline']
-};
-const PSR_SUBMENU_FALLBACK = [
-  {code:'business',label:'Business',sort_order:1,active:true},
-  {code:'residence',label:'Residence',sort_order:2,active:true},
-  {code:'address',label:'Address',sort_order:3,active:true},
-  {code:'images',label:'Images',sort_order:4,active:true},
-  {code:'log',label:'Log',sort_order:5,active:true}
-];
-
 const iconPaths = {
   dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   register: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
@@ -407,7 +390,7 @@ function App() {
   const [registerMetric,setRegisterMetric]=useState('');
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
-  const [detailTab, setDetailTab] = useState('Summary');
+  const [detailTab, setDetailTab] = useState('');
   const [documentFilter, setDocumentFilter] = useState('ALL');
   const [psrSubTab, setPsrSubTab] = useState('business');
   const [customSubTab, setCustomSubTab] = useState('');
@@ -476,7 +459,7 @@ function App() {
       setChecklistItems(current=>current.map(row=>row.checklist_key===item.checklist_key?updated:row));
     } catch (failure) {setError(failure.message);} finally {setChecklistSaving('');}
   }
-  useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('Borrower');setPsrSubTab('business');}, [number]);
+  useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('');setPsrSubTab('business');setCustomSubTab('');setSelectedCustomMenu('');}, [number]);
 
   async function signIn(event) {
     event.preventDefault(); setError(''); setBusy(true);
@@ -547,25 +530,54 @@ function App() {
     return day.slice(0, 7) === (choice === 'This month' ? today : businessDate.format(lastMonth)).slice(0, 7);
   }
   const viewedStage = inspectedStage || detail?.stage;
-  const defaultCaseTabs=['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','Fees','TAT','Timeline'];
   const productWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
   const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
     || stageDefinitions.find(item=>item.code===viewedStage) || null;
-  const entityTab=detail?.product_code==='GOLD_LOAN'?'Gold':
-    ['HOUSING','LAP_MORTGAGE'].includes(detail?.product_code)?'Property':
-    ['CAR_LOAN','TWO_WHEELER_LOAN','THREE_WHEELER_LOAN','COMMERCIAL_VEHICLE_LOAN'].includes(detail?.product_code)?'Vehicle':null;
-  const configuredTabs=productWorkflow.tabs||defaultCaseTabs;
-  const productTabs=entityTab&&!configuredTabs.includes(entityTab)
-    ? [...configuredTabs.slice(0,3),entityTab,...configuredTabs.slice(3)] : configuredTabs;
-  const tabScreenMap={'Co-applicants & Guarantors':'Guarantor','Bank Summary':'Bank summary'};
-  const visibleStageMenus=productTabs.map((label,index)=>({
-    code:label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''),
-    label,screen_key:tabScreenMap[label]||label,sort_order:index+1,active:true,submenus:[]
-  }));
-  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key===detailTab);
-  const visiblePsrSubmenus=PSR_SUBMENU_FALLBACK;
-  const visibleCustomSubmenus=[];
-  const activeCustomSubmenu=null;
+  const visibleStageMenus=getConfiguredStageMenus(currentStageConfig);
+  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key==='Custom'
+    ? detailTab==='Custom'&&item.code===selectedCustomMenu
+    : item.screen_key===detailTab);
+  const visibleCustomSubmenus=selectedDetailMenu?.screen_key==='Custom'
+    ? getConfiguredMenuSubmenus(selectedDetailMenu) : [];
+  const activeCustomSubmenu=visibleCustomSubmenus.find(item=>item.code===customSubTab)||visibleCustomSubmenus[0]||null;
+  const selectedMenuSubmenu=selectedDetailMenu&&getConfiguredMenuSubmenus(selectedDetailMenu).find(item=>
+    selectedDetailMenu.screen_key==='PSR'?item.code===psrSubTab:selectedDetailMenu.screen_key==='Custom'?item.code===customSubTab:false);
+  const caseSectionActiveId=selectedDetailMenu
+    ? selectedMenuSubmenu?`case-menu-${selectedDetailMenu.code}-${selectedMenuSubmenu.code}`:`case-menu-${selectedDetailMenu.code}`
+    : 'applications';
+  const caseSectionChildren=visibleStageMenus.flatMap(menu=>{
+    const screen=menu.screen_key;
+    const children=getConfiguredMenuSubmenus(menu);
+    const icon=menu.icon||({Borrower:'employees',Guarantor:'employees',PSR:'checklist',Bureau:'audit',
+      'Bank summary':'banks',Financial:'fees',Documents:'documents',Agreement:'documents',
+      Disbursal:'charges',QC:'checklist',TAT:'calendar',Stage:'workflow',Custom:'register'})[screen]||'register';
+    const selectMenu=submenu=>()=>{
+      setDetailTab(screen);
+      setSelectedCustomMenu(screen==='Custom'?menu.code:'');
+      if(screen==='PSR'&&submenu)setPsrSubTab(submenu.code);
+      if(screen==='Custom'&&submenu)setCustomSubTab(submenu.code);
+    };
+    if(children.length) return children.map(submenu=>({
+      id:`case-menu-${menu.code}-${submenu.code}`,
+      label:`${menu.label} · ${submenu.label}`,
+      icon:submenu.icon||icon,
+      onSelect:selectMenu(submenu),
+    }));
+    return [{id:`case-menu-${menu.code}`,label:menu.label,icon,onSelect:selectMenu(null)}];
+  });
+  useEffect(()=>{
+    if(!number||!detail||!visibleStageMenus.length)return;
+    const configured=visibleStageMenus.find(item=>item.screen_key==='Custom'
+      ?detailTab==='Custom'&&item.code===selectedCustomMenu
+      :item.screen_key===detailTab);
+    if(configured)return;
+    const first=visibleStageMenus[0];
+    const firstSubmenu=getConfiguredMenuSubmenus(first)[0];
+    setDetailTab(first.screen_key);
+    setSelectedCustomMenu(first.screen_key==='Custom'?first.code:'');
+    if(firstSubmenu&&first.screen_key==='PSR')setPsrSubTab(firstSubmenu.code);
+    if(firstSubmenu&&first.screen_key==='Custom')setCustomSubTab(firstSubmenu.code);
+  },[number,detail?.product_code,viewedStage,detailTab,selectedCustomMenu,visibleStageMenus.length]);
   const configuredSteps=(currentStageConfig?.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code));
   const stepDefinitions=configuredSteps.length
     ? configuredSteps.slice().sort((a,b)=>a.sort_order-b.sort_order)
@@ -684,7 +696,9 @@ function App() {
   const globalNavItems=[
     {id:'dashboard',label:'Dashboard',icon:'dashboard',onSelect:()=>selectAdminPage('dashboard')},
     {id:'leads',label:'Leads',icon:'leads',onSelect:()=>selectAdminPage('application_stage')},
-    {id:'applications',label:'Applications',icon:'applications',children:workspaceApplicationChildren.filter(item=>item.id!=='application_stage')},
+    {id:'applications',label:'Applications',icon:'applications',children:number&&detail
+      ? [...caseSectionChildren,{id:'application-register',label:'Application register',icon:'register',onSelect:()=>{setPage('register');setDetailTab('');}}]
+      : workspaceApplicationChildren.filter(item=>item.id!=='application_stage')},
     {id:'masters',label:'Masters',icon:'masters',children:groupItems('Organisation','Products','Vendors & Partners','Geography','Support')},
     {id:'reports',label:'Reports',icon:'reports',onSelect:()=>selectAdminPage('register')},
     {id:'governance',label:'Governance',icon:'governance',children:groupItems('Governance')},
@@ -710,7 +724,7 @@ function App() {
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
       })};
   });
-  const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?'leads':page==='register'||(number&&detail)?'register-register':page==='checklist'?'checklist-checklist':
+  const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?'leads':number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
     ['products','policies','organization','support_master'].includes(page)?'masters':page==='audit'?'governance':
     page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow'].includes(page)?'settings':null;
   const globalTitle=page==='application_stage'&&ribbonContext?.title?ribbonContext.title:number&&detail
@@ -864,12 +878,7 @@ function App() {
             <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${detail.stage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
           </aside>
           <div className="application-detail-content">
-            <div className="application-tabs" aria-label="Application sections">
-              {visibleStageMenus.map(menu=><button key={menu.code} className={detailTab===menu.screen_key?'selected':''} type="button" aria-pressed={detailTab===menu.screen_key} onClick={()=>setDetailTab(menu.screen_key)}>{menu.label}</button>)}
-            </div>
-
           <div className="application-content">
-        {detailTab === 'PSR' && visiblePsrSubmenus.length>0 && <nav className="psr-subtabs" aria-label="PSR sections">{visiblePsrSubmenus.map(item=><button type="button" key={item.code} className={psrSubTab===item.code?'selected':''} aria-pressed={psrSubTab===item.code} onClick={()=>setPsrSubTab(item.code)}>{item.label}</button>)}</nav>}
         {detailTab === 'Stage' && <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}

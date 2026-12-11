@@ -2,7 +2,10 @@ import {test, expect} from '@playwright/test';
 
 test('application case opens with compact ribbon, summary and configured workflow accordion',async({page})=>{
   const stages=[
-    {code:'Application',label:'Application',sort_order:1,steps:[{code:'lead-registration',label:'Lead Registration',sort_order:1},{code:'application-entry',label:'Application Entry',sort_order:2}]},
+    {code:'Application',label:'Application',sort_order:1,menus:[
+      {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
+      {code:'documents',label:'Documents',screen_key:'Rejected Docs',sort_order:2,active:true,submenus:[]},
+    ],steps:[{code:'lead-registration',label:'Lead Registration',sort_order:1},{code:'application-entry',label:'Application Entry',sort_order:2}]},
     {code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document-scrutiny',label:'Document Scrutiny',sort_order:1}]},
     ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,steps:[{code:label.toLowerCase(),label:`${label} review`,sort_order:1}]})),
   ];
@@ -28,5 +31,10 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Application Entry'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Pre-Ops'})).toHaveAttribute('aria-expanded','false');
+  await expect(page.locator('.application-tabs')).toHaveCount(0);
+  const appNav=page.getByRole('navigation',{name:'Main navigation'});
+  await expect(appNav.getByRole('button',{name:'Borrower details'})).toBeVisible();
+  await appNav.getByRole('button',{name:'Borrower details'}).click();
+  await expect(page.locator('.application-tabs')).toHaveCount(0);
   await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
 });
