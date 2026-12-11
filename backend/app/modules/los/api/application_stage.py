@@ -24,6 +24,8 @@ from app.modules.audit.public import make_event, publish_event
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
+from app.modules.los.schemas.application_stage import LeadInput
+from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, product_limit_failures, valid_mobile
 
 
 
@@ -156,26 +158,7 @@ def create_application_stage_router(actor_dependency):
 
     def history_entry(connection, case_id, user_id, action, old_step, new_step,
                       old_status, new_status, details=None, reason=None):
-        connection.execute(history.insert().values(case_id=case_id, actor_id=user_id, action=action,
-            from_step=old_step, to_step=new_step, from_status=old_status, to_status=new_status,
-            reason=reason, details=details or {}, created_at=now()))
-
-    class LeadInput(BaseModel):
-        branch_id: int = Field(gt=0)
-        sourcing_employee_id: int = Field(gt=0)
-        product_code: str = Field(min_length=1, max_length=48)
-        sub_product_code: str = Field(default="STANDARD", max_length=48)
-        customer_name: str = Field(min_length=2, max_length=200)
-        mobile: str = Field(pattern=r"^[6-9][0-9]{9}$")
-        pan: str | None = Field(default=None, pattern=r"^[A-Z]{5}[0-9]{4}[A-Z]$")
-        email: str | None = Field(default=None, max_length=254)
-        date_of_birth: date
-        requested_amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
-        tenure_months: int = Field(gt=0)
-        loan_purpose: str | None = Field(default=None, max_length=255)
-        source: str = Field(min_length=1, max_length=64)
-        source_name_code: str | None = Field(default=None, max_length=160)
-        remarks: str | None = Field(default=None, max_length=2000)
+        connection.execute(history.insert().values(case_id=case_id, at=None, max_length=2000)
         duplicate_override_reason_code: str | None = Field(default=None, max_length=64)
         duplicate_override_reason: str | None = Field(default=None, max_length=500)
 
@@ -229,18 +212,10 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(422, "Choose a lead source configured for the approved product")
         if data.date_of_birth >= date.today():
             raise HTTPException(422, "Date of birth must be earlier than today")
-        failures = []
-        if product.get("amount_min") is not None and data.requested_amount < Decimal(str(product["amount_min"])):
-            failures.append({"rule_code": "AMOUNT_MIN", "actual": str(data.requested_amount), "threshold": str(product["amount_min"])})
-        if product.get("amount_max") is not None and data.requested_amount > Decimal(str(product["amount_max"])):
-            failures.append({"rule_code": "AMOUNT_MAX", "actual": str(data.requested_amount), "threshold": str(product["amount_max"])})
-        if product.get("tenure_min") is not None and data.tenure_months < int(product["tenure_min"]):
-            failures.append({"rule_code": "TENURE_MIN", "actual": data.tenure_months, "threshold": product["tenure_min"]})
-        if product.get("tenure_max") is not None and data.tenure_months > int(product["tenure_max"]):
-            failures.append({"rule_code": "TENURE_MAX", "actual": data.tenure_months, "threshold": product["tenure_max"]})
+        failures = product_limit_failures(product, data.requested_amount, data.tenure_months)
         policy_values = product.get("policies", {})
         today = date.today()
-        age = today.year - data.date_of_birth.year - ((today.month, today.day) < (data.date_of_birth.month, data.date_of_birth.day))
+        age = age_in_years(data.date_of_birth, today)
         def policy_number(key):
             value = policy_values.get(key, {})
             return value.get("value") if isinstance(value, dict) else value
@@ -271,9 +246,7 @@ def create_application_stage_router(actor_dependency):
             query = query.where((stages.c.mobile == data.mobile) |
                 (stages.c.pan == data.pan if data.pan else stages.c.id == -1))
             matches = [dict(row) for row in connection.execute(query.order_by(stages.c.created_at.desc()).limit(30)).mappings()]
-        active_same = [row for row in matches if row["product_code"] == data.product_code and
-                       row["pan"] and data.pan and row["pan"] == data.pan and
-                       row["status"] not in {"Rejected", "Cancelled", "Closed"}]
+        active_same = active_product_pan_matches(matches, data.product_code, data.pan)
         override = bool(matches)
         if active_same and not has_role(user, {"ADMIN", "SUPER_ADMIN"}, data.branch_id):
             raise HTTPException(409, {"message": "An active application already exists for this PAN and product",
@@ -510,7 +483,7 @@ def create_application_stage_router(actor_dependency):
         if rule is None:
             raise HTTPException(422, "This section is not configured for the approved product")
         payload = data.get("payload", data)
-        if payload.get("mobile") and not re.fullmatch(r"[6-9][0-9]{9}", str(payload["mobile"])):
+        if payload.get("mobile") and not valid_mobile(str(payload["mobile"])):
             raise HTTPException(422, "Enter a valid 10-digit mobile number")
         for key in rule.get("pincode_fields", []):
             if payload.get(key):
