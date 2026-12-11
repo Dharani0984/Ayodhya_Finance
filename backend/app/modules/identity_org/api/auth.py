@@ -28,7 +28,7 @@ def login(data: Login, response: Response, request: Request):
         secure=os.environ.get("SESSION_COOKIE_SECURE") == "1",
     )
     access = identify(user["id"])
-    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user["id"], actor_name=user["full_name"],
+    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user["id"], actor_name=user.get("full_name") or user.get("employee_code") or f"Employee {user['id']}",
         actor_role=",".join(sorted({row["code"] for row in access})),
         branch_id=next(iter({row["branch_id"] for row in access}), None),
         occurred_at=datetime.now(timezone.utc).isoformat(), module="identity_org", entity="authentication",
@@ -37,7 +37,7 @@ def login(data: Login, response: Response, request: Request):
     return {
         "employee_id": user["id"],
         "employee_code": user["employee_code"],
-        "full_name": user["full_name"],
+        "full_name": user.get("full_name") or user.get("employee_code") or f"Employee {user['id']}",
         "role_codes": sorted({row["code"] for row in access}),
         "permissions": permission_codes(user["id"]),
         "policy_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER", "POLICY_APPROVER"} for row in access),
