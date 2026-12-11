@@ -460,7 +460,7 @@ def create_application_stage_router(actor_dependency):
             "document_checklist": product_master.get("document_checklist") or [],
             "sections": [dict(x) for x in sections_rows],
             "documents": [dict(x) for x in documents], "login_fee_receipts": [dict(x) for x in receipts],
-            "timeline": [dict(x) for x in timeline], "psr_photos": [dict(x) for x in psr_rows]}
+            "timeline": [dict(x) for x in timeline], "psr_photos": [{key: value for key, value in dict(x).items() if key != "storage_key"} for x in psr_rows]}
 
     @router.put("/cases/{case_id}/sections/{section_code}")
     def save_section(case_id: int, section_code: str, data: dict, request: Request,
@@ -625,6 +625,23 @@ def create_application_stage_router(actor_dependency):
                           "captured_at": captured_at.isoformat(), "latitude": str(latitude),
                           "longitude": str(longitude), "uploaded_at": stamp.isoformat()})
         return {"items": saved}
+
+    @router.get("/cases/{case_id}/psr/photos/{photo_id}")
+    def download_psr_photo(case_id: int, photo_id: int, user: int = Depends(actor_dependency)):
+        get_case(case_id, user)
+        with database("los").connect() as connection:
+            photo = connection.execute(select(psr_photos).where(
+                psr_photos.c.id == photo_id, psr_photos.c.case_id == case_id
+            )).mappings().one_or_none()
+        if photo is None:
+            raise HTTPException(404, "PSR photo not found")
+        from app.modules.los.services.document_storage import get_private_object
+        try:
+            content, content_type = get_private_object(photo["storage_key"])
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "Private PSR photo object not found") from exc
+        return Response(content=content, media_type=content_type,
+            headers={"Content-Disposition": 'inline; filename="{}"'.format(photo["file_name"])})
 
     @router.post("/cases/{case_id}/login-fee", status_code=201)
     def post_login_fee(case_id: int, payment_mode: str, payment_date: date,
