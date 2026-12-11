@@ -447,7 +447,9 @@ def create_application_stage_router(actor_dependency):
             timeline = connection.execute(select(history).where(history.c.case_id == case_id)
                 .order_by(history.c.created_at.desc())).mappings().all()
         product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        workflow_stages = (application_workflow(row["product_code"])[2].get("stages") or [])
         return {**row, "product_configuration": product_master.get("configuration") or {},
+            "workflow_stages": workflow_stages,
             "document_checklist": product_master.get("document_checklist") or [],
             "sections": [dict(x) for x in sections_rows],
             "documents": [dict(x) for x in documents], "login_fee_receipts": [dict(x) for x in receipts],
