@@ -406,7 +406,7 @@ Workflow tests: `python -m pytest -q tests/test_workflow_redesign.py`.
 
 The Application-stage dashboard is available from the LOS workspace as **New Lead**. It supports lead intake, branch and active SM/BM assignment snapshots, duplicate checking, conversion, application sections, checklist documents, PSR visit evidence, login-fee receipts, timeline, tasks, and Sales Submission. The flow is product- and workflow-configured; only approved, effective product/policy/checklist data is accepted.
 
-Apply the incremental LOS migrations through revision `0020_personal_employee_product_flows` before starting the API. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
+Apply the incremental LOS migrations through revision `0021_application_case_tabs` before starting the API. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
 
 Relevant endpoints are rooted at `/api/los/application`:
 - `GET /options`, `GET /branches/{branch_id}/sourcing-employees`, `GET /pincodes/{pincode}`
