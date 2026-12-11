@@ -24,6 +24,7 @@ from app.shared.security import password_hash, session_secret as secret
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
+    LMS_BOARDING_REQUESTED, LMS_BOARDING_REQUESTED_VERSION, LmsBoardingRequestedV1,
 )
 from app.modules.identity_org.public import (
     Actor, branch_access, create_router as create_identity_router, current_actor as actor, identify,
@@ -1247,6 +1248,13 @@ def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status
             remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds())),
             created_at=now,
         ))
+    from app.modules.audit.public import make_event, publish_event
+    roles = ",".join(sorted(item["code"] for item in identify(user, record["branch_id"]))) or "UNKNOWN"
+    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user, actor_name=f"Employee {user}",
+        actor_role=roles, occurred_at=now.isoformat(), module="los", entity="application",
+        entity_id=str(record["id"]), action="STAGE_TRANSITION", branch_id=record["branch_id"],
+        old_value={"stage": from_stage, "step": record["sub_stage"], "status": from_status},
+        new_value={"stage": to_stage, "step": sub_stage, "status": status}, reason=remarks or None))
 
 
 class ReviewInput(BaseModel):
@@ -1425,9 +1433,9 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
             raise HTTPException(409, "Upload and verify the agreement, KFS and consent documents")
         if not data.confirmed:
             raise HTTPException(409, "Confirm that customer eSign or the approved manual signing evidence is verified")
-        move_case(record, user, "Post-Ops", record["status"], "Disbursal", workflow_substage("Disbursal"),
-                  "Ready for Disbursement", remarks)
-        return {"stage": "Disbursal", "status": "Ready for Disbursement"}
+        move_case(record, user, "Post-Ops", record["status"], "QC", workflow_substage("QC"),
+                  "Pending QC", remarks)
+        return {"stage": "QC", "status": "Pending QC"}
 
     if action == "disburse":
         if record["stage"] != "Disbursal" or record["status"] != "Ready for Disbursement":
@@ -1464,19 +1472,20 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
         return {"status": "PENDING_APPROVAL", "approval_request_id": pending["id"]}
 
     if action == "qc_complete":
-        if record["stage"] != "QC" or record["status"] != "Disbursed":
-            raise HTTPException(409, "Only a disbursed application can pass QC")
-        if not {"agreement", "kfs", "consent", "disbursement_proof"}.issubset(set(verified_documents)):
-            raise HTTPException(409, "Agreement, KFS, consent and disbursement proof must be verified before QC")
+        if record["stage"] != "QC" or record["status"] != "Pending QC":
+            raise HTTPException(409, "Application is not awaiting pre-disbursement QC")
+        if not {"agreement", "kfs", "consent"}.issubset(set(verified_documents)):
+            raise HTTPException(409, "Agreement, KFS and consent documents must be verified before QC")
         qc = saved_sections.get("qc")
         if not qc or qc["completion_status"] != "COMPLETE":
             raise HTTPException(409, "Complete the QC checklist before passing the application")
-        move_case(record, user, "QC", "Disbursed", "QC", workflow_substage("QC", "completed"), "Completed", remarks)
-        return {"stage": "QC", "status": "Completed"}
+        move_case(record, user, "QC", "Pending QC", "Disbursal", workflow_substage("Disbursal"),
+                  "Ready for Disbursement", remarks)
+        return {"stage": "Disbursal", "status": "Ready for Disbursement"}
 
-    if record["stage"] != "QC" or record["status"] != "Disbursed":
-        raise HTTPException(409, "Only a disbursed application can be returned from QC")
-    move_case(record, user, "QC", "Disbursed", "Post-Ops", workflow_substage("Post-Ops", "rework"),
+    if record["stage"] != "QC" or record["status"] != "Pending QC":
+        raise HTTPException(409, "Only a case awaiting QC can be returned for rework")
+    move_case(record, user, "QC", "Pending QC", "Post-Ops", "Pre-disbursement Clearance",
               "Rework Required", remarks)
     return {"stage": "Post-Ops", "status": "Rework Required"}
 
@@ -1501,8 +1510,14 @@ def _approve_disbursement(change, checker_id, reason):
             connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
         else:
             connection.execute(sections.insert().values(application_id=record["id"], section_code="disbursement", **values))
-    move_case(record, checker_id, "Disbursal", "Ready for Disbursement", "QC", workflow_substage("QC"),
-              "Disbursed", reason or data["remarks"], write_extra=save_disbursement)
+    move_case(record, checker_id, "Disbursal", "Ready for Disbursement", "Disbursal", "Payout (UTR)",
+              "Completed", reason or data["remarks"], write_extra=save_disbursement)
+    event_bus.publish(LMS_BOARDING_REQUESTED, LMS_BOARDING_REQUESTED_VERSION, LmsBoardingRequestedV1(
+        application_id=record["id"], application_number=number, branch_id=branch,
+        product_code=record["product_code"], sub_product_code=record.get("sub_product_code") or "STANDARD",
+        disbursed_amount=str(data["payload"]["amount"]), utr=str(data["payload"]["reference"]),
+        occurred_at=datetime.now(timezone.utc).isoformat(),
+    ))
 
 
 register_approval_handler("los", _approve_disbursement)
