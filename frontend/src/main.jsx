@@ -34,14 +34,14 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
 const businessDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'});
 const dayLabel = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', weekday: 'short'});
 const WORKFLOW_MENU_FALLBACK = {
-  Sales:['Borrower','Guarantor','PSR','Financial','Stage','Query','TAT'],
-  'Pre-Ops':['Borrower','Guarantor','PSR','Bureau','Deviation','Query','Stage','Financial','Rejected Docs','TAT'],
-  Credit:['Borrower','Guarantor','PSR','Bureau','Bank summary','Deviation','Query','Stage','Financial','Rejected Docs','TAT'],
-  'Pre-Sanction':['Borrower','Guarantor','PSR','Bureau','Bank summary','Deviation','Query','Stage','Financial','Rejected Docs','TAT'],
-  Sanction:['Borrower','Guarantor','PSR','Deviation','Query','Stage','Financial','Agreement','Rejected Docs','TAT'],
-  'Post-Ops':['Borrower','Guarantor','PSR','Agreement','Financial','Query','Stage','Rejected Docs','TAT'],
-  Disbursement:['Borrower','Guarantor','Bank summary','Disbursal','Query','Stage','Rejected Docs','TAT'],
-  QC:['Borrower','Guarantor','Agreement','Disbursal','QC','Stage','Rejected Docs','TAT']
+  Application:['Summary','Borrower','Co-applicants & Guarantors','Financial','Documents','Query','Fees','TAT','Timeline'],
+  'Pre-Ops':['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Query','TAT','Timeline'],
+  Credit:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','TAT','Timeline'],
+  'Pre-Sanction':['Summary','Borrower','Co-applicants & Guarantors','Property','Financial','Bureau','Bank Summary','Documents','Deviation','Query','TAT','Timeline'],
+  Sanction:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Documents','Deviation','Query','Fees','TAT','Timeline'],
+  'Post-Ops':['Summary','Borrower','Co-applicants & Guarantors','Financial','Documents','Query','Fees','TAT','Timeline'],
+  QC:['Summary','Borrower','Co-applicants & Guarantors','Financial','Documents','Query','TAT','Timeline'],
+  Disbursal:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bank Summary','Documents','Fees','TAT','Timeline']
 };
 const PSR_SUBMENU_FALLBACK = [
   {code:'business',label:'Business',sort_order:1,active:true},
@@ -359,6 +359,7 @@ function App() {
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
   const [detailTab, setDetailTab] = useState('Summary');
+  const [documentFilter, setDocumentFilter] = useState('ALL');
   const [psrSubTab, setPsrSubTab] = useState('business');
   const [customSubTab, setCustomSubTab] = useState('');
   const [selectedCustomMenu,setSelectedCustomMenu]=useState('');
@@ -663,7 +664,9 @@ function App() {
     ? documents.filter(file=>file.stage==='PSR')
     : detailTab === 'Stage'
       ? documents.filter(file=>file.stage===viewedStage&&file.sub_stage?.toLowerCase()===activeSubstage?.toLowerCase())
-      : documents;
+      : detailTab === 'Documents' && documentFilter === 'REJECTED'
+        ? documents.filter(file=>file.review_status==='REJECTED')
+        : documents;
 
   if (!session) return <main className="login-layout">
     <div className="login-masthead">
@@ -843,7 +846,7 @@ function App() {
         {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{file.reviewed_at||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
         {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{item.created_at}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
         {detailTab === 'PSR' && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{file.uploaded_at}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
-        {(detailTab === 'Stage' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>{detailTab==='PSR'?'PSR images':'Application evidence'}</h2></div><span className="status-pill">{visibleEvidence.length} files</span></div>
+        {(detailTab === 'Stage' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>{detailTab==='PSR'?'PSR images':detailTab==='Documents'?'Application documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
           <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
             {detailTab==='PSR' ? <><input type="hidden" name="stage" value="PSR" /><input type="hidden" name="sub_stage" value={psrFormTab} /></> : <>
               <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
@@ -854,6 +857,7 @@ function App() {
           </form>
           <div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>
         </section>}
+          {!detailTabSection&&!['Stage','PSR','Query','Rejected Docs','TAT','Documents'].includes(detailTab)&&<section className="panel workflow-tab-placeholder"><span className="eyebrow">{detail.product_code} · CASE DETAILS</span><h2>{detailTab}</h2><p className="muted-copy">This product tab is configured in Workflow master. Its dedicated data screen will appear here when that section is implemented.</p></section>}
           </div>
         </div>
       </> : <>
