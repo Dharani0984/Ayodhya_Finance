@@ -935,23 +935,6 @@
           }
         },
         {
-          "name": "Create workflow configuration draft",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"configuration\": {\n    \"stages\": []\n  },\n  \"change_reason\": \"Update workflow configuration\"\n}"
-            },
-            "url": "{{baseUrl}}/workflow-master"
-          }
-        },
-        {
           "name": "Approve workflow version",
           "request": {
             "method": "POST",
