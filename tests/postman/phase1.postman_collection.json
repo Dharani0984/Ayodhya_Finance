@@ -48,6 +48,14 @@
     {
       "key": "pendingChangeId",
       "value": "1"
+    },
+    {
+      "key": "applicationNumber",
+      "value": "APP-DEMO-003"
+    },
+    {
+      "key": "workflowVersionId",
+      "value": "1"
     }
   ],
   "item": [
@@ -911,6 +919,78 @@
               "mode": "raw",
               "raw": "{\"application\": {\"application_id\": 1001}, \"principal\": 180000, \"annual_rate_pct\": 28, \"tenure_months\": 36, \"repayment_type\": \"EMI\"}"
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Workflow Master and Case Tracker",
+      "item": [
+        {
+          "name": "Read active workflow and pending versions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/workflow-master"
+          }
+        },
+        {
+          "name": "Create workflow configuration draft",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"configuration\": {\n    \"stages\": []\n  },\n  \"change_reason\": \"Update workflow configuration\"\n}"
+            },
+            "url": "{{baseUrl}}/workflow-master"
+          }
+        },
+        {
+          "name": "Approve workflow version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\":\"Workflow reviewed and approved\"}"
+            },
+            "url": "{{baseUrl}}/workflow-master/versions/{{workflowVersionId}}/approve"
+          }
+        },
+        {
+          "name": "Reject workflow version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remarks\":\"Please revise configured stage steps\"}"
+            },
+            "url": "{{baseUrl}}/workflow-master/versions/{{workflowVersionId}}/reject"
+          }
+        },
+        {
+          "name": "Read case stage history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/history"
           }
         }
       ]
