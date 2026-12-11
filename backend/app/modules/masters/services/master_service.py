@@ -40,7 +40,7 @@ ENUMS = {
     "vendor_type": {"VALUER", "ADVOCATE", "DEALER", "APPRAISER", "FIELD_AGENT"},
     "empanelment_status": {"PENDING", "ACTIVE", "SUSPENDED", "EXPIRED"},
     "lender_type": {"CO_LENDER", "PARTNER", "BANK", "NBFC", "OTHER"},
-    "reason_type": {"REJECTION", "DEVIATION", "QUERY", "HOLD", "CANCELLATION"},
+    "reason_type": {"REJECTION", "DEVIATION", "QUERY", "HOLD", "CANCELLATION", "DUPLICATE_OVERRIDE"},
     "scope": {"NATIONAL", "STATE", "BRANCH"},
     "status": {"ACTIVE", "INACTIVE"},
 }
