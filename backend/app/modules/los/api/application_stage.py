@@ -34,7 +34,8 @@ def create_application_stage_router(actor_dependency):
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
-\n    def application_workflow(product_code):
+
+    def application_workflow(product_code):
         master = table("los", "workflow_master")
         with database("los").connect() as connection:
             row = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none()
