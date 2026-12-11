@@ -541,7 +541,7 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(503, "Pre-Ops entry step is not configured")
         with database("los").begin() as connection:
             old_step = row["step"]
-            state = dict(row["step_state"] or {}); state["Sales Submission"] = "Completed"
+            state[sales_step["label"]] = "Completed"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
                 step=next_stage_step, stage="Pre-Ops", status="Submitted", step_state=state,
                 sales_locked=True, submitted_at=stamp, updated_at=stamp))
