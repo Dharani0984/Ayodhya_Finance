@@ -113,7 +113,7 @@ def upgrade():
     catalog = list(PRODUCTS)
     lap = next(item for item in PRODUCTS if item[0] == "LAP_MORTGAGE")
     for subcode, name, repayment in (("NORMAL", "LAP Normal", "EMI"), ("SECURED_BULLET", "LAP Secured", "BULLET")):
-        catalog.append((lap[0], subcode, name, *lap[3:15], "FIXED_RANGE", repayment))
+        catalog.append((lap[0], subcode, name, *lap[3:14], "FIXED_RANGE", repayment))
 
     for item in catalog:
         code, subcode = item[0], item[1]
