@@ -48,6 +48,17 @@ def get_reason_code(code: str, reason_type: str, stage: str | None = None):
     return dict(row) if row else None
 
 
+def list_workflow_templates(template_type: str, product_code: str | None = None):
+    templates = table("masters", "workflow_templates")
+    query = select(templates).where(templates.c.template_type == template_type.upper(),
+        templates.c.status == "ACTIVE", templates.c.deleted_at.is_(None))
+    if product_code is not None:
+        query = query.where((templates.c.product_code == product_code) | templates.c.product_code.is_(None))
+    with database("masters").connect() as connection:
+        rows = connection.execute(query.order_by(templates.c.sort_order, templates.c.code)).mappings().all()
+    return [dict(row) for row in rows]
+
+
 def get_vendor(vendor_id: int):
     vendors = table("masters", "vendors")
     with database("masters").connect() as connection:
@@ -73,5 +84,5 @@ def create_router(actor_dependency):
     return build_router(actor_dependency)
 
 
-__all__ = ["add_working_hours", "create_router", "get_bank_by_ifsc", "get_city_by_pincode",
+__all__ = ["add_working_hours", "create_router", "get_bank_by_ifsc", "get_city_by_pincode", "list_workflow_templates",
            "get_lender", "get_reason_code", "get_vendor", "is_working_day", "list_reason_codes"]

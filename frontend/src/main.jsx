@@ -8,6 +8,7 @@ import PolicyMaster from './PolicyMaster';
 import AuditApprovals from './AuditApprovals';
 import MasterAdmin from './admin/MasterAdmin';
 import ApplicationStage from './ApplicationStage';
+import CreditWorkspace from './CreditWorkspace';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
@@ -883,7 +884,10 @@ function App() {
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
-        {detailTab === 'Stage' && <><section className="panel workflow">
+        {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
+          ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
+              step={activeSubstage} session={session} onUpdated={load} />
+          : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
           {isCurrentSubstage && detail.stage === 'Application' && (session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
@@ -952,7 +956,7 @@ function App() {
             <thead><tr><th>From stage / sub-stage</th><th>To stage / sub-stage</th><th>Status</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
             <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` · ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` · ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'—'} → {item.to_status||'—'}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
-        </section></>}
+        </section></>)}
         {detailTabSection && (() => {
           const [code, fields] = sectionDefinitions[detailTabSection];
           const saved = sections[code]?.payload || {};

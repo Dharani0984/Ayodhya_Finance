@@ -1232,6 +1232,146 @@
           }
         }
       ]
+    },
+    {
+      "name": "Credit and Pre-Sanction · Personal / Employee",
+      "description": "Credit allocation, appraisal, deviation review, recommendation, conditions review and final approval. Requires approved product policy keys and workflow configuration.",
+      "item": [
+        {
+          "name": "Credit queue",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/credit/queue?branch_id={{branchId}}"
+          }
+        },
+        {
+          "name": "Read Credit / Pre-Sanction case",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}"
+          }
+        },
+        {
+          "name": "Allocate analyst (manual or round-robin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/allocate",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"mode\":\"MANUAL\",\"analyst_id\":\"{{creditAnalystId}}\",\"reason\":null,\"priority\":\"NORMAL\"}"
+            }
+          }
+        },
+        {
+          "name": "Save Credit appraisal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/appraisal",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"assessed_values\":{\"monthly_salary\":50000,\"other_income\":0,\"declared_obligations\":10000,\"employment_type\":\"SALARIED\",\"months_with_current_employer\":24},\"adjustment_reason\":null,\"bank_statement\":{\"transactions\":[],\"monthly_balances\":[]},\"bureau_summary\":{\"score\":700,\"active_loans\":[],\"dpd\":[],\"enquiries\":[],\"written_off\":false,\"settled\":false},\"proposal\":{\"amount\":100000,\"annual_rate_pct\":20,\"tenure_months\":12},\"risks\":[],\"mitigants\":[],\"comments\":[],\"deviations\":[]}"
+            }
+          }
+        },
+        {
+          "name": "Approve routed deviation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/deviations/{{deviationId}}/decision",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"decision\":\"APPROVE\",\"comment\":\"Approved as routed\"}"
+            }
+          }
+        },
+        {
+          "name": "Submit Credit recommendation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/recommendation",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"decision\":\"APPROVE\",\"remarks\":\"Credit appraisal complete\"}"
+            }
+          }
+        },
+        {
+          "name": "Load condition templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/conditions/templates"
+          }
+        },
+        {
+          "name": "Save conditions review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/conditions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"items\":[{\"description\":\"Configured condition\",\"condition_type\":\"PRE_DISBURSAL\",\"owner_role\":\"OPS\",\"due_stage\":\"Post-Ops\"}],\"remarks\":\"Conditions reviewed\"}"
+            }
+          }
+        },
+        {
+          "name": "Final Credit approval",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/final-approval",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"decision\":\"APPROVE\",\"comment\":\"Final credit approval recorded\"}"
+            }
+          }
+        },
+        {
+          "name": "Download Credit memo PDF",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/memo.pdf"
+          }
+        }
+      ]
     }
   ]
 }

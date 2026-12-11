@@ -22,6 +22,7 @@ MODULE_TABLES = {
         "vendors", "vendor_branches", "vendor_cities", "banks", "lenders", "states",
         "cities", "pincodes", "branch_serviceability", "reason_codes", "holidays",
         "weekly_offs", "working_hours", "audit_events", "bulk_imports",
+        "workflow_templates",
     ),
     "notification": ("templates", "audit_events", "deliveries"),
     "product_policy": ("products", "charges", "charge_mappings", "policies", "decisions"),

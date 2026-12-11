@@ -436,3 +436,55 @@ exports the shared Indian amount, DD MMM YYYY date, and mobile masking formatter
 The global ribbon and case summary remain sticky while the sidebar scrolls inside
 its own viewport. Sidebar collapse preference is stored per employee when browser
 storage is available.
+
+## Personal / Employee Credit and Pre-Sanction
+
+Revision `0027_personal_employee_credit_workflow` adds the Credit and
+Pre-Sanction workspace tables without replacing application or stage-history
+records. It configures Personal / Employee products with Credit Allocation,
+Credit Appraisal, Deviation Review and Credit Recommendation, followed by
+Conditions Review and Final Credit Approval. Valuation and Legal (TSR) are not
+configured in this product flow. Credit approval transitions the case to the
+Sanction entry step; Sanction actions remain outside this workspace.
+
+Credit domain data is persisted in `credit_workflow_state`,
+`credit_assignments`, `credit_appraisals`, `credit_deviations`,
+`credit_conditions` and `credit_decisions`. Every workflow action appends a
+`stage_history` row and publishes an LOS audit event. Credit eligibility and
+policy versions are resolved through `product_policy.public`; reason codes,
+calendar hours and condition templates use `masters.public`; bureau and bank
+statement analysis use the `integration_adapter.public` MOCK implementation.
+Allocation amount caps, deviation routes, authority bands, rate bands and
+thresholds must exist in approved product configuration or policy rows; the
+workspace does not supply fallback business limits.
+
+Credit endpoints (all under `/api/los/credit`):
+
+- `GET /queue?branch_id=...`, `GET /cases/{application_id}`, `GET /options`
+- `POST /cases/{application_id}/allocate`
+- `POST /cases/{application_id}/appraisal`, `POST /cases/{application_id}/appraisal/comments`
+- `GET /cases/{application_id}/memo.pdf`
+- `POST /cases/{application_id}/deviations/{deviation_id}/decision`
+- `POST /cases/{application_id}/recommendation`,
+  `POST /cases/{application_id}/recommendation/{decision_id}/decision`
+- `POST /cases/{application_id}/queries/{query_id}/respond`
+- `GET /cases/{application_id}/conditions/templates`,
+  `POST /cases/{application_id}/conditions`,
+  `POST /cases/{application_id}/final-approval`
+
+The case workflow sidebar opens the configured Credit and Pre-Sanction step
+workspace. Credit roles can allocate and appraise; deviation decisions require
+the routed role and a different employee from the maker. Pre-Sanction roles
+record conditions and final approval. The screen consumes the same case layout
+and stepper as the rest of LOS.
+
+Apply both the LOS and Masters migrations before using these endpoints:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\masters\alembic.ini upgrade head
+```
+
+Credit collection is in `tests/postman/phase1.postman_collection.json` under
+**Credit and Pre-Sanction · Personal / Employee**. Run focused checks with
+`python -m pytest backend/app/modules/los/tests/test_credit_rules.py backend/app/modules/integration_adapter/tests/test_mock_analysis.py tests/test_architecture_boundaries.py`.

@@ -1,0 +1,114 @@
+"""Pure calculation and policy-matrix helpers for Credit workspace."""
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def calculate_foir(monthly_income, monthly_obligations):
+    income = Decimal(str(monthly_income or 0))
+    obligations = Decimal(str(monthly_obligations or 0))
+    if income <= 0:
+        return None
+    return (obligations * Decimal("100") / income).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def maximum_eligible_amount(monthly_income, monthly_obligations, max_foir_pct,
+                            annual_rate_pct, tenure_months, product_min=None, product_max=None):
+    income = Decimal(str(monthly_income or 0))
+    obligations = Decimal(str(monthly_obligations or 0))
+    foir = Decimal(str(max_foir_pct))
+    annual_rate = Decimal(str(annual_rate_pct))
+    months = int(tenure_months or 0)
+    if income <= 0 or months <= 0 or annual_rate < 0:
+        return Decimal("0.00")
+    available_emi = max(Decimal("0"), income * foir / Decimal("100") - obligations)
+    monthly_rate = annual_rate / Decimal("1200")
+    factor = Decimal(months) if monthly_rate == 0 else ((1 + monthly_rate) ** months - 1) / (monthly_rate * (1 + monthly_rate) ** months)
+    amount = (available_emi * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if product_max is not None:
+        amount = min(amount, Decimal(str(product_max)))
+    if product_min is not None and amount < Decimal(str(product_min)):
+        return Decimal("0.00")
+    return amount
+
+
+def authority_for_amount(matrix, amount):
+    """Select the first approved authority band covering the amount."""
+    amount = Decimal(str(amount))
+    bands = matrix.get("bands", matrix) if isinstance(matrix, dict) else matrix
+    if not isinstance(bands, list):
+        return None
+    candidates = []
+    for band in bands:
+        if not isinstance(band, dict) or not band.get("role"):
+            continue
+        limit = band.get("max_amount")
+        if limit is None or amount <= Decimal(str(limit)):
+            candidates.append((Decimal(str(limit)) if limit is not None else Decimal("Infinity"), band))
+    return min(candidates, key=lambda row: row[0])[1] if candidates else None
+
+
+def deviation_authority(matrix, deviation_type, amount, count):
+    """Choose configured deviation authority by type, amount, and open count."""
+    rows = matrix.get("rules", matrix) if isinstance(matrix, dict) else matrix
+    if not isinstance(rows, list):
+        return None
+    amount = Decimal(str(amount))
+    matches = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("role"):
+            continue
+        if row.get("deviation_type") not in (None, "*", deviation_type):
+            continue
+        if row.get("max_amount") is not None and amount > Decimal(str(row["max_amount"])):
+            continue
+        if row.get("max_count") is not None and count > int(row["max_count"]):
+            continue
+        matches.append(row)
+    return matches[0] if matches else None
+
+
+def choose_analyst(candidates, amount, allocation, mode="MANUAL", analyst_id=None):
+    """Apply configured amount caps and choose manual or least-workloaded analyst."""
+    amount = Decimal(str(amount))
+    eligible = []
+    amount_limits = allocation.get("amount_limits", {})
+    role_limits = allocation.get("role_amount_limits", {})
+    default_limit = allocation.get("amount_limit")
+    for candidate in candidates:
+        cap_value = amount_limits.get(str(candidate["id"]))
+        if cap_value is None:
+            cap_value = role_limits.get(candidate.get("role_code"), default_limit)
+        if cap_value is None or amount > Decimal(str(cap_value)):
+            continue
+        eligible.append(candidate)
+    if mode == "MANUAL":
+        return next((item for item in eligible if item["id"] == analyst_id), None)
+    if mode == "ROUND_ROBIN" and eligible:
+        return min(eligible, key=lambda item: (item.get("workload", 0), item["id"]))
+    return None
+
+
+def resolve_pricing_band(bands, bureau_score, amount):
+    """Find the approved score/amount pricing band that applies to a case."""
+    rows = bands.get("bands", bands) if isinstance(bands, dict) else bands
+    if not isinstance(rows, list):
+        return None
+    amount = Decimal(str(amount))
+    score = Decimal(str(bureau_score)) if bureau_score is not None else None
+    matches = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("annual_rate_pct") is None:
+            continue
+        min_amount = row.get("min_amount")
+        max_amount = row.get("max_amount")
+        min_score = row.get("min_score")
+        max_score = row.get("max_score")
+        if min_amount is not None and amount < Decimal(str(min_amount)):
+            continue
+        if max_amount is not None and amount > Decimal(str(max_amount)):
+            continue
+        if min_score is not None and (score is None or score < Decimal(str(min_score))):
+            continue
+        if max_score is not None and (score is None or score > Decimal(str(max_score))):
+            continue
+        matches.append(row)
+    return matches[0] if len(matches) == 1 else None
