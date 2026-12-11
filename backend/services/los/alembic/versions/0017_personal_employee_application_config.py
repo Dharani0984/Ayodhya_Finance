@@ -72,7 +72,7 @@ def upgrade():
         stage["sub_stages"] = [step["label"] for step in steps]
     product_config["application_stage"] = app_config
     product_configs["PERSONAL_EMPLOYEE"] = product_config
-    configuration["products"] = product_configs
+    configuration["products"] = product_configs\n    configuration["application_stage_access"] = {"sm_branch_wide_access": False}
     revision_num = (bind.scalar(sa.select(sa.func.max(versions.c.revision))) or workflow["revision"]) + 1
     stamp = datetime.now(timezone.utc).replace(tzinfo=None)
     bind.execute(master.update().where(master.c.id == 1).values(
