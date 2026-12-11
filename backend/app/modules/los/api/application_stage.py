@@ -80,6 +80,7 @@ def create_application_stage_router(actor_dependency):
     docs = table("los", "application_stage_documents")
     fees = table("los", "application_stage_login_fees")
     history = table("los", "application_stage_history")
+    psr_photos = table("los", "application_stage_psr_photos")
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -474,7 +475,7 @@ def create_application_stage_router(actor_dependency):
             "document_checklist": product_master.get("document_checklist") or [],
             "sections": [dict(x) for x in sections_rows],
             "documents": [dict(x) for x in documents], "login_fee_receipts": [dict(x) for x in receipts],
-            "timeline": [dict(x) for x in timeline]}
+            "timeline": [dict(x) for x in timeline], "psr_photos": [dict(x) for x in psr_rows]}
 
     @router.put("/cases/{case_id}/sections/{section_code}")
     def save_section(case_id: int, section_code: str, data: dict, request: Request,
@@ -586,6 +587,59 @@ def create_application_stage_router(actor_dependency):
             "app.modules.los.events.contracts", fromlist=["DocumentScanRequestedV1"]
         ).DocumentScanRequestedV1(document_id=doc_id, storage_key=storage_key, sha256=digest))
         return {"id": doc_id, "document_code": document_code, "sha256": digest, "uploaded_at": stamp.isoformat()}
+
+    @router.post("/cases/{case_id}/psr/photos", status_code=201)
+    async def upload_psr_photos(case_id: int, files: list[UploadFile] = File(...),
+        latitude: Decimal = Form(...), longitude: Decimal = Form(...),
+        captured_at: datetime = Form(...), request: Request = None,
+        user: int = Depends(actor_dependency)):
+        row = get_case(case_id, user, write=True)
+        if row["sales_locked"]:
+            raise HTTPException(423, "Application stage is locked after Sales Submission")
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            raise HTTPException(422, "Geo coordinates are outside valid ranges")
+        config = get_application_product(row["product_code"], row["sub_product_code"]).get("configuration") or {}
+        app_config = config.get("application_stage") or {}
+        allowed = {str(value).lower().lstrip(".") for value in app_config.get("psr_photo_allowed_formats", [])}
+        max_bytes = int(app_config.get("psr_photo_max_size_mb", 0)) * 1024 * 1024
+        if not allowed or not max_bytes:
+            raise HTTPException(409, "PSR photo formats and size limit are not configured")
+        from app.modules.los.services.document_storage import put_private_object
+        saved = []
+        for file in files:
+            content = await file.read()
+            ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+            if ext not in allowed or len(content) > max_bytes:
+                raise HTTPException(422, "A PSR photo format or size is outside the approved product configuration")
+            signature_ok = (file.content_type == "image/jpeg" and content.startswith(bytes([255, 216, 255]))) or (
+                file.content_type == "image/png" and content.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))) or (
+                file.content_type == "image/webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP")
+            if not signature_ok:
+                raise HTTPException(415, "PSR file content is not a supported image")
+            digest = hashlib.sha256(content).hexdigest()
+            key = put_private_object("application/{}/psr/{}_{}".format(case_id, uuid.uuid4().hex,
+                file.filename or "visit-photo"), content, file.content_type or "application/octet-stream")
+            stamp = now()
+            with database("los").begin() as connection:
+                result = connection.execute(psr_photos.insert().values(case_id=case_id,
+                    file_name=file.filename or "visit-photo", mime_type=file.content_type,
+                    size_bytes=len(content), sha256=digest, storage_key=key, latitude=latitude,
+                    longitude=longitude, captured_at=captured_at.replace(tzinfo=None),
+                    uploaded_by=user, uploaded_at=stamp))
+                photo_id = result.inserted_primary_key[0]
+                history_entry(connection, case_id, user, "PSR_PHOTO_UPLOADED", row["step"], row["step"],
+                    row["status"], row["status"], {"photo_id": photo_id, "sha256": digest,
+                    "latitude": str(latitude), "longitude": str(longitude), "captured_at": captured_at.isoformat()})
+            publish_change(user, "psr_photo", photo_id, "UPLOAD", row["branch_id"],
+                new_value={"sha256": digest, "latitude": str(latitude), "longitude": str(longitude),
+                           "captured_at": captured_at.isoformat()}, request=request)
+            from app.modules.los.events.contracts import DocumentScanRequestedV1
+            event_bus.publish("los.document.scan.requested", 1, DocumentScanRequestedV1(
+                document_id=photo_id, storage_key=key, sha256=digest))
+            saved.append({"id": photo_id, "file_name": file.filename, "sha256": digest,
+                          "captured_at": captured_at.isoformat(), "latitude": str(latitude),
+                          "longitude": str(longitude), "uploaded_at": stamp.isoformat()})
+        return {"items": saved}
 
     @router.post("/cases/{case_id}/login-fee", status_code=201)
     def post_login_fee(case_id: int, payment_mode: str, payment_date: date,
