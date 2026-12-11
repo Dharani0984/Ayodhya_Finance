@@ -81,21 +81,21 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   for(const [name,value] of Object.entries({current_address:'Current address',current_pincode:'500001',
     permanent_address:'Permanent address',permanent_pincode:'500001',residence_type:'OWNED',years_at_residence:'5',
     marital_status:'MARRIED',dependants:'1'}))await page.locator('[name="'+name+'"]').fill(value);
-  await page.getByRole('button',{name:'Save tab'}).click();
+  await page.getByRole('button',{name:'Complete tab'}).click();
   await page.getByRole('button',{name:'Financial',exact:true}).click();
   for(const [name,value] of Object.entries({employer_name:'Employer',employer_type:'PRIVATE',designation:'Staff',
     employment_since:'2019-01-01',net_salary:'30000',salary_bank_name:'Sample Bank',salary_account_last_four:'1234'}))
     await page.locator('[name="'+name+'"]').fill(value);
   await page.locator('[name="salary_account"]').check();
-  await page.getByRole('button',{name:'Save tab'}).click();
+  await page.getByRole('button',{name:'Complete tab'}).click();
   await page.getByRole('button',{name:'References',exact:true}).click();
   for(const [name,value] of Object.entries({reference_1_name:'Ref One',reference_1_relation:'Friend',reference_1_mobile:'9876543211',
     reference_2_name:'Ref Two',reference_2_relation:'Colleague',reference_2_mobile:'9876543212'}))
     await page.locator('[name="'+name+'"]').fill(value);
-  await page.getByRole('button',{name:'Save tab'}).click();
+  await page.getByRole('button',{name:'Complete tab'}).click();
   await page.getByRole('button',{name:'Communication',exact:true}).click();
   await page.locator('[name="communication_language"]').selectOption('English');
-  await page.getByRole('button',{name:'Save tab'}).click();
+  await page.getByRole('button',{name:'Complete tab'}).click();
   await page.getByRole('button',{name:'Documents',exact:true}).click();
   await page.locator('[name="document_code"]').selectOption('KYC_ID');
   await page.locator('[name="file"]').setInputFiles({name:'kyc.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 sample')});
