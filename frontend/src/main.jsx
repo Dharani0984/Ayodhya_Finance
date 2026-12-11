@@ -506,8 +506,9 @@ function App() {
   const visiblePsrSubmenus=PSR_SUBMENU_FALLBACK;
   const visibleCustomSubmenus=[];
   const activeCustomSubmenu=null;
-  const stepDefinitions=(currentStageConfig?.steps||[]).length
-    ? currentStageConfig.steps.slice().sort((a,b)=>a.sort_order-b.sort_order)
+  const configuredSteps=(currentStageConfig?.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code));
+  const stepDefinitions=configuredSteps.length
+    ? configuredSteps.slice().sort((a,b)=>a.sort_order-b.sort_order)
     : (stageSubstages[viewedStage]||[]).map((label,index)=>({code:label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''),label,sort_order:index+1,owner_role:'OPS',mandatory:true,parallel:false}));
   const currentStepIndex=stepDefinitions.findIndex(step=>step.label===detail?.sub_stage);
   const stagePosition=stages.indexOf(viewedStage);
