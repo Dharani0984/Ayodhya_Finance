@@ -25,7 +25,7 @@ from app.shared.db import database, table
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.schemas.application_stage import LeadInput
-from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, product_limit_failures, valid_mobile
+from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 
 
 
@@ -143,10 +143,8 @@ def create_application_stage_router(actor_dependency):
         if write:
             configured_step = workflow_step(row["product_code"], row["step"])
             owner = configured_step.get("owner_role") if configured_step else None
-            if owner:
-                owner_roles = {part.strip().upper() for part in re.split(r"[,/|+]", owner)} if isinstance(owner, str) else {str(part).upper() for part in owner}
-                if not roles.intersection(owner_roles | {"ADMIN", "SUPER_ADMIN"}):
-                    raise HTTPException(403, "Only the configured step owner or Admin can act on this step")
+            if owner and not (roles.intersection({"ADMIN", "SUPER_ADMIN"}) or matches_step_owner(owner, roles)):
+                raise HTTPException(403, "Only the configured step owner or Admin can act on this step")
         if write and "SM" in roles and not roles.intersection({"BM", "ADMIN", "SUPER_ADMIN"}) and row["sourcing_employee_id"] != user_id:
             raise HTTPException(403, "SM can edit only cases sourced by them")
         return dict(row)
@@ -914,9 +912,7 @@ def create_application_stage_router(actor_dependency):
                                if step.get("label") == row["step"]), None)
             roles = actor_role(user, row["branch_id"])
             owner = configured.get("owner_role") if configured else None
-            owner_roles = ({part.strip().upper() for part in re.split(r"[,/|+]", owner)}
-                           if isinstance(owner, str) else {str(part).upper() for part in (owner or [])})
-            if not roles.intersection({"ADMIN", "SUPER_ADMIN"}) and not roles.intersection(owner_roles):
+            if not roles.intersection({"ADMIN", "SUPER_ADMIN"}) and not matches_step_owner(owner, roles):
                 continue
             items.append(dict(row) | {"age_hours": round((now()-row["created_at"]).total_seconds()/3600, 1),
                                       "owner_role": owner})
