@@ -40,8 +40,8 @@ const WORKFLOW_MENU_FALLBACK = {
   'Pre-Sanction':['Borrower','Guarantor','PSR','Bureau','Bank summary','Deviation','Query','Stage','Financial','Rejected Docs','TAT'],
   Sanction:['Borrower','Guarantor','PSR','Deviation','Query','Stage','Financial','Agreement','Rejected Docs','TAT'],
   'Post-Ops':['Borrower','Guarantor','PSR','Agreement','Financial','Query','Stage','Rejected Docs','TAT'],
-  Disbursement:['Borrower','Guarantor','Bank summary','Disbursement','Query','Stage','Rejected Docs','TAT'],
-  QC:['Borrower','Guarantor','Agreement','Disbursement','QC','Stage','Rejected Docs','TAT']
+  Disbursement:['Borrower','Guarantor','Bank summary','Disbursal','Query','Stage','Rejected Docs','TAT'],
+  QC:['Borrower','Guarantor','Agreement','Disbursal','QC','Stage','Rejected Docs','TAT']
 };
 const PSR_SUBMENU_FALLBACK = [
   {code:'business',label:'Business',sort_order:1,active:true},
@@ -358,7 +358,7 @@ function App() {
   const [page, setPage] = useState('dashboard');
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
-  const [detailTab, setDetailTab] = useState('Borrower');
+  const [detailTab, setDetailTab] = useState('Summary');
   const [psrSubTab, setPsrSubTab] = useState('business');
   const [customSubTab, setCustomSubTab] = useState('');
   const [selectedCustomMenu,setSelectedCustomMenu]=useState('');
@@ -448,16 +448,16 @@ function App() {
     catch (failure) {setError(failure.message);}
   }
   const money = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 2});
-  const fallbackStages = ['Sales', 'Pre-Ops', 'Credit', 'Pre-Sanction', 'Sanction', 'Post-Ops', 'Disbursement', 'QC'];
+  const fallbackStages = ['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const fallbackSubstages = {
-    Sales:['Lead Registration','Application Entry','PSR Upload','Sales Submission'],
-    'Pre-Ops':['KYC Verification','Document Scrutiny','Query Clearance'],
+    Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Login Fee','Sales Submission'],
+    'Pre-Ops':['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'],
     Credit:['Credit Allocation','Credit Appraisal','Deviation Review','Credit Recommendation'],
-    'Pre-Sanction':['Conditions Review','Pre-Sanction Credit'],
-    Sanction:['Sanction Decision','Generate Sanction Order'],
-    'Post-Ops':['Agreement and KFS Verification','eSign','Pre-disbursement Clearance'],
-    Disbursement:['Disbursement Request','Disbursement Approval','Disbursement'],
-    QC:['Quality Check','Completed','Rework']
+    'Pre-Sanction':['Valuation','Legal (TSR)','Conditions Review','Final Credit Approval'],
+    Sanction:['Sanction Decision','Sanction Order + KFS','Customer Acceptance'],
+    'Post-Ops':['Agreement Generation','Agreement Verification','eSign','eNACH Mandate','Security Creation','Pre-disbursement Clearance'],
+    QC:['QC Checklist','Rework','QC Approval'],
+    Disbursal:['Bank Verification (penny-drop)','Disbursement Request','Disbursement Approval','Payout (UTR)']
   };
   const configuredStages=workflowData.configuration?.stages||[];
   const stageDefinitions=configuredStages.length?configuredStages.slice().sort((a,b)=>a.sort_order-b.sort_order):[];
@@ -488,16 +488,42 @@ function App() {
     return day.slice(0, 7) === (choice === 'This month' ? today : businessDate.format(lastMonth)).slice(0, 7);
   }
   const viewedStage = inspectedStage || detail?.stage;
-  const fallbackStageMenus=(WORKFLOW_MENU_FALLBACK[viewedStage]||[]).map((label,index)=>({
-    code:label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''),label,screen_key:label,sort_order:index+1,active:true,
-    submenus:label==='PSR'?PSR_SUBMENU_FALLBACK:[]
+  const defaultCaseTabs=['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','Fees','TAT','Timeline'];
+  const productWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
+  const entityTab=detail?.product_code==='GOLD_LOAN'?'Gold':
+    ['HOUSING','LAP_MORTGAGE'].includes(detail?.product_code)?'Property':
+    ['CAR_LOAN','TWO_WHEELER_LOAN','THREE_WHEELER_LOAN','COMMERCIAL_VEHICLE_LOAN'].includes(detail?.product_code)?'Vehicle':null;
+  const configuredTabs=productWorkflow.tabs||defaultCaseTabs;
+  const productTabs=entityTab&&!configuredTabs.includes(entityTab)
+    ? [...configuredTabs.slice(0,3),entityTab,...configuredTabs.slice(3)] : configuredTabs;
+  const tabScreenMap={'Co-applicants & Guarantors':'Guarantor','Bank Summary':'Bank summary'};
+  const visibleStageMenus=productTabs.map((label,index)=>({
+    code:label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''),
+    label,screen_key:tabScreenMap[label]||label,sort_order:index+1,active:true,submenus:[]
   }));
-  const currentStageConfig=stageDefinitions.find(item=>item.code===viewedStage);
-  const visibleStageMenus=(currentStageConfig?.menus||fallbackStageMenus).filter(item=>item.active).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key===detailTab&&(detailTab!=='Custom'||item.code===selectedCustomMenu))||visibleStageMenus.find(item=>item.screen_key===detailTab);
-  const visiblePsrSubmenus=(selectedDetailMenu?.submenus||PSR_SUBMENU_FALLBACK).filter(item=>item.active).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const visibleCustomSubmenus=(selectedDetailMenu?.screen_key==='Custom'?(selectedDetailMenu.submenus||[]):[]).filter(item=>item.active).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const activeCustomSubmenu=visibleCustomSubmenus.find(item=>item.code===customSubTab)||visibleCustomSubmenus[0];
+  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key===detailTab);
+  const visiblePsrSubmenus=PSR_SUBMENU_FALLBACK;
+  const visibleCustomSubmenus=[];
+  const activeCustomSubmenu=null;
+  const stepDefinitions=(currentStageConfig?.steps||[]).length
+    ? currentStageConfig.steps.slice().sort((a,b)=>a.sort_order-b.sort_order)
+    : (stageSubstages[viewedStage]||[]).map((label,index)=>({code:label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''),label,sort_order:index+1,owner_role:'OPS',mandatory:true,parallel:false}));
+  const currentStepIndex=stepDefinitions.findIndex(step=>step.label===detail?.sub_stage);
+  const stagePosition=stages.indexOf(viewedStage);
+  const currentStagePosition=stages.indexOf(detail?.stage);
+  const getStepStatus=(step,index)=>{
+    if(stagePosition<currentStagePosition)return 'Completed';
+    if(stagePosition>currentStagePosition)return 'Pending';
+    if(index<currentStepIndex)return 'Completed';
+    if(detail?.status==='Rework Required'&&index===currentStepIndex)return 'Rework';
+    if(queries.some(item=>item.status==='OPEN')&&index===currentStepIndex)return 'Query Raised';
+    if(index===currentStepIndex)return 'In Progress';
+    return 'Pending';
+  };
+  const selectWorkflowStep=step=>{
+    setViewedSubstage(step.label);setDetailTab(step.label==='PSR Upload'?'PSR':'Stage');
+    setDocumentStage(viewedStage);setDocumentSubstage(step.label);
+  };
   const stageHistory = history.filter(item => item.from_stage === viewedStage || item.to_stage === viewedStage);
   const notificationItems=[
     ...queries.filter(item=>item.status==='OPEN').map(item=>({key:'query-'+item.id,title:'Open query · '+item.subject,detail:'Assigned to '+item.assigned_role,time:item.created_at})),
@@ -525,7 +551,7 @@ function App() {
     if(label==='Logins') return rows.length;
     if(label==='Bureau Cleared'||label==='RTD'||label==='Insurance (Current Month)') return 0;
     if(label==='Submitted') return rows.filter(row=>row.status!=='Draft').length;
-    if(label==='Disbursed') return rows.filter(row=>row.stage==='Disbursement'||row.status==='Disbursed').length;
+    if(label==='Disbursed') return rows.filter(row=>row.stage==='Disbursal'||row.status==='Disbursed').length;
     if(label==='Sanctioned') return rows.filter(row=>row.stage==='Sanction'&&row.status==='Approved').length;
     if(label==='Pre-Sanction / Post-Ops') return rows.filter(row=>row.stage==='Pre-Sanction'||row.stage==='Post-Ops').length;
     if(label==='Pre-Sanction Credit') return rows.filter(row=>row.stage==='Pre-Sanction').length;
@@ -629,9 +655,9 @@ function App() {
   sectionDefinitions['Product details'] = ['product_details', (detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
   const psrFormTab = ({business:'PSR Business',residence:'PSR Residence',address:'PSR Address'})[psrSubTab];
   const detailTabSection = detailTab === 'PSR' && psrFormTab ? psrFormTab :
-    {'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursement':'Disbursement','QC':'QC','Financial':'Loan details'}[detailTab];
+    {'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC','Financial':'Loan details'}[detailTab];
   const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
-  const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Sales');
+  const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Application');
   const documentSubstages = activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
   const visibleEvidence = detailTab === 'PSR'
     ? documents.filter(file=>file.stage==='PSR')
@@ -680,7 +706,7 @@ function App() {
         </div>
         <div className="workflow-ribbon-wrap"><nav className="workflow-ribbon" aria-label="Application workflow stages">
           {stages.map((stageName,index)=>{
-            const label=stageLabels[stageName]||(stageName==='Sales'?'Application':stageName==='Disbursement'?'Disbursal':stageName);
+            const label=stageLabels[stageName]||(stageName==='Application'?'Application':stageName==='Disbursal'?'Disbursal':stageName);
             const tooltip=`${label}${detail.stage===stageName?' · Current stage':''}. Sub-stages: ${(stageSubstages[stageName]||[]).join(', ')}`;
             const state=detail.stage===stageName?'current':stages.indexOf(detail.stage)>index?'completed':'';
             return <button type="button" key={stageName} className={`workflow-step ${state} ${viewedStage===stageName?'inspected':''}`} title={tooltip} aria-label={tooltip} aria-current={detail.stage===stageName?'step':undefined} onClick={()=>openWorkflowStage(stageName)}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{label}</span></button>;
@@ -710,7 +736,7 @@ function App() {
         {detailTab === 'Stage' && <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
-          {isCurrentSubstage && detail.stage === 'Sales' && (session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
+          {isCurrentSubstage && detail.stage === 'Application' && (session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
         </section>
         {isCurrentSubstage && detail.stage === 'Pre-Ops' && session?.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
           event.preventDefault();
@@ -765,7 +791,7 @@ function App() {
           <label className="check-row"><input type="checkbox" name="confirmed" required /> Customer eSign / approved manual signing evidence verified</label>
           <button className="accent" disabled={busy}>Complete Post-Ops</button>
         </form>}
-        {isCurrentSubstage && detail.stage === 'Disbursement' && detail.status === 'Ready for Disbursement' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'DISBURSEMENT') && <form className="panel entry" onSubmit={event=>{event.preventDefault();workflowAction('disburse',Object.fromEntries(new FormData(event.currentTarget)));}}>
+        {isCurrentSubstage && detail.stage === 'Disbursal' && detail.status === 'Ready for Disbursement' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'DISBURSEMENT') && <form className="panel entry" onSubmit={event=>{event.preventDefault();workflowAction('disburse',Object.fromEntries(new FormData(event.currentTarget)));}}>
           <h2>Disbursement entry</h2><div className="form-grid"><label>Disbursed amount (₹)<input name="amount" type="number" min="1" max={detail.requested_amount} step="0.01" required /></label><label>Bank transaction reference<input name="reference" maxLength="100" required /></label></div>
           <label>Disbursement remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label><button className="accent" disabled={busy}>Record disbursement and send to QC</button>
         </form>}
