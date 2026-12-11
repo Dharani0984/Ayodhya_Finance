@@ -184,7 +184,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const currentStage=workflowStages[currentStageIndex];
   const configuredTabs=detail?.product_configuration?.application_stage?.tabs;
   const visibleTabs=Array.isArray(configuredTabs)&&configuredTabs.length?configuredTabs:appTabs;
-  return <div className="application-stage-page">
+  return <div className={"application-stage-page"+(directDetail?" application-detail-mode":"")}>
     <div className="page-heading"><div><span className="eyebrow">{directDetail?'APPLICATION DETAILS · LOS WORKFLOW':'PERSONAL / EMPLOYEE LOAN · APPLICATION STAGE'}</span><h1>{detail?(detail.application_number||detail.lead_number||'Application details'):(directDetail?'Loading application…':'New Lead')}</h1><p>{detail?`${detail.stage||'Application'} stage · Current step: ${detail.step||'—'}`:'Lead registration through Sales Submission.'}</p></div>{!directDetail&&<button type="button" onClick={()=>{setActiveCase(null);setDetail(null);setTab('Summary');}}>＋ New Lead</button>}</div>
     {error&&<p className="org-alert error" role="alert">{error}</p>}{notice&&<p className="org-alert success" role="status">{notice}</p>}
     {!directDetail&&<section className="panel application-stage-filters">
@@ -223,28 +223,27 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     {!detail&&!directDetail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div><a href={'/api/los/application/leads/export.csv?'+new URLSearchParams({...filters,...(selectedBranch?{branch_id:String(selectedBranch)}:{})}).toString()} target="_blank" rel="noreferrer">Export CSV</a></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{x.mobile} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_code} / {x.sub_product_code}</td><td>₹{x.requested_amount}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
     {directDetail&&!detail&&!error&&<section className="panel entry"><p>Loading the selected application workflow…</p></section>}
     {detail&&<><section className="panel application-stage-summary"><div><small>Branch</small><strong>{detail.branch_name_snapshot}</strong></div><div><small>SM / BM</small><strong>{detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot}</strong></div><div><small>Product</small><strong>{detail.product_code} / {detail.sub_product_code}</strong></div><div><small>Amount / tenure</small><strong>₹{detail.requested_amount} · {detail.tenure_months} months</strong></div><div><small>Stage / status</small><strong>{detail.stage} · {detail.status}</strong></div><div><small>Application</small><strong>{detail.application_number||detail.lead_number}</strong></div></section>
-      <div className="application-detail-layout"><aside className="application-detail-menu">
+      <div className="application-detail-layout"><aside className="application-detail-menu"><details className="application-menu-accordion" open><summary><span className="application-menu-icon">▣</span><span><strong>Application</strong><small>Case navigation</small></span><span className="application-menu-chevron">⌄</span></summary><div className="application-menu-contents">
       {((session?.role_codes||[]).some(code=>['BM','ADMIN','SUPER_ADMIN'].includes(code)))&&<details className="application-sourcing-change"><summary>Change sourcing officer</summary><form className="form-grid" onSubmit={saveSourcingChange}><label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={e=>setSourcingChange({...sourcingChange,employee_id:e.target.value})}><option value="">Choose officer</option>{employees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label><label>Reason<input required minLength="3" value={sourcingChange.reason} onChange={e=>setSourcingChange({...sourcingChange,reason:e.target.value})}/></label><button className="accent" disabled={busy}>Save assignment</button></form></details>}
-      <div className="application-menu-label">Workflow stages</div>
-      <nav className="workflow-ribbon" aria-label="Application workflow stages">{workflowStages.map((item,index)=>{
+      <details className="application-menu-section" open><summary><span className="application-submenu-icon stage-icon">◈</span>Workflow stages</summary><nav className="workflow-ribbon" aria-label="Application workflow stages">{workflowStages.map((item,index)=>{
         const state=index<currentStageIndex?'completed':index===currentStageIndex?'current':'locked';
         return <button type="button" key={item.code||item.label} className={'workflow-step '+state}
           aria-current={state==='current'?'step':undefined} disabled={state==='locked'}
           title={item.label+' · '+state}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{item.label}</span></button>;
-      })}</nav>
-      <nav className="workflow-step-row" aria-label={detail.stage+' steps'}>{(currentStage?.steps||[]).map(step=>{
+      })}</nav></details>
+      <details className="application-menu-section" open><summary><span className="application-submenu-icon step-icon">◉</span>Current stage steps</summary><nav className="workflow-step-row" aria-label={detail.stage+' steps'}>{(currentStage?.steps||[]).map(step=>{
         const status=detail.step_state?.[step.label]||'Pending';
         const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Login Fee':'Fees','Sales Submission':'Summary'})[step.label]||'Summary';
         return <button type="button" key={step.code||step.label} className={'workflow-step-chip '+status.toLowerCase().replaceAll(' ','-')}
           aria-current={detail.step===step.label?'step':undefined} aria-label={step.label+': '+status} onClick={()=>setTab(targetTab)}>
           <span className="step-status-icon">{status==='Completed'?'✓':status==='In Progress'?'●':status==='Rework'?'↶':'○'}</span><span>{step.label}</span>
         </button>;
-      })}</nav>
-      <div className="application-menu-label">Application sections</div>
-      <nav className="org-tabs application-stage-tabs" aria-label="Application tabs">{visibleTabs.map(item=>{
+      })}</nav></details>
+      <details className="application-menu-section"><summary><span className="application-submenu-icon tabs-icon">▤</span>Application sections</summary><nav className="org-tabs application-stage-tabs" aria-label="Application tabs">{visibleTabs.map(item=>{
         const name=typeof item==='string'?item:item.label;
         return <button type="button" className={tab===name?'selected':''} key={name} onClick={()=>setTab(name)}>{name}</button>;
-      })}</nav></aside><main className="application-detail-content">
+      })}</nav></details></div></details></aside><main className="application-detail-content">
+      {!detail.application_number&&!detail.legacy_application_id&&tab==='Summary'&&<section className="panel application-lead-preview"><h2>Lead details</h2><dl><div><dt>Customer</dt><dd>{detail.customer_name||'—'}</dd></div><div><dt>Mobile</dt><dd>{detail.mobile||'—'}</dd></div><div><dt>PAN</dt><dd>{detail.pan||'Not provided'}</dd></div><div><dt>Email</dt><dd>{detail.email||'—'}</dd></div><div><dt>Purpose</dt><dd>{detail.loan_purpose||'—'}</dd></div><div><dt>Source</dt><dd>{detail.source||'—'}</dd></div></dl></section>}
       {!detail.application_number&&!detail.legacy_application_id&&<section className="panel application-conversion-prompt"><div><h2>This record is still a lead</h2><p>Its number starts with LD and its status is Lead. Convert it to create an application number and unlock application entry.</p></div><button className="accent" onClick={convert} disabled={busy}>{busy?'Converting…':'Convert to Application'}</button></section>}
       {detail.application_number&&<>
         {tab==='Borrower'&&renderFields(borrowerFields,'borrower','Borrower')}
