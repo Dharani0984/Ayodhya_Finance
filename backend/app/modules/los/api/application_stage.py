@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile\nfrom fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
@@ -35,43 +35,26 @@ def _receipt_pdf(lines):
             commands.append("0 -22 Td")
         commands.append("({}) Tj".format(escape(line)))
     commands.append("ET")
-    stream = "
-".join(commands).encode("ascii")
+    stream = "\\n".join(commands).encode("ascii")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Length %d >>
-stream
-" % len(stream) + stream + b"
-endstream",
+        b"<< /Length %d >>\\nstream\\n" % len(stream) + stream + b"\\nendstream",
     ]
-    output = bytearray(b"%PDF-1.4
-")
+    output = bytearray(b"%PDF-1.4\\n")
     offsets = [0]
     for number, body in enumerate(objects, 1):
         offsets.append(len(output))
-        output.extend(("%d 0 obj
-" % number).encode("ascii") + body + b"
-endobj
-")
+        output.extend(("%d 0 obj\\n" % number).encode("ascii") + body + b"\\nendobj\\n")
     xref = len(output)
-    output.extend(("xref
-0 %d
-0000000000 65535 f 
-" % (len(objects)+1)).encode("ascii"))
+    output.extend(("xref\\n0 %d\\n0000000000 65535 f \\n" % (len(objects)+1)).encode("ascii"))
     for offset in offsets[1:]:
-        output.extend(("%010d 00000 n 
-" % offset).encode("ascii"))
-    output.extend(("trailer
-<< /Size %d /Root 1 0 R >>
-startxref
-%d
-%%%%EOF" %
+        output.extend(("%010d 00000 n \\n" % offset).encode("ascii"))
+    output.extend(("trailer\\n<< /Size %d /Root 1 0 R >>\\nstartxref\\n%d\\n%%%%EOF" %
                    (len(objects)+1, xref)).encode("ascii"))
     return bytes(output)
-
 
 def create_application_stage_router(actor_dependency):
     router = APIRouter(prefix="/api/los/application", tags=["Application Stage"])
