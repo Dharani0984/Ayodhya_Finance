@@ -366,3 +366,36 @@ Run the React app from `frontend/` with `npm ci` and `npm run dev`. Run the
 component tests with `npm test`, menu-group browser smoke checks with
 `npm run test:e2e` (Chromium required), and produce the release bundle with
 `npm run build`.
+
+
+## LOS workflow redesign
+
+Workflow migration \`0011_workflow_redesign\` versions the new 8-stage layout in
+\`workflow_master\` and snapshots revisions in \`workflow_master_versions\`.
+Revision \`0012_workflow_case_normalization\` safely maps legacy stage and step
+labels, including submitted Sales cases into Pre-Ops and already disbursed QC
+cases into Disbursal/Payout. Existing application IDs and stage-history row IDs
+are retained; history values are normalized in place. Both downgrades preserve
+the new data to avoid rolling back cases that have progressed under the new flow.
+
+Apply the LOS migrations from the repository root:
+
+\`\`\`powershell
+.\\.venv\\Scripts\\python.exe -m alembic -c backend\\services\\los\\alembic.ini upgrade head
+\`\`\`
+
+The case detail layout displays the stage ribbon, current-stage steps and
+product-configured case tabs as three separate rows. Housing/LAP show Property,
+vehicle products show Vehicle, Gold shows Gold; other products omit the
+collateral tab. Valuation and Legal (TSR) are parallel and only shown for
+Housing/LAP. The Documents tab includes an All documents / Rejected Docs filter.
+Unimplemented product tabs render a configured placeholder. LMS boarding is
+published after payout as the \`lms.boarding.requested\` v1 event.
+
+Workflow master APIs: \`GET /api/workflow-master\`, \`PUT /api/workflow-master\`
+(create a pending version), and
+\`POST /api/workflow-master/versions/{version_id}/approve|reject\`. Approver
+must differ from maker. Case movement history remains available at
+\`GET /api/branches/{branch}/cases/{number}/history\`.
+
+Workflow tests: \`python -m pytest -q tests/test_workflow_redesign.py\`.
