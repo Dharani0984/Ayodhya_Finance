@@ -549,3 +549,47 @@ button,input,select{border-radius:6px}
 .application-conversion-prompt p{margin:0;color:#66758b;font-size:12px;line-height:1.45}
 .application-conversion-prompt .accent{flex:none;min-height:38px;padding:8px 14px}
 @media(max-width:560px){.application-conversion-prompt{align-items:stretch;flex-direction:column}}
+
+
+/* Compact, animated case navigation grouped under one Application accordion. */
+.application-detail-mode{gap:8px}
+.application-detail-mode .page-heading{margin:0;padding-block:2px}
+.application-detail-mode .page-heading .eyebrow{font-size:9px}
+.application-detail-mode .page-heading h1{margin:2px 0;font-size:22px;line-height:1.15}
+.application-detail-mode .page-heading p{margin:1px 0;font-size:12px}
+.application-detail-mode .application-stage-summary{padding:9px 11px;gap:8px}
+.application-detail-mode .application-stage-summary small{font-size:10px}
+.application-detail-mode .application-stage-summary strong{font-size:11px}
+.application-detail-menu{gap:6px;padding:8px}
+.application-menu-accordion{min-width:0}
+.application-menu-accordion>summary{display:grid;grid-template-columns:34px minmax(0,1fr) 18px;align-items:center;gap:9px;min-height:48px;padding:7px 9px;border:1px solid #dfe6f4;border-radius:10px;background:linear-gradient(115deg,#f2f5ff,#f7f2ff 55%,#f3fbff);color:#263956;cursor:pointer;list-style:none;transition:box-shadow .2s,border-color .2s,transform .2s}
+.application-menu-accordion>summary::-webkit-details-marker,.application-menu-section>summary::-webkit-details-marker{display:none}
+.application-menu-accordion>summary:hover{border-color:#a8b9f5;box-shadow:0 5px 15px #4260bc1a;transform:translateY(-1px)}
+.application-menu-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:linear-gradient(145deg,#315fe8,#8d57e8);color:#fff;font-size:17px;box-shadow:0 4px 10px #315fe83b}
+.application-menu-accordion>summary strong,.application-menu-accordion>summary small{display:block}
+.application-menu-accordion>summary strong{font-size:13px}
+.application-menu-accordion>summary small{margin-top:2px;color:#7b879a;font-size:10px}
+.application-menu-chevron{color:#71809a;transition:transform .2s}
+.application-menu-accordion[open]>summary .application-menu-chevron{transform:rotate(180deg)}
+.application-menu-contents{display:grid;gap:7px;padding-top:7px;animation:application-menu-in .18s ease-out}
+.application-menu-section{min-width:0;padding:6px;border:1px solid #e8ecf3;border-radius:9px;background:#fbfcff}
+.application-menu-section>summary{display:flex;align-items:center;gap:8px;min-height:29px;padding:3px 4px;color:#495a73;font-size:11px;font-weight:750;cursor:pointer;list-style:none}
+.application-menu-section>summary::after{content:'+';margin-left:auto;color:#8491a4;font-size:14px}
+.application-menu-section[open]>summary::after{content:'−'}
+.application-submenu-icon{display:grid;place-items:center;width:23px;height:23px;border-radius:7px;color:white;font-size:13px;box-shadow:0 3px 8px #14233a1c}
+.application-submenu-icon.stage-icon{background:linear-gradient(145deg,#f0a531,#d97851)}
+.application-submenu-icon.step-icon{background:linear-gradient(145deg,#3c7de0,#6e58d9)}
+.application-submenu-icon.tabs-icon{background:linear-gradient(145deg,#16a78b,#298ac7)}
+.application-menu-section .workflow-ribbon,.application-menu-section .workflow-step-row,.application-menu-section .application-stage-tabs{margin-top:5px}
+.application-detail-menu .workflow-step{transition:transform .16s ease,filter .16s ease,box-shadow .16s ease}
+.application-detail-menu .workflow-step:not(:disabled):hover{transform:translateX(2px);filter:saturate(1.15);box-shadow:0 4px 10px #182b451f}
+.application-detail-menu .workflow-step-chip,.application-detail-menu .application-stage-tabs button{transition:transform .16s ease,border-color .16s ease,background .16s ease,box-shadow .16s ease}
+.application-detail-menu .workflow-step-chip:hover,.application-detail-menu .application-stage-tabs button:hover{transform:translateX(2px);box-shadow:0 3px 8px #182b4514}
+.application-lead-preview{padding:12px 14px}
+.application-lead-preview h2{margin:0 0 10px;font-size:15px}
+.application-lead-preview dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0}
+.application-lead-preview dl>div{min-width:0;padding:9px 10px;border:1px solid #e8edf4;border-radius:9px;background:#fbfcfe}
+.application-lead-preview dt{color:#8390a2;font-size:10px;font-weight:700}
+.application-lead-preview dd{margin:4px 0 0;color:#283a53;font-size:12px;font-weight:650;overflow-wrap:anywhere}
+@keyframes application-menu-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:560px){.application-lead-preview dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
