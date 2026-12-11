@@ -200,6 +200,14 @@ def create_application_stage_router(actor_dependency):
         if data.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", data.email):
             raise HTTPException(422, "Enter a valid email address")
         product = get_application_product(data.product_code, data.sub_product_code)
+        product_rules = (product.get("configuration") or {}).get("application_stage") or {}
+        source_options = product_rules.get("sources") or []
+        if not source_options:
+            raise HTTPException(409, "Lead source options are not configured for the approved product")
+        if data.source not in source_options:
+            raise HTTPException(422, "Choose a lead source configured for the approved product")
+        if data.date_of_birth >= date.today():
+            raise HTTPException(422, "Date of birth must be earlier than today")
         failures = []
         if product.get("amount_min") is not None and data.requested_amount < Decimal(str(product["amount_min"])):
             failures.append({"rule_code": "AMOUNT_MIN", "actual": str(data.requested_amount), "threshold": str(product["amount_min"])})
@@ -217,6 +225,9 @@ def create_application_stage_router(actor_dependency):
             return value.get("value") if isinstance(value, dict) else value
         age_min = policy_number("age_min_at_application_years")
         age_max = policy_number("age_max_at_application_years")
+        maturity_max = policy_number("age_max_at_maturity_years")
+        if age_min is None or age_max is None or maturity_max is None:
+            raise HTTPException(409, "Approved minimum and maximum age policies are required before lead registration")
         if age_min is not None and age < int(age_min):
             failures.append({"rule_code": "AGE_MIN", "actual": age, "threshold": age_min})
         if age_max is not None and age > int(age_max):
@@ -226,8 +237,7 @@ def create_application_stage_router(actor_dependency):
         import calendar
         maturity_date = date(maturity_year, maturity_month, min(today.day, calendar.monthrange(maturity_year, maturity_month)[1]))
         maturity_age = maturity_date.year - data.date_of_birth.year - ((maturity_date.month, maturity_date.day) < (data.date_of_birth.month, data.date_of_birth.day))
-        maturity_max = policy_number("age_max_at_maturity_years")
-        if maturity_max is not None and maturity_age > int(maturity_max):
+        if maturity_age > int(maturity_max):
             failures.append({"rule_code": "AGE_MAX_AT_MATURITY", "actual": maturity_age, "threshold": maturity_max})
         if failures:
             raise HTTPException(422, {"message": "Lead does not meet approved product limits or age policy",
@@ -505,13 +515,18 @@ def create_application_stage_router(actor_dependency):
                               if item.get("code") == "lead_registration"), None)
             if not entry_step or not lead_step:
                 raise HTTPException(503, "Application workflow steps are incomplete")
-            step = entry_step if row["application_number"] else lead_step
+            psr_step = workflow_step(row["product_code"], "psr_upload") if code == "psr" else None
+            step = psr_step["label"] if psr_step else (entry_step if row["application_number"] else lead_step)
             state = dict(row["step_state"] or {})
             required_sections = app_rules.get("mandatory_sections") or []
             completed_sections = {item["section_code"] for item in connection.execute(
                 select(sections.c.section_code).where(sections.c.case_id == case_id,
                     sections.c.completion_status == "COMPLETE")).mappings()}
-            state[step] = "Completed" if required_sections and set(required_sections).issubset(completed_sections) else "In Progress"
+            entry_complete = required_sections and set(required_sections).issubset(completed_sections)
+            if psr_step:
+                state[psr_step["label"]] = "Completed" if completion_status == "COMPLETE" else "In Progress"
+            else:
+                state[entry_step if row["application_number"] else lead_step] = "Completed" if entry_complete else "In Progress"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
                 step_state=state, updated_at=now()))
         publish_change(user, "application_section", case_id, "UPDATE", row["branch_id"],
