@@ -493,6 +493,8 @@ def create_application_stage_router(actor_dependency):
                 if not lookup:
                     raise HTTPException(422, "{} is not a valid serviceable pincode".format(key))
         completion_status = data.get("completion_status", "DRAFT")
+        if completion_status not in {"DRAFT", "COMPLETE"}:
+            raise HTTPException(422, "Completion status must be DRAFT or COMPLETE")
         if completion_status == "COMPLETE":
             missing = [key for key in rule.get("mandatory_fields", [])
                        if payload.get(key) is None or str(payload.get(key)).strip() == ""]
