@@ -31,7 +31,7 @@ const communicationFields = [
   ['communication_language','Preferred language','select'],['communication_channel','Communication preference','text']
 ];
 
-export default function ApplicationStage({request, branch, session, onBranchChange}) {
+export default function ApplicationStage({request, branch, session, onBranchChange, initialLeadId=null}) {
   const [options,setOptions]=useState({branches:[],employees:[],products:[]});
   const [selectedBranch,setSelectedBranch]=useState(branch||'');
   const [employees,setEmployees]=useState([]);
@@ -83,6 +83,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     catch(e){setError(e.message);}
   }
   useEffect(()=>{loadOptions(selectedBranch);},[]);
+  useEffect(()=>{if(initialLeadId)loadCase(initialLeadId);},[initialLeadId]);
   useEffect(()=>{loadLeads();loadTasks();},[selectedBranch,filters.status,filters.product_code,filters.search,filters.source,filters.sourcing_employee_id,filters.from_date,filters.to_date]);
   useEffect(()=>{if(selectedBranch)loadOptions(selectedBranch);},[selectedBranch]);
   useEffect(()=>{if(branch&&String(branch)!==String(selectedBranch))setSelectedBranch(String(branch));},[branch]);
