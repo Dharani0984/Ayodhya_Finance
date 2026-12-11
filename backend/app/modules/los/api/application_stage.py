@@ -363,7 +363,10 @@ def create_application_stage_router(actor_dependency):
                 .order_by(fees.c.created_at.desc())).mappings().all()
             timeline = connection.execute(select(history).where(history.c.case_id == case_id)
                 .order_by(history.c.created_at.desc())).mappings().all()
-        return {**row, "sections": [dict(x) for x in sections_rows],
+        product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        return {**row, "product_configuration": product_master.get("configuration") or {},
+            "document_checklist": product_master.get("document_checklist") or [],
+            "sections": [dict(x) for x in sections_rows],
             "documents": [dict(x) for x in documents], "login_fee_receipts": [dict(x) for x in receipts],
             "timeline": [dict(x) for x in timeline]}
 
