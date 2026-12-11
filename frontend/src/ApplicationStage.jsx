@@ -84,6 +84,14 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       customer_name:lead.customer_name?.trim(),mobile:lead.mobile?.trim(),pan:lead.pan?.trim().toUpperCase()||null,
       email:lead.email?.trim()||null};
     try {
+      const duplicateQuery=new URLSearchParams({mobile:body.mobile,product_code:body.product_code});
+      if(body.pan)duplicateQuery.set('pan',body.pan);
+      duplicateQuery.set('branch_id',String(body.branch_id));
+      const duplicateResult=await request('/los/application/dedupe?'+duplicateQuery.toString());
+      if(duplicateResult.matches?.length&&!body.duplicate_override_reason_code) {
+        const refs=duplicateResult.matches.map(item=>item.application_number||item.lead_number).join(', ');
+        throw new Error('Possible matching applications: '+refs+'. Enter an approved duplicate override reason code to proceed.');
+      }
       const created=await request('/los/application/leads',body,'POST');
       setLead({branch_id:selectedBranch,product_code:body.product_code,sub_product_code:body.sub_product_code,source:''});
       setNotice('Lead '+created.lead_number+' saved. Possible matches: '+(created.possible_duplicates?.length||0)+'.');
@@ -168,7 +176,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         <button className="accent" disabled={busy||!canCreate}>{busy?'Saving…':'Save lead'}</button>
       </form>
     </section>}
-    {!detail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{x.mobile} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_code} / {x.sub_product_code}</td><td>₹{x.requested_amount}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
+    {!detail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div><a href={'/api/los/application/leads/export.csv'+(selectedBranch?'?branch_id='+selectedBranch:'')} target="_blank" rel="noreferrer">Export CSV</a></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{x.mobile} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_code} / {x.sub_product_code}</td><td>₹{x.requested_amount}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
     {detail&&<><section className="panel application-stage-summary"><div><small>Branch</small><strong>{detail.branch_name_snapshot}</strong></div><div><small>SM / BM</small><strong>{detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot}</strong></div><div><small>Product</small><strong>{detail.product_code} / {detail.sub_product_code}</strong></div><div><small>Amount / tenure</small><strong>₹{detail.requested_amount} · {detail.tenure_months} months</strong></div><div><small>Stage / status</small><strong>{detail.stage} · {detail.status}</strong></div><div><small>Application</small><strong>{detail.application_number||detail.lead_number}</strong></div></section>
       <nav className="org-tabs application-stage-tabs" aria-label="Application tabs">{appTabs.map(name=><button type="button" className={tab===name?'selected':''} key={name} onClick={()=>setTab(name)}>{name}</button>)}</nav>
       {!detail.application_number&&<section className="panel entry"><h2>Lead registration complete</h2><p>Convert this lead to an application to unlock entry tabs.</p><button className="accent" onClick={convert} disabled={busy}>Convert to Application</button></section>}
