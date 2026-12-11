@@ -465,3 +465,32 @@ button,input,select{border-radius:6px}
 .document-filter{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}
 .document-filter select{padding:5px 8px;font-size:11px}
 @media(max-width:760px){.workflow-step-row{padding:5px}.application-meta-bar{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:8px}.application-meta-bar>div:nth-child(2n){border:0}.application-meta-bar>div{padding:0 8px}}
+
+/* Personal / Employee Application-stage screens */
+.application-stage-page{display:grid;gap:14px;min-width:0}
+.application-stage-page .panel{min-width:0}
+.application-stage-filters{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:10px;padding:12px}
+.application-stage-form .form-grid{display:grid;grid-template-columns:repeat(3,minmax(160px,1fr));gap:10px 14px}
+.application-stage-form .form-grid label{min-width:0}
+.application-stage-form .form-grid input,.application-stage-form .form-grid select{width:100%;min-height:36px;padding:6px 9px}
+.application-stage-form .form-grid textarea{min-height:72px}
+.application-stage-form .field-wide{grid-column:1/-1}
+.application-stage-summary{display:grid;grid-template-columns:repeat(6,minmax(110px,1fr));gap:12px;padding:13px}
+.application-stage-summary div{display:grid;align-content:start;gap:3px;min-width:0}
+.application-stage-summary strong{overflow-wrap:anywhere;font-size:13px}
+.workflow-step-row,.workflow-ribbon{display:flex;gap:7px;overflow:auto;padding:8px 2px;scrollbar-width:thin}
+.workflow-step-chip{display:flex;align-items:center;gap:7px;white-space:nowrap;min-height:36px;padding:6px 10px}
+.workflow-step-chip.completed{border-color:#64a67c;background:#effaf2}
+.workflow-step-chip.in-progress,.workflow-step-chip.current{border-color:#3560dd;color:#244dc2;background:#eef3ff}
+.workflow-step-chip.pending,.workflow-step-chip.locked{color:#69716f}
+.application-stage-tabs{display:flex;gap:7px;overflow:auto;padding:6px 2px}
+.application-stage-tabs button{white-space:nowrap}
+.application-document-preview{display:block;width:min(100%,720px);height:360px;margin:12px 0;border:1px solid var(--line);border-radius:10px;background:#f6f7f6}
+.application-psr-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:14px}
+.application-psr-gallery figure{margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}
+.application-psr-gallery img{display:block;width:100%;height:150px;object-fit:cover}
+.application-psr-gallery figcaption{padding:8px;font-size:12px;overflow-wrap:anywhere}
+.application-my-tasks{padding:12px}
+.application-stage-page .table-scroll{max-width:100%;overflow:auto}
+@media(max-width:900px){.application-stage-summary{grid-template-columns:repeat(3,minmax(110px,1fr))}.application-stage-filters{grid-template-columns:repeat(2,minmax(140px,1fr))}.application-stage-form .form-grid{grid-template-columns:repeat(2,minmax(140px,1fr))}}
+@media(max-width:560px){.application-stage-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.application-stage-filters,.application-stage-form .form-grid{grid-template-columns:1fr}.application-stage-form .field-wide{grid-column:auto}}
