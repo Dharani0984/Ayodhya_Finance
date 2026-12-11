@@ -183,7 +183,20 @@ def create_application_stage_router(actor_dependency):
     def options(branch_id: int | None = None, user: int = Depends(actor_dependency)):
         branches = accessible_branches(user)
         employees = branch_sourcing_employees(user, branch_id) if branch_id else []
-        return {"branches": branches, "employees": employees, "products": list_application_products()}
+        master = table("los", "workflow_master")
+        with database("los").connect() as connection:
+            workflow = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none() or {}
+        configured = (workflow.get("products") or {})
+        products = []
+        for item in list_application_products():
+            flow = configured.get(item["product_code"])
+            if not flow or not any(stage.get("label") == "Application" for stage in flow.get("stages") or []):
+                continue
+            item = dict(item)
+            item["configuration"] = {**(item.get("configuration") or {}),
+                "application_stage": flow.get("application_stage") or {}}
+            products.append(item)
+        return {"branches": branches, "employees": employees, "products": products}
 
     @router.get("/branches/{branch_id}/sourcing-employees")
     def source_employees(branch_id: int, user: int = Depends(actor_dependency)):
@@ -207,7 +220,8 @@ def create_application_stage_router(actor_dependency):
         if data.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", data.email):
             raise HTTPException(422, "Enter a valid email address")
         product = get_application_product(data.product_code, data.sub_product_code)
-        product_rules = (product.get("configuration") or {}).get("application_stage") or {}
+        _, _, configured_product = application_workflow(data.product_code)
+        product_rules = configured_product.get("application_stage") or {}
         source_options = product_rules.get("sources") or []
         if not source_options:
             raise HTTPException(409, "Lead source options are not configured for the approved product")
