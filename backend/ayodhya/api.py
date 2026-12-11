@@ -138,6 +138,10 @@ class WorkflowMasterUpdate(BaseModel):
     change_reason: str = Field(default="Workflow configuration update", min_length=5, max_length=500)
 
 
+class WorkflowMasterDecision(BaseModel):
+    remarks: str = Field(default="", max_length=500)
+
+
 def validate_workflow_master(configuration):
     stages = configuration.get("stages") if isinstance(configuration, dict) else None
     if not isinstance(stages, list) or len(stages) != len(WORKFLOW_STAGE_SUBSTAGES):
@@ -337,7 +341,7 @@ def save_workflow_master(data: WorkflowMasterUpdate, user: Actor):
 
 
 @app.post("/api/workflow-master/versions/{version_id}/approve")
-def approve_workflow_master(version_id: int, data: ReviewInput, user: Actor):
+def approve_workflow_master(version_id: int, data: WorkflowMasterDecision, user: Actor):
     require_super_admin(user)
     master, versions = table("los", "workflow_master"), table("los", "workflow_master_versions")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -360,7 +364,7 @@ def approve_workflow_master(version_id: int, data: ReviewInput, user: Actor):
 
 
 @app.post("/api/workflow-master/versions/{version_id}/reject")
-def reject_workflow_master(version_id: int, data: ReviewInput, user: Actor):
+def reject_workflow_master(version_id: int, data: WorkflowMasterDecision, user: Actor):
     require_super_admin(user)
     versions = table("los", "workflow_master_versions")
     with database("los").begin() as connection:
