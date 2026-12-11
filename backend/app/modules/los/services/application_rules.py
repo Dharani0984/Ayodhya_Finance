@@ -36,3 +36,13 @@ def active_product_pan_matches(rows, product_code, pan):
     return [row for row in rows
         if row.get("product_code") == product_code and row.get("pan") == pan and pan
         and row.get("status") not in {"Rejected", "Cancelled", "Closed"}]
+
+
+def matches_step_owner(owner_role, role_codes):
+    if not owner_role:
+        return False
+    if isinstance(owner_role, str):
+        allowed = {part.strip().upper() for part in __import__("re").split(r"[,/|+]", owner_role)}
+    else:
+        allowed = {str(part).upper() for part in owner_role}
+    return bool(allowed.intersection({str(role).upper() for role in role_codes}))
