@@ -245,7 +245,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         const name=typeof item==='string'?item:item.label;
         return <button type="button" className={tab===name?'selected':''} key={name} onClick={()=>setTab(name)}>{name}</button>;
       })}</nav></aside><main className="application-detail-content">
-      {!detail.application_number&&<section className="panel entry"><h2>Lead registration complete</h2><p>Convert this lead to an application to unlock entry tabs.</p><button className="accent" onClick={convert} disabled={busy}>Convert to Application</button></section>}
+      {!detail.application_number&&!detail.legacy_application_id&&<section className="panel application-conversion-prompt"><div><h2>This record is still a lead</h2><p>Its number starts with LD and its status is Lead. Convert it to create an application number and unlock application entry.</p></div><button className="accent" onClick={convert} disabled={busy}>{busy?'Converting…':'Convert to Application'}</button></section>}
       {detail.application_number&&<>
         {tab==='Borrower'&&renderFields(borrowerFields,'borrower','Borrower')}
         {tab==='Financial'&&renderFields(financialFields,'employment_income','Employment and Income')}
