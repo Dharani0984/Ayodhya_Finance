@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, pool
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
-url = os.environ["AUDIT_DATABASE_URL"]
+url = os.getenv("AUDIT_DATABASE_URL") or os.environ["LOS_DATABASE_URL"]
 
 if context.is_offline_mode():
     context.configure(url=url, literal_binds=True, version_table="audit_alembic_version")
