@@ -19,7 +19,7 @@ from app.modules.product_policy.public import (
     calculate_application_fees, get_application_product,
     get_document_checklist, list_application_products,
 )
-from app.modules.masters.public import get_reason_code, get_city_by_pincode, add_working_hours
+from app.modules.masters.public import get_reason_code, list_reason_codes, get_city_by_pincode, add_working_hours
 from app.modules.audit.public import make_event, publish_event
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
@@ -181,7 +181,8 @@ def create_application_stage_router(actor_dependency):
             item["configuration"] = {**(item.get("configuration") or {}),
                 "application_stage": flow.get("application_stage") or {}}
             products.append(item)
-        return {"branches": branches, "employees": employees, "products": products}
+        return {"branches": branches, "employees": employees, "products": products,
+            "duplicate_override_reasons": list_reason_codes("DUPLICATE_OVERRIDE", "Application")}
 
     @router.get("/branches/{branch_id}/sourcing-employees")
     def source_employees(branch_id: int, user: int = Depends(actor_dependency)):
@@ -257,7 +258,7 @@ def create_application_stage_router(actor_dependency):
             if not data.duplicate_override_reason_code:
                 raise HTTPException(409, {"message": "Possible duplicate applications found. Select a reason to proceed.",
                                           "matches": matches})
-            reason = get_reason_code(data.duplicate_override_reason_code, "DUPLICATE", "Application")
+            reason = get_reason_code(data.duplicate_override_reason_code, "DUPLICATE_OVERRIDE", "Application")
             if reason is None:
                 raise HTTPException(422, "Select an active duplicate override reason code")
             if active_same and not has_role(user, {"ADMIN", "SUPER_ADMIN"}, data.branch_id):
