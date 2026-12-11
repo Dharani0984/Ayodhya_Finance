@@ -54,6 +54,14 @@ def create_application_stage_router(actor_dependency):
         return application_stage, pre_ops_stage, product_config
 
 
+    def workflow_step(product_code, step_code):
+        app_stage, pre_ops_stage, _ = application_workflow(product_code)
+        for stage_config in (app_stage, pre_ops_stage):
+            for item in stage_config.get("steps") or []:
+                if item.get("code") == step_code:
+                    return item
+        return None
+
     def actor_role(user_id, branch_id):
         roles = {row["code"] for row in identify(user_id, branch_id)}
         return roles
@@ -466,7 +474,10 @@ def create_application_stage_router(actor_dependency):
                 reference_number=reference_number, payment_date=payment_date, collected_by=user,
                 status="POSTED", created_at=stamp))
             fee_id = result.inserted_primary_key[0]
-            state = dict(row["step_state"] or {}); state["Login Fee"] = "Completed"
+            state = dict(row["step_state"] or {})
+            fee_step = workflow_step(row["product_code"], "login_fee")
+            if fee_step:
+                state[fee_step["label"]] = "Completed"
             connection.execute(stages.update().where(stages.c.id == case_id).values(step_state=state, updated_at=stamp))
             history_entry(connection, case_id, user, "LOGIN_FEE_POSTED", row["step"], row["step"],
                           row["status"], row["status"], {"receipt_number": receipt_number, "total_amount": str(total)})
@@ -505,12 +516,26 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(409, "Product Application tab requirements are not configured in the approved product master")
         missing_sections = [code for code in required_sections
                             if code not in saved_sections or saved_sections[code]["completion_status"] != "COMPLETE"]
-        if missing_docs or missing_sections or not posted_fee:
+        application_stage, pre_ops_stage, _ = application_workflow(row["product_code"])
+        state = dict(row["step_state"] or {})
+        documents_step = workflow_step(row["product_code"], "documents_upload")
+        sales_step = workflow_step(row["product_code"], "sales_submission")
+        if missing_docs:
+            raise HTTPException(409, {"message": "Mandatory documents are incomplete", "missing_documents": missing_docs})
+        if documents_step:
+            state[documents_step["label"]] = "Completed"
+        if not posted_fee:
+            raise HTTPException(409, {"message": "Login fee must be posted before Sales Submission"})
+        required_steps = [item["label"] for item in application_stage.get("steps", [])
+                          if item.get("mandatory") and item.get("code") != "sales_submission"]
+        missing_steps = [label for label in required_steps
+                         if state.get(label) != "Completed" and label not in {item["label"] for item in application_stage.get("steps", []) if item.get("code") == "documents_upload"}]
+        if missing_sections or missing_steps:
             raise HTTPException(409, {"message": "Application stage checklist is incomplete",
-                "missing_documents": missing_docs, "missing_sections": missing_sections,
-                "login_fee_posted": bool(posted_fee)})
+                "missing_sections": missing_sections, "missing_steps": missing_steps})
+        if not sales_step:
+            raise HTTPException(503, "Sales Submission is not configured for this product")
         stamp = now()
-        _, pre_ops_stage, _ = application_workflow(row["product_code"])
         next_stage_step = (pre_ops_stage.get("steps") or [{}])[0].get("label")
         if not next_stage_step:
             raise HTTPException(503, "Pre-Ops entry step is not configured")
