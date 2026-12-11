@@ -34,6 +34,23 @@ def create_application_stage_router(actor_dependency):
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
+\n    def application_workflow(product_code):
+        master = table("los", "workflow_master")
+        with database("los").connect() as connection:
+            row = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none()
+        if not row:
+            raise HTTPException(503, "Application workflow configuration is unavailable")
+        product_config = (row.get("products") or {}).get(product_code)
+        if not product_config:
+            raise HTTPException(422, "Product has no approved Application workflow configuration")
+        stages_config = product_config.get("stages") or row.get("stages") or []
+        by_label = {item.get("label"): item for item in stages_config}
+        application_stage = by_label.get("Application")
+        pre_ops_stage = by_label.get("Pre-Ops")
+        if not application_stage or not pre_ops_stage:
+            raise HTTPException(503, "Application and Pre-Ops workflow steps are not configured")
+        return application_stage, pre_ops_stage, product_config
+
 
     def actor_role(user_id, branch_id):
         roles = {row["code"] for row in identify(user_id, branch_id)}
@@ -183,9 +200,17 @@ def create_application_stage_router(actor_dependency):
                 raise HTTPException(403, "Only Admin can override an active same-product PAN match")
         code = uuid.uuid4().hex[:10].upper()
         payload = {"product_version_id": product["id"], "application_stage": "Application"}
-        steps = {name: "Pending" for name in ("Lead Registration", "Application Entry",
-            "Documents Upload", "PSR Upload", "Login Fee", "Sales Submission")}
-        steps["Lead Registration"] = "Completed"
+        application_stage, _, _ = application_workflow(data.product_code)
+        configured_steps = application_stage.get("steps") or []
+        if not configured_steps:
+            raise HTTPException(422, "Application steps are not configured for this product")
+        steps = {item["label"]: "Pending" for item in configured_steps}
+        first_step = next((item for item in configured_steps if item.get("code") == "lead_registration"),
+                          configured_steps[0])
+        steps[first_step["label"]] = "Completed"
+        entry_step = next((item["label"] for item in configured_steps
+                           if item.get("sort_order", 0) > first_step.get("sort_order", 0)),
+                          application_stage.get("entry_substage"))
         stamp = now()
         values = {
             "lead_number": f"LD-{stamp:%Y%m%d}-{code}", "application_number": None,
@@ -202,7 +227,7 @@ def create_application_stage_router(actor_dependency):
             "remarks": data.remarks, "duplicate_override": override,
             "duplicate_override_reason_code": data.duplicate_override_reason_code,
             "duplicate_override_reason": data.duplicate_override_reason,
-            "stage": "Application", "step": "Application Entry", "status": "Lead",
+            "stage": "Application", "step": entry_step, "status": "Lead",
             "step_state": steps, "payload": payload, "sales_locked": False,
             "created_by": user, "created_at": stamp, "updated_at": stamp,
         }
@@ -269,9 +294,14 @@ def create_application_stage_router(actor_dependency):
                 number = f"{branch_code}-{product_code}-{year}-{next_value:06d}"
                 old_step, old_status = current["step"], current["status"]
                 step_state = dict(current["step_state"] or {})
-                step_state["Application Entry"] = "In Progress"
+                application_stage, _, _ = application_workflow(current["product_code"])
+                configured_steps = application_stage.get("steps") or []
+                lead_index = next((i for i, item in enumerate(configured_steps)
+                                   if item.get("code") == "lead_registration"), 0)
+                entry_step = configured_steps[min(lead_index + 1, len(configured_steps)-1)]["label"]
+                step_state[entry_step] = "In Progress"
                 connection.execute(stages.update().where(stages.c.id == case_id).values(
-                    application_number=number, step="Application Entry", status="Draft",
+                    application_number=number, step=entry_step, status="Draft",
                     step_state=step_state, updated_at=now()))
                 history_entry(connection, case_id, user, "LEAD_CONVERTED", old_step, "Application Entry",
                               old_status, "Draft", {"application_number": number})
@@ -429,7 +459,11 @@ def create_application_stage_router(actor_dependency):
         missing_docs = [item.get("document_code") or item.get("code") for item in mandatory
                         if not any(doc["document_code"] == (item.get("document_code") or item.get("code"))
                                    and doc["review_status"] != "REJECTED" for doc in uploaded)]
-        required_sections = {"borrower", "employment_income", "references"}
+        product_config = get_application_product(row["product_code"], row["sub_product_code"])
+        app_rules = (product_config.get("configuration") or {}).get("application_stage") or {}
+        required_sections = app_rules.get("mandatory_sections")
+        if not required_sections:
+            raise HTTPException(409, "Product Application tab requirements are not configured in the approved product master")
         missing_sections = [code for code in required_sections
                             if code not in saved_sections or saved_sections[code]["completion_status"] != "COMPLETE"]
         if missing_docs or missing_sections or not posted_fee:
@@ -437,16 +471,21 @@ def create_application_stage_router(actor_dependency):
                 "missing_documents": missing_docs, "missing_sections": missing_sections,
                 "login_fee_posted": bool(posted_fee)})
         stamp = now()
+        _, pre_ops_stage, _ = application_workflow(row["product_code"])
+        next_stage_step = (pre_ops_stage.get("steps") or [{}])[0].get("label")
+        if not next_stage_step:
+            raise HTTPException(503, "Pre-Ops entry step is not configured")
         with database("los").begin() as connection:
             old_step = row["step"]
             state = dict(row["step_state"] or {}); state["Sales Submission"] = "Completed"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
-                step="Document Scrutiny", stage="Pre-Ops", status="Submitted", step_state=state,
+                step=next_stage_step, stage="Pre-Ops", status="Submitted", step_state=state,
                 sales_locked=True, submitted_at=stamp, updated_at=stamp))
-            history_entry(connection, case_id, user, "SALES_SUBMITTED", old_step, "Document Scrutiny",
+            history_entry(connection, case_id, user, "SALES_SUBMITTED", old_step, next_stage_step,
                 row["status"], "Submitted", {"submitted_at": stamp.isoformat()})
-        tat_hours = Decimal(str((get_application_product(row["product_code"], row["sub_product_code"])
-            .get("policies", {}).get("tat_pre_ops_hours") or {}).get("value", 0)))
+        tat_key = (pre_ops_stage.get("steps") or [{}])[0].get("tat_policy_key")
+        tat_value = (product_config.get("policies") or {}).get(tat_key, {}).get("value") if tat_key else None
+        tat_hours = Decimal(str(tat_value or 0))
         due_at = add_working_hours(stamp, float(tat_hours), row["branch_id"]) if tat_hours else None
         publish_change(user, "application", case_id, "SALES_SUBMIT", row["branch_id"],
             old_value={"stage": row["stage"], "status": row["status"]},
