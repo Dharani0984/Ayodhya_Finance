@@ -129,10 +129,60 @@ def get_product(product_code, sub_product_code="STANDARD", version=None):
         row = connection.execute(query).first()
     return dict(row._mapping) if row else None
 
-def create_router(actor_dependency):
+
+def list_application_products(as_of_date=None):
+    """Return effective approved products; callers receive no product-policy tables."""
+    from datetime import date
+    products = table("product_policy", "products")
+    day = date.fromisoformat(as_of_date) if isinstance(as_of_date, str) else as_of_date or date.today()
+    with database("product_policy").connect() as connection:
+        rows = connection.execute(select(products).where(products.c.is_active.is_(True))
+            .order_by(products.c.product_code, products.c.sub_product_code, products.c.version.desc())).mappings().all()
+    latest = {}
+    for item in rows:
+        row = dict(item)
+        if row.get("approval_status") != "APPROVED":
+            continue
+        if row.get("effective_from") and row["effective_from"] > day:
+            continue
+        if row.get("effective_to") and row["effective_to"] < day:
+            continue
+        key = (row["product_code"], row["sub_product_code"])
+        latest.setdefault(key, row)
+    return [{key: row.get(key) for key in ("id", "product_code", "sub_product_code", "version",
+             "product_name", "category", "amount_min", "amount_max", "tenure_min", "tenure_max",
+             "configuration")} for row in latest.values()]
+
+
+def get_application_product(product_code, sub_product_code, as_of_date=None):
+    from datetime import date
+    from app.modules.product_policy.services.policy_engine import _resolve
+    application = {"product_code": product_code, "sub_product_code": sub_product_code,
+                   "as_of_date": as_of_date or date.today().isoformat()}
+    product, policies, day = _resolve(application, test_mode=False)
+    configuration = product.get("configuration") or {}
+    return {
+        "id": product["id"], "product_code": product["product_code"],
+        "sub_product_code": product["sub_product_code"], "version": product["version"],
+        "product_name": product.get("product_name"), "category": product.get("category"),
+        "amount_min": product.get("amount_min"), "amount_max": product.get("amount_max"),
+        "tenure_min": product.get("tenure_min"), "tenure_max": product.get("tenure_max"),
+        "configuration": configuration,
+        "document_checklist": configuration.get("document_checklist", []),
+        "policies": {key: (row.get("policy_value") if isinstance(row.get("policy_value"), dict)
+                           else {"value": row.get("policy_value")}) for key, row in policies.items()},
+        "policy_versions": {key: row.get("version") for key, row in policies.items()},
+        "as_of_date": day.isoformat(),
+    }
+
+
+def get_document_checklist(product_code, sub_product_code, as_of_date=None):
+    return get_application_product(product_code, sub_product_code, as_of_date)["document_checklist"]
+
+\ndef create_router(actor_dependency):
     from app.modules.product_policy.api.router import create_router as build
     return build(actor_dependency)
 
 __all__ = ["calculate_application_fees", "calculate_emi_schedule", "calculate_schedule",
-           "calculate_stage_tat", "check_eligibility", "consume_snapshot", "create_router", "get_product",
+           "calculate_stage_tat", "check_eligibility", "consume_snapshot", "create_router", "get_product",\n           "get_application_product", "get_document_checklist", "list_application_products",
            "publish_snapshot", "record_decision", "subscribe_snapshot_consumer"]
