@@ -372,11 +372,13 @@ component tests with `npm test`, menu-group browser smoke checks with
 
 Workflow migration `0011_workflow_redesign` versions the new 8-stage layout in
 `workflow_master` and snapshots revisions in `workflow_master_versions`.
-Revision `0012_workflow_case_normalization` safely maps legacy stage and step
-labels, including submitted Sales cases into Pre-Ops and already disbursed QC
-cases into Disbursal/Payout. Existing application IDs and stage-history row IDs
-are retained; history values are normalized in place. Both downgrades preserve
-the new data to avoid rolling back cases that have progressed under the new flow.
+Revision `0012_workflow_case_normalization` maps legacy stage and step labels,
+including submitted Sales cases into Pre-Ops and already disbursed QC cases
+into Disbursal/Payout. Revision `0013_product_workflow_snapshots` stores the
+stage and step definitions per product, and `0014_workflow_transition_matrix`
+adds the permitted stage transitions. Existing application IDs and stage-history
+row IDs are retained; history values are normalized in place. Downgrades keep
+these workflow records to protect cases that have progressed under the new flow.
 
 Apply the LOS migrations from the repository root:
 
