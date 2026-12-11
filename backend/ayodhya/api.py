@@ -1339,6 +1339,7 @@ class WorkflowActionInput(BaseModel):
     remarks: str = Field(min_length=2, max_length=500)
     amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
     reference: str | None = Field(default=None, max_length=100)
+    failed_postops_step: str | None = Field(default=None, max_length=80)
     confirmed: bool = False
 
 
@@ -1491,7 +1492,17 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
 
     if record["stage"] != "QC" or record["status"] != "Pending QC":
         raise HTTPException(409, "Only a case awaiting QC can be returned for rework")
-    move_case(record, user, "QC", "Pending QC", "Post-Ops", "Pre-disbursement Clearance",
+    if not data.failed_postops_step:
+        raise HTTPException(422, "Select the Post-Ops step that failed QC")
+    workflow_master = table("los", "workflow_master")
+    with database("los").connect() as connection:
+        workflow_config = connection.execute(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)).scalar_one()
+    product_flow = (workflow_config.get("products") or {}).get(record["product_code"], {})
+    postops = next((stage for stage in product_flow.get("stages", []) if stage.get("code") == "Post-Ops"), {})
+    allowed_steps = {item.get("label") for item in postops.get("steps", [])}
+    if data.failed_postops_step not in allowed_steps:
+        raise HTTPException(422, "Selected rework target is not a configured Post-Ops step for this product")
+    move_case(record, user, "QC", "Pending QC", "Post-Ops", data.failed_postops_step,
               "Rework Required", remarks)
     return {"stage": "Post-Ops", "status": "Rework Required"}
 
