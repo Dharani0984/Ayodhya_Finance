@@ -24,3 +24,20 @@ def put_private_object(key: str, content: bytes, content_type: str) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(content)
     return str(target)
+
+\n\ndef get_private_object(key: str) -> tuple[bytes, str]:
+    if key.startswith("s3://"):
+        import boto3
+        from urllib.parse import urlparse
+        parsed = urlparse(key)
+        client = boto3.client("s3", endpoint_url=os.getenv("LOS_S3_ENDPOINT_URL"),
+            region_name=os.getenv("LOS_S3_REGION", "us-east-1"),
+            aws_access_key_id=os.getenv("LOS_S3_ACCESS_KEY"),
+            aws_secret_access_key=os.getenv("LOS_S3_SECRET_KEY"))
+        result = client.get_object(Bucket=parsed.netloc, Key=parsed.path.lstrip("/"))
+        return result["Body"].read(), result.get("ContentType", "application/octet-stream")
+    path = Path(key).resolve()
+    root = Path(os.getenv("LOS_PRIVATE_DOCUMENT_ROOT", "private-documents")).resolve()
+    if root not in path.parents or not path.is_file():
+        raise FileNotFoundError(key)
+    return path.read_bytes(), "application/octet-stream"
