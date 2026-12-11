@@ -22,6 +22,7 @@ from app.modules.masters.public import get_reason_code, get_city_by_pincode, add
 from app.modules.audit.public import make_event, publish_event
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
+from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 
 
 def create_application_stage_router(actor_dependency):
@@ -421,8 +422,19 @@ def create_application_stage_router(actor_dependency):
         gst = sum((Decimal(item["gst"]) for item in login_charges), Decimal("0"))
         total = (amount + gst).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         stamp = now()
-        receipt_number = f"LF-{row['branch_id']}-{date.today():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
+        receipt_counters = table("los", "application_stage_receipt_counters")
+        receipt_year = payment_date.year
         with database("los").begin() as connection:
+            connection.execute(text("INSERT INTO application_stage_receipt_counters (branch_id, year, last_value) VALUES (:branch, :year, 0) ON DUPLICATE KEY UPDATE last_value=last_value"),
+                {"branch": row["branch_id"], "year": receipt_year})
+            counter = connection.execute(select(receipt_counters).where(
+                receipt_counters.c.branch_id == row["branch_id"],
+                receipt_counters.c.year == receipt_year).with_for_update()).mappings().one()
+            receipt_sequence = counter["last_value"] + 1
+            connection.execute(receipt_counters.update().where(
+                receipt_counters.c.branch_id == row["branch_id"],
+                receipt_counters.c.year == receipt_year).values(last_value=receipt_sequence))
+            receipt_number = "LF-{}-{}-{:08d}".format(row["branch_id"], receipt_year, receipt_sequence)
             result = connection.execute(fees.insert().values(case_id=case_id, receipt_number=receipt_number,
                 amount=amount, gst_amount=gst, total_amount=total, payment_mode=payment_mode,
                 reference_number=reference_number, payment_date=payment_date, collected_by=user,
