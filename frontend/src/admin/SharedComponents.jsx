@@ -18,18 +18,22 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
   const [page, setPage] = useState(1);
   const [visible, setVisible] = useState(columns.map(column=>column.key));
   const [columnMenu, setColumnMenu] = useState(false);
+  const [localSearch,setLocalSearch]=useState('');
+  const [localStatus,setLocalStatus]=useState('');
+  const searchValue=onSearch?search:localSearch;
+  const statusValue=filters?.onStatus?filters.status||'':localStatus;
   const filtered = useMemo(()=>{
-    const needle=search.trim().toLowerCase();
-    let result=rows.filter(row=>!needle||columns.some(col=>String(row[col.key]??'').toLowerCase().includes(needle)));
-    if(filters?.status) result=result.filter(row=>String(row.approval_status||row.status||'ACTIVE').toUpperCase()===filters.status.toUpperCase());
+    const needle=searchValue.trim().toLowerCase();
+    let result=rows.filter(row=>!needle||JSON.stringify(row).toLowerCase().includes(needle));
+    if(statusValue) result=result.filter(row=>String(row.approval_status||row.status||'ACTIVE').toUpperCase()===statusValue.toUpperCase());
     if(sort.key) result=[...result].sort((a,b)=>{
       const left=a[sort.key]??'', right=b[sort.key]??'';
       const comparison=typeof left==='number'&&typeof right==='number'?left-right:String(left).localeCompare(String(right),undefined,{numeric:true,sensitivity:'base'});
       return sort.direction==='asc'?comparison:-comparison;
     });
     return result;
-  },[rows,columns,search,filters?.status,sort]);
-  useEffect(()=>setPage(1),[search,filters?.status,rows.length]);
+  },[rows,columns,searchValue,statusValue,sort]);
+  useEffect(()=>setPage(1),[searchValue,statusValue,rows.length]);
   const maxPage=Math.max(1,Math.ceil(filtered.length/pageSize));
   const current=filtered.slice((page-1)*pageSize,page*pageSize);
   function exportCsv(){
@@ -38,8 +42,8 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
     const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));link.download='master-export.csv';link.click();URL.revokeObjectURL(link.href);
   }
   return <section className="admin-table-card">
-    <div className="admin-table-tools"><label className="admin-search">Search<input value={search} onChange={event=>onSearch?.(event.target.value)} placeholder="Search this master" /></label>
-      <label className="admin-filter">Status<select value={filters?.status||''} onChange={event=>filters?.onStatus?.(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="DRAFT_PENDING_APPROVAL">Pending approval</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></label>
+    <div className="admin-table-tools"><label className="admin-search">Search<input value={searchValue} onChange={event=>onSearch?onSearch(event.target.value):setLocalSearch(event.target.value)} placeholder="Search this master" /></label>
+      <label className="admin-filter">Status<select value={statusValue} onChange={event=>filters?.onStatus?filters.onStatus(event.target.value):setLocalStatus(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="DRAFT_PENDING_APPROVAL">Pending approval</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></label>
       <div className="admin-table-actions">{actions}<div className="admin-column-picker"><button type="button" className="secondary" aria-expanded={columnMenu} onClick={()=>setColumnMenu(value=>!value)}>Columns</button>{columnMenu&&<div className="admin-column-menu">{columns.map(column=><label key={column.key}><input type="checkbox" checked={visible.includes(column.key)} onChange={event=>setVisible(current=>event.target.checked?[...current,column.key]:current.filter(key=>key!==column.key))}/>{column.label}</label>)}</div>}</div><button type="button" className="secondary" onClick={exportCsv}>Export CSV</button></div>
     </div>
     {loading?<div className="admin-table-state" role="status">Loading records…</div>:!filtered.length?<div className="admin-table-state">{emptyText}</div>:<div className="admin-table-scroll"><table><thead><tr>{columns.filter(column=>visible.includes(column.key)).map(column=><th key={column.key}><button type="button" className="admin-sort" onClick={()=>setSort(current=>({key:column.key,direction:current.key===column.key&&current.direction==='asc'?'desc':'asc'}))}>{column.label}{sort.key===column.key?(sort.direction==='asc'?' ↑':' ↓'):''}</button></th>)}{(onOpen||onDelete)&&<th>Actions</th>}</tr></thead><tbody>{current.map(row=><tr key={row[rowKey]}>{columns.filter(column=>visible.includes(column.key)).map(column=><td key={column.key}>{column.render?column.render(row):row[column.key]??'—'}</td>)}{(onOpen||onDelete)&&<td className="admin-row-actions">{onOpen&&<button type="button" className="text-action" onClick={()=>onOpen(row)}>Open</button>}{onDelete&&<button type="button" className="text-action danger" onClick={()=>onDelete(row)}>Deactivate</button>}</td>}</tr>)}</tbody></table></div>}
