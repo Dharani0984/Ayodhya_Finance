@@ -24,9 +24,11 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
     ? await response.json().catch(() => null) : null;
   if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
   if (!response.ok || data === null) {
-    const message = data?.detail || (response.status >= 500 || data === null
-      ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
-      : 'Check the entered values.');
+    const message = data?.detail || (response.status >= 500
+      ? `The API returned HTTP ${response.status}. Check the FastAPI terminal for the request traceback.`
+      : data === null
+        ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
+        : 'Check the entered values.');
     throw new Error(typeof message==='string'?message:'The API rejected the request.');
   }
   return data;
