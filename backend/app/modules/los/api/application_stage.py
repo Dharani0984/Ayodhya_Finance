@@ -140,6 +140,13 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(404, "Lead or application not found")
         ensure_branch(user_id, row["branch_id"], write)
         roles = actor_role(user_id, row["branch_id"])
+        if write:
+            configured_step = workflow_step(row["product_code"], row["step"])
+            owner = configured_step.get("owner_role") if configured_step else None
+            if owner:
+                owner_roles = {part.strip().upper() for part in re.split(r"[,/|+]", owner)} if isinstance(owner, str) else {str(part).upper() for part in owner}
+                if not roles.intersection(owner_roles | {"ADMIN", "SUPER_ADMIN"}):
+                    raise HTTPException(403, "Only the configured step owner or Admin can act on this step")
         if write and "SM" in roles and not roles.intersection({"BM", "ADMIN", "SUPER_ADMIN"}) and row["sourcing_employee_id"] != user_id:
             raise HTTPException(403, "SM can edit only cases sourced by them")
         return dict(row)
