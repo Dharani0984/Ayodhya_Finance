@@ -369,7 +369,15 @@ def create_application_stage_router(actor_dependency):
             else:
                 connection.execute(sections.insert().values(case_id=case_id, section_code=code, **values))
             old_step = row["step"]
-            step = "Application Entry" if row["application_number"] else "Lead Registration"
+            app_stage, _, _ = application_workflow(row["product_code"])
+            configured_steps = app_stage.get("steps") or []
+            entry_step = next((item["label"] for item in configured_steps
+                               if item.get("code") == "application_entry"), None)
+            lead_step = next((item["label"] for item in configured_steps
+                              if item.get("code") == "lead_registration"), None)
+            if not entry_step or not lead_step:
+                raise HTTPException(503, "Application workflow steps are incomplete")
+            step = entry_step if row["application_number"] else lead_step
             state = dict(row["step_state"] or {})
             required_sections = app_rules.get("mandatory_sections") or []
             completed_sections = {item["section_code"] for item in connection.execute(
