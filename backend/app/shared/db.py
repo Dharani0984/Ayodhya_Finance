@@ -37,7 +37,7 @@ PREFIXED_TABLES = {
 def database(service: str):
     """Return the configured SQLAlchemy engine for a database service."""
     url = os.getenv(f"{service.upper()}_DATABASE_URL")
-    if not url and service in {"masters", "notification"}:
+    if not url and service in {"audit", "masters", "notification", "product_policy"}:
         url = os.environ["LOS_DATABASE_URL"]
     if not url:
         raise RuntimeError(f"{service.upper()}_DATABASE_URL is not configured")
