@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 
 from app.modules.identity_org.public import (
     accessible_branches, branch_snapshot, branch_sourcing_employees,
-    employee_snapshot, has_role, branch_access,
+    employee_snapshot, has_role, branch_access, identify,
 )
 from app.modules.product_policy.public import (
     calculate_application_fees, check_eligibility, get_application_product,
