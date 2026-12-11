@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 
 from app.modules.identity_org.public import (
     accessible_branches, branch_snapshot, branch_sourcing_employees,
@@ -106,6 +106,29 @@ def create_application_stage_router(actor_dependency):
         if write and not roles.intersection({"SM", "BM", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Only SM, BM or Admin can edit the Application stage")
         return branch
+
+    def visible_case_scope(user_id, permitted, requested_branch=None):
+        if not permitted:
+            raise HTTPException(403, "No branch access is configured for this employee")
+        if requested_branch and requested_branch not in permitted:
+            raise HTTPException(403, "Branch access denied")
+        branches_to_check = [requested_branch] if requested_branch else sorted(permitted)
+        workflow_table = table("los", "workflow_master")
+        with database("los").connect() as connection:
+            config = connection.execute(select(workflow_table.c.configuration).where(
+                workflow_table.c.id == 1)).scalar_one_or_none() or {}
+        branch_wide_sm = bool((config.get("application_stage_access") or {}).get("sm_branch_wide_access", False))
+        scopes = []
+        for branch_id in branches_to_check:
+            roles = actor_role(user_id, branch_id)
+            if roles.intersection({"ADMIN", "SUPER_ADMIN", "BM"}):
+                scopes.append(stages.c.branch_id == branch_id)
+            elif "SM" in roles:
+                scopes.append(stages.c.branch_id == branch_id if branch_wide_sm else
+                              (stages.c.branch_id == branch_id) & (stages.c.sourcing_employee_id == user_id))
+        if not scopes:
+            raise HTTPException(403, "No Application-stage access is configured for this employee")
+        return or_(*scopes)
 
     def get_case(case_id, user_id, write=False):
         with database("los").connect() as connection:
@@ -376,12 +399,8 @@ def create_application_stage_router(actor_dependency):
                    from_date: date | None = None, to_date: date | None = None,
                    page: int = 1, page_size: int = 25, user: int = Depends(actor_dependency)):
         permitted = {item["id"] for item in accessible_branches(user)}
-        query = select(stages).where(stages.c.deleted_at.is_(None))
-        requested = branch_id or None
-        if requested and requested not in permitted:
-            raise HTTPException(403, "Branch access denied")
-        if requested: query = query.where(stages.c.branch_id == requested)
-        elif permitted: query = query.where(stages.c.branch_id.in_(permitted))
+        query = select(stages).where(stages.c.deleted_at.is_(None),
+            visible_case_scope(user, permitted, branch_id))
         if sourcing_employee_id: query = query.where(stages.c.sourcing_employee_id == sourcing_employee_id)
         if status: query = query.where(stages.c.status == status)
         if product_code: query = query.where(stages.c.product_code == product_code)
@@ -871,13 +890,9 @@ def create_application_stage_router(actor_dependency):
     @router.get("/tasks")
     def my_tasks(branch_id: int | None = None, user: int = Depends(actor_dependency)):
         allowed = {item["id"] for item in accessible_branches(user)}
-        query = select(stages).where(stages.c.deleted_at.is_(None), stages.c.sales_locked.is_(False),
-            stages.c.status.in_({"Lead", "Draft"}))
-        if branch_id:
-            if branch_id not in allowed: raise HTTPException(403, "Branch access denied")
-            query = query.where(stages.c.branch_id == branch_id)
-        elif allowed:
-            query = query.where(stages.c.branch_id.in_(allowed))
+        query = select(stages).where(stages.c.deleted_at.is_(None),
+            stages.c.sales_locked.is_(False), stages.c.status.in_({"Lead", "Draft"}),
+            visible_case_scope(user, allowed, branch_id))
         with database("los").connect() as connection:
             rows = connection.execute(query.order_by(stages.c.created_at)).mappings().all()
         items = []
@@ -888,8 +903,6 @@ def create_application_stage_router(actor_dependency):
             roles = actor_role(user, row["branch_id"])
             owner = configured.get("owner_role") if configured else None
             if not roles.intersection({"ADMIN", "SUPER_ADMIN"}) and owner not in roles:
-                continue
-            if "SM" in roles and "BM" not in roles and "ADMIN" not in roles and row["sourcing_employee_id"] != user:
                 continue
             items.append(dict(row) | {"age_hours": round((now()-row["created_at"]).total_seconds()/3600, 1),
                                       "owner_role": owner})
