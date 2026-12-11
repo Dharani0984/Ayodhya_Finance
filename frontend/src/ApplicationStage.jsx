@@ -37,6 +37,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [employees,setEmployees]=useState([]);
   const [leads,setLeads]=useState([]);
   const [tasks,setTasks]=useState([]);
+  const [duplicateMatches,setDuplicateMatches]=useState([]);
   const [psrLocation,setPsrLocation]=useState({latitude:'',longitude:'',captured_at:new Date().toISOString().slice(0,16)});
   const [filters,setFilters]=useState({search:'',status:'',product_code:'',source:'',sourcing_employee_id:'',from_date:'',to_date:''});
   const [lead,setLead]=useState({branch_id:branch||'',product_code:'',sub_product_code:'STANDARD',source:''});
@@ -98,6 +99,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       if(body.pan)duplicateQuery.set('pan',body.pan);
       duplicateQuery.set('branch_id',String(body.branch_id));
       const duplicateResult=await request('/los/application/dedupe?'+duplicateQuery.toString());
+      setDuplicateMatches(duplicateResult.matches||[]);
       if(duplicateResult.matches?.length&&!body.duplicate_override_reason_code) {
         const refs=duplicateResult.matches.map(item=>item.application_number||item.lead_number).join(', ');
         throw new Error('Possible matching applications: '+refs+'. Enter an approved duplicate override reason code to proceed.');
@@ -203,8 +205,9 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         <label>Source<input list="application-stage-sources" value={lead.source||''} onChange={e=>setLeadField('source',e.target.value)} required/><datalist id="application-stage-sources">{(currentProduct?.configuration?.application_stage?.sources||[]).map(v=><option key={v} value={v}/>)}</datalist></label>
         <label>Source name / code<input value={lead.source_name_code||''} onChange={e=>setLeadField('source_name_code',e.target.value)}/></label>
         <label className="field-wide">Remarks<textarea value={lead.remarks||''} onChange={e=>setLeadField('remarks',e.target.value)}/></label>
-        <label>Duplicate override reason code<input value={lead.duplicate_override_reason_code||''} onChange={e=>setLeadField('duplicate_override_reason_code',e.target.value)}/></label>
-        <label>Duplicate override reason<input value={lead.duplicate_override_reason||''} onChange={e=>setLeadField('duplicate_override_reason',e.target.value)}/></label>
+        <label>Duplicate override reason code<select value={lead.duplicate_override_reason_code||''} onChange={e=>setLeadField('duplicate_override_reason_code',e.target.value)}><option value="">Choose only when proceeding with a match</option>{(options.duplicate_override_reasons||[]).map(reason=><option key={reason.code} value={reason.code}>{reason.code} · {reason.text}</option>)}</select></label>
+        <label>Duplicate override notes<input value={lead.duplicate_override_reason||''} onChange={e=>setLeadField('duplicate_override_reason',e.target.value)}/></label>
+        {!!duplicateMatches.length&&<div className="application-duplicate-matches" role="status"><strong>Possible matching cases</strong>{duplicateMatches.map(match=><div key={match.id}><span>{match.application_number||match.lead_number} · {match.customer_name} · {match.status} · {match.stage}</span><button type="button" onClick={()=>loadCase(match.id)}>Open match</button></div>)}<small>Select a configured reason code to proceed. An active same-product PAN match requires Admin override.</small></div>}
         <button className="accent" disabled={busy||!canCreate}>{busy?'Saving…':'Save lead'}</button>
       </form>
     </section>}
