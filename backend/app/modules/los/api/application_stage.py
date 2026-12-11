@@ -352,7 +352,18 @@ def create_application_stage_router(actor_dependency):
     @router.get("/leads/export.csv")
     def export_leads(branch_id: int | None = None, user: int = Depends(actor_dependency)):
         permitted = {item["id"] for item in accessible_branches(user)}
-        query = select(stages).where(stages.c.deleted_at.is_(None))
+        roles = {item["code"] for item in identify(user)}
+        if "SM" in roles and not roles.intersection({"BM", "ADMIN", "SUPER_ADMIN"}):
+            workflow_master = table("los", "workflow_master")
+            with database("los").connect() as connection:
+                workflow_config = connection.scalar(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)) or {}
+            branch_wide = bool((workflow_config.get("application_stage_access") or {}).get("sm_branch_wide_access"))
+            if not branch_wide:
+                query = select(stages).where(stages.c.deleted_at.is_(None), stages.c.sourcing_employee_id == user)
+            else:
+                query = select(stages).where(stages.c.deleted_at.is_(None))
+        else:
+            query = select(stages).where(stages.c.deleted_at.is_(None))
         if branch_id:
             if branch_id not in permitted:
                 raise HTTPException(403, "Branch access denied")
@@ -813,7 +824,19 @@ def create_application_stage_router(actor_dependency):
             query = query.where(stages.c.branch_id.in_(allowed))
         with database("los").connect() as connection:
             rows = connection.execute(query.order_by(stages.c.created_at)).mappings().all()
-        return {"items": [dict(row) | {"age_hours": round((now()-row["created_at"]).total_seconds()/3600, 1)}
-                          for row in rows]}
+        items = []
+        for row in rows:
+            stage, pre_ops, _ = application_workflow(row["product_code"])
+            configured = next((step for group in (stage, pre_ops) for step in group.get("steps", [])
+                               if step.get("label") == row["step"]), None)
+            roles = actor_role(user, row["branch_id"])
+            owner = configured.get("owner_role") if configured else None
+            if not roles.intersection({"ADMIN", "SUPER_ADMIN"}) and owner not in roles:
+                continue
+            if "SM" in roles and "BM" not in roles and "ADMIN" not in roles and row["sourcing_employee_id"] != user:
+                continue
+            items.append(dict(row) | {"age_hours": round((now()-row["created_at"]).total_seconds()/3600, 1),
+                                      "owner_role": owner})
+        return {"items": items}
 
     return router
