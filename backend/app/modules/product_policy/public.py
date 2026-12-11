@@ -168,7 +168,7 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
         "amount_min": product.get("amount_min"), "amount_max": product.get("amount_max"),
         "tenure_min": product.get("tenure_min"), "tenure_max": product.get("tenure_max"),
         "configuration": configuration,
-        "document_checklist": configuration.get("document_checklist", []),
+        "document_checklist": get_document_checklist(product_code, sub_product_code, day),
         "policies": {key: (row.get("policy_value") if isinstance(row.get("policy_value"), dict)
                            else {"value": row.get("policy_value")}) for key, row in policies.items()},
         "policy_versions": {key: row.get("version") for key, row in policies.items()},
@@ -177,7 +177,34 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
 
 
 def get_document_checklist(product_code, sub_product_code, as_of_date=None):
-    return get_application_product(product_code, sub_product_code, as_of_date)["document_checklist"]
+    """Resolve approved, effective document checklist mappings through product_policy."""
+    from datetime import date
+    day = date.fromisoformat(as_of_date) if isinstance(as_of_date, str) else as_of_date or date.today()
+    products = table("los", "product_versions")
+    mappings = table("los", "product_document_mappings")
+    documents = table("los", "document_checklist_versions")
+    query = select(products.c.id).where(products.c.product_code == product_code,
+        products.c.sub_product_code == sub_product_code, products.c.approval_status == "APPROVED",
+        products.c.effective_from <= day,
+        (products.c.effective_to.is_(None) | (products.c.effective_to >= day))).order_by(products.c.version.desc())
+    with database("los").connect() as connection:
+        product_id = connection.scalar(query)
+        if product_id is None:
+            raise LookupError("No effective approved product version for its document checklist")
+        rows = connection.execute(select(
+            documents.c.document_type, documents.c.name, documents.c.mandatory,
+            documents.c.applicant_type, documents.c.allowed_formats,
+            documents.c.max_size_mb, mappings.c.needs_review,
+            documents.c.version, documents.c.status,
+        ).select_from(mappings.join(documents, documents.c.id == mappings.c.document_version_id))
+         .where(mappings.c.product_version_id == product_id, documents.c.status == "APPROVED",
+            documents.c.effective_from <= day,
+            (documents.c.effective_to.is_(None) | (documents.c.effective_to >= day)))
+         .order_by(documents.c.document_type)).mappings().all()
+    return [{"document_code": row["document_type"], "code": row["document_type"],
+             "name": row["name"], "mandatory": row["mandatory"], "applicant_type": row["applicant_type"],
+             "allowed_formats": row["allowed_formats"], "max_size_mb": row["max_size_mb"],
+             "needs_review": row["needs_review"], "version": row["version"]} for row in rows]
 
 
 def create_router(actor_dependency):
