@@ -977,6 +977,261 @@
           }
         }
       ]
+    },
+    {
+      "name": "Personal / Employee Application Stage",
+      "description": "Lead through Sales Submission. Use a session with branch-scoped SM/BM access.",
+      "item": [
+        {
+          "name": "Application intake options",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/options"
+          }
+        },
+        {
+          "name": "Branch SM/BM sourcing options",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/branches/{{branchId}}/sourcing-employees"
+          }
+        },
+        {
+          "name": "Pincode lookup",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/pincodes/500001"
+          }
+        },
+        {
+          "name": "Dedupe search",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/dedupe?mobile=9999999999&product_code=PERSONAL_LOAN&pan=ABCDE1234F&branch_id={{branchId}}"
+          }
+        },
+        {
+          "name": "Create lead",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"branch_id\":1,\"sourcing_employee_id\":1,\"product_code\":\"PERSONAL_LOAN\",\"sub_product_code\":\"STANDARD\",\"customer_name\":\"Sample Applicant\",\"mobile\":\"9999999999\",\"pan\":null,\"email\":null,\"date_of_birth\":\"1990-01-01\",\"requested_amount\":100000,\"tenure_months\":12,\"loan_purpose\":\"Personal need\",\"source\":\"walk-in\"}"
+            },
+            "url": "{{baseUrl}}/los/application/leads"
+          }
+        },
+        {
+          "name": "List leads",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/leads?branch_id={{branchId}}&page=1&page_size=25"
+          }
+        },
+        {
+          "name": "Export leads CSV",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/leads/export.csv?branch_id={{branchId}}"
+          }
+        },
+        {
+          "name": "Convert lead to application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/los/application/leads/{{applicationCaseId}}/convert"
+          }
+        },
+        {
+          "name": "Get application detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}"
+          }
+        },
+        {
+          "name": "Save borrower tab",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"completion_status\":\"COMPLETE\",\"payload\":{\"full_name\":\"Sample Applicant\",\"mobile\":\"9999999999\",\"date_of_birth\":\"1990-01-01\",\"current_address\":\"Sample address\",\"current_pincode\":\"500001\",\"permanent_address\":\"Sample address\",\"permanent_pincode\":\"500001\",\"residence_type\":\"RENTED\",\"years_at_residence\":2,\"marital_status\":\"MARRIED\",\"dependants\":1}}"
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/sections/borrower"
+          }
+        },
+        {
+          "name": "Upload checklist document",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "document_code",
+                  "value": "KYC_ID",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "password_protected",
+                  "value": "false",
+                  "type": "text"
+                },
+                {
+                  "key": "received_physically",
+                  "value": "false",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/documents"
+          }
+        },
+        {
+          "name": "Upload PSR photos",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "latitude",
+                  "value": "17.3850",
+                  "type": "text"
+                },
+                {
+                  "key": "longitude",
+                  "value": "78.4867",
+                  "type": "text"
+                },
+                {
+                  "key": "captured_at",
+                  "value": "2026-12-11T10:00:00",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/psr/photos"
+          }
+        },
+        {
+          "name": "Post login fee",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/login-fee?payment_mode=UPI&payment_date=2026-12-11&reference_number=UPI-REF-001"
+          }
+        },
+        {
+          "name": "Request posted receipt reversal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Duplicate payment entry\"}"
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/login-fees/{{feeId}}/reversal"
+          }
+        },
+        {
+          "name": "Decide receipt reversal as checker",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"approved\":true,\"comment\":\"Verified duplicate receipt\"}"
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/login-fees/{{feeId}}/reversal/decision"
+          }
+        },
+        {
+          "name": "Sales Submission",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/submit"
+          }
+        },
+        {
+          "name": "My Application-stage tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/application/tasks?branch_id={{branchId}}"
+          }
+        }
+      ]
     }
   ]
 }
