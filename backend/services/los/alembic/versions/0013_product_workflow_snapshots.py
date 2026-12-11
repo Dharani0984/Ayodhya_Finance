@@ -1,0 +1,51 @@
+"""Expand per-product workflow configurations without changing case data."""
+from datetime import datetime, timezone
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0013_product_workflow_snapshots"
+down_revision = "0012_workflow_case_normalization"
+branch_labels = None
+depends_on = None
+
+def build_product_configs(configuration):
+    all_stages = configuration.get("stages", [])
+    products = dict(configuration.get("products") or {})
+    for code, product in products.items():
+        configured_stages = []
+        for source in all_stages:
+            stage = dict(source)
+            eligible_steps = [
+                dict(step) for step in source.get("steps", [])
+                if not step.get("applicable_products") or code in step["applicable_products"]
+            ]
+            stage["steps"] = eligible_steps
+            stage["sub_stages"] = [step["label"] for step in eligible_steps]
+            if stage.get("entry_substage") not in stage["sub_stages"]:
+                stage["entry_substage"] = stage["sub_stages"][0] if stage["sub_stages"] else None
+            configured_stages.append(stage)
+        products[code] = {**product, "stages": configured_stages}
+    return {**configuration, "products": products}
+
+def upgrade():
+    bind = op.get_bind()
+    master = sa.Table("workflow_master", sa.MetaData(), autoload_with=bind)
+    versions = sa.Table("workflow_master_versions", sa.MetaData(), autoload_with=bind)
+    row = bind.execute(sa.select(master).where(master.c.id == 1)).mappings().one_or_none()
+    if not row:
+        return
+    configuration = build_product_configs(row["configuration"] or {})
+    revision_num = (bind.scalar(sa.select(sa.func.max(versions.c.revision))) or row["revision"]) + 1
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    bind.execute(master.update().where(master.c.id == 1).values(
+        configuration=configuration, revision=revision_num, updated_at=now,
+    ))
+    bind.execute(versions.insert().values(
+        revision=revision_num, configuration=configuration, status="APPROVED",
+        maker_id=None, checker_id=None, change_reason="Per-product workflow configuration baseline",
+        created_at=now, approved_at=now,
+    ))
+
+def downgrade():
+    # Preserve the approved version because cases may already use this revision.
+    pass
