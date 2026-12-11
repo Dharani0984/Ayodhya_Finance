@@ -91,6 +91,15 @@ def make_configuration(previous):
                 "applicable_products": products, "tat_policy_key": tat_key,
             })
         old = next((row for row in previous.get("stages", []) if row.get("code") == code), {})
+        old_menus = []
+        for menu in old.get("menus", []):
+            item = dict(menu)
+            if item.get("screen_key") == "Disbursement":
+                item["screen_key"] = "Disbursal"
+                item["label"] = "Disbursal"
+            old_menus.append(item)
+        if old_menus:
+            old["menus"] = old_menus
         stages.append({
             **old, "code": code, "label": label, "sort_order": position, "active": True,
             "steps": steps, "sub_stages": [item["label"] for item in steps],
