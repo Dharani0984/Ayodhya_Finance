@@ -366,7 +366,10 @@ function WorkflowMaster({request,data,onSaved,setError}) {
 
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
-  const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>localStorage.getItem('ayodhya-admin-sidebar-collapsed')==='true');
+  const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
+    const params=new URLSearchParams(location.search);
+    return params.has('application_lead')||params.has('case')||localStorage.getItem('ayodhya-admin-sidebar-collapsed')==='true';
+  });
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
   const [cases, setCases] = useState([]);
   const [applicationLeads,setApplicationLeads]=useState([]);
