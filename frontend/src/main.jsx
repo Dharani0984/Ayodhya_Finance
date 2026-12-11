@@ -6,7 +6,8 @@ import OrgMasters from './OrgMasters';
 import ProductMasters from './ProductMasters';
 import PolicyMaster from './PolicyMaster';
 import AuditApprovals from './AuditApprovals';
-import MasterAdmin from './admin/MasterAdmin';\nimport ApplicationStage from './ApplicationStage';
+import MasterAdmin from './admin/MasterAdmin';
+import ApplicationStage from './ApplicationStage';
 import './style.css';
 
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
