@@ -178,7 +178,23 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     </section>}
     {!detail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div><a href={'/api/los/application/leads/export.csv'+(selectedBranch?'?branch_id='+selectedBranch:'')} target="_blank" rel="noreferrer">Export CSV</a></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{x.mobile} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_code} / {x.sub_product_code}</td><td>₹{x.requested_amount}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
     {detail&&<><section className="panel application-stage-summary"><div><small>Branch</small><strong>{detail.branch_name_snapshot}</strong></div><div><small>SM / BM</small><strong>{detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot}</strong></div><div><small>Product</small><strong>{detail.product_code} / {detail.sub_product_code}</strong></div><div><small>Amount / tenure</small><strong>₹{detail.requested_amount} · {detail.tenure_months} months</strong></div><div><small>Stage / status</small><strong>{detail.stage} · {detail.status}</strong></div><div><small>Application</small><strong>{detail.application_number||detail.lead_number}</strong></div></section>
-      <nav className="org-tabs application-stage-tabs" aria-label="Application tabs">{appTabs.map(name=><button type="button" className={tab===name?'selected':''} key={name} onClick={()=>setTab(name)}>{name}</button>)}</nav>
+      <nav className="workflow-ribbon" aria-label="Application workflow stages">{workflowStages.map((item,index)=>{
+        const state=index<currentStageIndex?'completed':index===currentStageIndex?'current':'locked';
+        return <button type="button" key={item.code||item.label} className={'workflow-step '+state}
+          aria-current={state==='current'?'step':undefined} disabled={state==='locked'}
+          title={item.label+' · '+state}><span className="workflow-step-number">{state==='completed'?'✓':index+1}</span><span>{item.label}</span></button>;
+      })}</nav>
+      <nav className="workflow-step-row" aria-label={detail.stage+' steps'}>{(currentStage?.steps||[]).map(step=>{
+        const status=detail.step_state?.[step.label]||'Pending';
+        return <button type="button" key={step.code||step.label} className={'workflow-step-chip '+status.toLowerCase().replaceAll(' ','-')}
+          aria-current={detail.step===step.label?'step':undefined} aria-label={step.label+': '+status}>
+          <span className="step-status-icon">{status==='Completed'?'✓':status==='In Progress'?'●':status==='Rework'?'↶':'○'}</span><span>{step.label}</span>
+        </button>;
+      })}</nav>
+      <nav className="org-tabs application-stage-tabs" aria-label="Application tabs">{visibleTabs.map(item=>{
+        const name=typeof item==='string'?item:item.label;
+        return <button type="button" className={tab===name?'selected':''} key={name} onClick={()=>setTab(name)}>{name}</button>;
+      })}</nav>
       {!detail.application_number&&<section className="panel entry"><h2>Lead registration complete</h2><p>Convert this lead to an application to unlock entry tabs.</p><button className="accent" onClick={convert} disabled={busy}>Convert to Application</button></section>}
       {detail.application_number&&<>
         {tab==='Borrower'&&renderFields(borrowerFields,'borrower','Borrower')}
