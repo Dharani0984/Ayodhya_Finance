@@ -66,3 +66,6 @@ def test_per_product_stage_metadata_and_workflow_rules():
     assert all(rule["maker_must_differ_from_checker"] for rule in config["maker_checker_rules"].values())
     assert config["back_loops"]["qc_fail"]["to_step"] == "FAILED_POST_OPS_STEP"
     assert config["back_loops"]["disbursement_approval_reject"]["to_step"] == "Disbursement Request"
+    assert ("Application", "Pre-Ops") in {(edge["from"], edge["to"]) for edge in config["allowed_stage_transitions"]}
+    assert ("QC", "Disbursal") in {(edge["from"], edge["to"]) for edge in config["allowed_stage_transitions"]}
+    assert ("QC", "Post-Ops") in {(edge["from"], edge["to"]) for edge in config["allowed_stage_transitions"]}
