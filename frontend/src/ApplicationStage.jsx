@@ -38,6 +38,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [leads,setLeads]=useState([]);
   const [tasks,setTasks]=useState([]);
   const [duplicateMatches,setDuplicateMatches]=useState([]);
+  const [sourcingChange,setSourcingChange]=useState({employee_id:'',reason:''});
   const [psrLocation,setPsrLocation]=useState({latitude:'',longitude:'',captured_at:new Date().toISOString().slice(0,16)});
   const [filters,setFilters]=useState({search:'',status:'',product_code:'',source:'',sourcing_employee_id:'',from_date:'',to_date:''});
   const [lead,setLead]=useState({branch_id:branch||'',product_code:'',sub_product_code:'STANDARD',source:''});
@@ -78,7 +79,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     catch(e){setError(e.message);}
   }
   async function loadCase(id) {
-    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);}
+    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);if(result.branch_id){const staff=await request('/los/application/branches/'+result.branch_id+'/sourcing-employees');setEmployees(staff.items||[]);}}
     catch(e){setError(e.message);}
   }
   useEffect(()=>{loadOptions(selectedBranch);},[]);
@@ -109,6 +110,12 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       setNotice('Lead '+created.lead_number+' saved. Possible matches: '+(created.possible_duplicates?.length||0)+'.');
       await loadLeads();await loadCase(created.id);
     } catch(e) {setError(e.message);} finally {setBusy(false);}
+  }
+  async function saveSourcingChange(event) {
+    event.preventDefault();setBusy(true);setError('');
+    try {await request('/los/application/cases/'+activeCase+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
+      setNotice('SM/BM assignment updated and added to the timeline.');setSourcingChange({employee_id:'',reason:''});await loadCase(activeCase);await loadLeads();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
   }
   async function convert() {
     if(!activeCase)return;
@@ -213,6 +220,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     </section>}
     {!detail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div><a href={'/api/los/application/leads/export.csv?'+new URLSearchParams({...filters,...(selectedBranch?{branch_id:String(selectedBranch)}:{})}).toString()} target="_blank" rel="noreferrer">Export CSV</a></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{x.mobile} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_code} / {x.sub_product_code}</td><td>₹{x.requested_amount}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
     {detail&&<><section className="panel application-stage-summary"><div><small>Branch</small><strong>{detail.branch_name_snapshot}</strong></div><div><small>SM / BM</small><strong>{detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot}</strong></div><div><small>Product</small><strong>{detail.product_code} / {detail.sub_product_code}</strong></div><div><small>Amount / tenure</small><strong>₹{detail.requested_amount} · {detail.tenure_months} months</strong></div><div><small>Stage / status</small><strong>{detail.stage} · {detail.status}</strong></div><div><small>Application</small><strong>{detail.application_number||detail.lead_number}</strong></div></section>
+      {((session?.role_codes||[]).some(code=>['BM','ADMIN','SUPER_ADMIN'].includes(code)))&&<section className="panel entry application-sourcing-change"><h2>Change sourcing officer</h2><form className="form-grid" onSubmit={saveSourcingChange}><label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={e=>setSourcingChange({...sourcingChange,employee_id:e.target.value})}><option value="">Choose officer</option>{employees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label><label>Reason<input required minLength="3" value={sourcingChange.reason} onChange={e=>setSourcingChange({...sourcingChange,reason:e.target.value})}/></label><button className="accent" disabled={busy}>Save assignment</button></form></section>}
       <nav className="workflow-ribbon" aria-label="Application workflow stages">{workflowStages.map((item,index)=>{
         const state=index<currentStageIndex?'completed':index===currentStageIndex?'current':'locked';
         return <button type="button" key={item.code||item.label} className={'workflow-step '+state}
