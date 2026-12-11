@@ -39,6 +39,20 @@ def build_product_configs(configuration):
             "Disbursement Approval": {"maker_must_differ_from_checker": True},
         },
         "sequential_steps": True,
+        "allowed_stage_transitions": [
+            {"from": "Application", "to": "Pre-Ops"},
+            {"from": "Pre-Ops", "to": "Credit"},
+            {"from": "Credit", "to": "Pre-Sanction"},
+            {"from": "Credit", "to": "Application"},
+            {"from": "Pre-Sanction", "to": "Sanction"},
+            {"from": "Pre-Sanction", "to": "Credit"},
+            {"from": "Sanction", "to": "Post-Ops"},
+            {"from": "Sanction", "to": "Sanction"},
+            {"from": "Post-Ops", "to": "QC"},
+            {"from": "QC", "to": "Disbursal"},
+            {"from": "QC", "to": "Post-Ops"},
+            {"from": "Disbursal", "to": "Disbursal"},
+        ],
     }
 
 def upgrade():
