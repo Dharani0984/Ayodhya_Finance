@@ -145,7 +145,11 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     </section>;
   }
   const checklist=detail?.document_checklist||[];
-  const uploadedCodes=new Set((detail?.documents||[]).filter(x=>x.review_status!=='REJECTED').map(x=>x.document_code));
+  const workflowStages=(detail?.workflow_stages||[]).slice().sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
+  const currentStageIndex=workflowStages.findIndex(item=>item.label===detail?.stage);
+  const currentStage=workflowStages[currentStageIndex];
+  const configuredTabs=detail?.product_configuration?.application_stage?.tabs;
+  const visibleTabs=Array.isArray(configuredTabs)&&configuredTabs.length?configuredTabs:appTabs;
   return <div className="application-stage-page">
     <div className="page-heading"><div><span className="eyebrow">PERSONAL / EMPLOYEE LOAN · APPLICATION STAGE</span><h1>{detail?.application_number||'New Lead'}</h1><p>Lead registration through Sales Submission.</p></div><button type="button" onClick={()=>{setActiveCase(null);setDetail(null);setTab('Summary');}}>＋ New Lead</button></div>
     {error&&<p className="org-alert error" role="alert">{error}</p>}{notice&&<p className="org-alert success" role="status">{notice}</p>}
