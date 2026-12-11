@@ -4,6 +4,19 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class LmsBoardingRequestedV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: int
+    application_number: str
+    branch_id: int
+    product_code: str
+    sub_product_code: str
+    disbursed_amount: str
+    utr: str
+    occurred_at: str
+
+
 class BranchChangedV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -82,6 +95,8 @@ class ProductPolicySnapshotUpdatedV1(BaseModel):
     payload: dict[str, Any]
 
 
+LMS_BOARDING_REQUESTED = "lms.boarding.requested"
+LMS_BOARDING_REQUESTED_VERSION = 1
 BRANCH_CHANGED = "identity.branch.changed"
 BRANCH_CHANGED_VERSION = 1
 MASTERS_AUDIT_RECORDED = "masters.audit.recorded"
