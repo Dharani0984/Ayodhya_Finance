@@ -564,8 +564,11 @@ def create_application_stage_router(actor_dependency):
         if not specification:
             raise HTTPException(422, "Document is not in this product's approved checklist")
         content = await file.read()
-        limit = int(specification.get("max_size_mb", 10)) * 1024 * 1024
-        formats = {str(value).lower().lstrip(".") for value in specification.get("allowed_formats", ["pdf", "jpg", "jpeg", "png"])}
+        max_size_mb = specification.get("max_size_mb")
+        formats = {str(value).lower().lstrip(".") for value in (specification.get("allowed_formats") or [])}
+        if max_size_mb is None or Decimal(str(max_size_mb)) <= 0 or not formats:
+            raise HTTPException(409, "Document format and size limits are missing from the approved checklist")
+        limit = int(Decimal(str(max_size_mb)) * 1024 * 1024)
         extension = (file.filename or "").rsplit(".", 1)[-1].lower()
         if extension not in formats or len(content) > limit:
             raise HTTPException(422, "File format or size is outside the approved checklist")
