@@ -67,6 +67,25 @@ const iconPaths = {
 function WorkspaceIcon({name}) {
   return <svg className="workspace-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name]} /></svg>;
 }
+const ADMIN_ITEM_ICONS={
+  Branches:'organization',Employees:'organization','Roles & permissions':'access',
+  Products:'products',Charges:'register',Documents:'register',Policies:'policies',
+  vendors:'organization',banks:'register',lenders:'register',states:'calendar',cities:'calendar',
+  pincodes:'calendar',branch_serviceability:'calendar',reason_codes:'register',
+  notification_templates:'checklist',holidays:'calendar',weekly_offs:'calendar',
+  working_hours:'calendar',approvals:'checklist',audit:'audit',settings:'workflow',
+  access:'access',workflow:'workflow','Excel import':'register',
+};
+function SettingsHub({groups,onSelect}) {
+  return <section className="settings-hub-page">
+    <div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Choose a configuration screen. Options are shown based on your permissions.</p></div></div>
+    <div className="settings-hub-groups">{groups.map(group=><section className="panel settings-hub-group" key={group.title}>
+      <h2>{group.title}</h2><div className="settings-hub-grid">{group.items.map(([label,target,, ,screen])=><button type="button" className="settings-hub-item" key={`${target}-${screen||label}`} title={label} aria-label={label} data-tooltip={label} onClick={()=>onSelect(target,screen)}>
+        <WorkspaceIcon name={ADMIN_ITEM_ICONS[screen]||ADMIN_ITEM_ICONS[label]||'workflow'} /><span className="settings-hub-sr-only">{label}</span>
+      </button>)}</div>
+    </section>)}</div>
+  </section>;
+}
 
 function Activity({cases}) {
   const today = Date.now();
@@ -593,6 +612,11 @@ function App() {
       {title:'Governance',items:[['Pending Approvals','audit','approval.read',session?.can_check_approvals,'approvals'],['Audit Log','audit','audit.read',session?.policy_admin||session?.can_check_approvals,'audit']]},
       {title:'Settings',items:[['Settings','settings','settings.read',true,'settings'],['Employee access','access','org.employee.manage',true,'access'],['Workflow master','workflow','los.workflow.manage',true,'workflow'],['Bulk upload','organization','org.bulk.manage',true,'Excel import']]}]:[])
   ].map(group=>({...group,items:group.items.filter(([, ,permission,fallback])=>!permission||allowed(permission,fallback))})).filter(group=>group.items.length);
+  const settingsGroups=adminNavGroups.filter(group=>group.title!=='Workspace');
+  const sidebarNavGroups=[
+    ...adminNavGroups.filter(group=>group.title==='Workspace'),
+    ...(settingsGroups.length?[{title:'Administration',items:[['Settings','settings_hub','settings.read',true,'settings_hub']]}]:[])
+  ];
   const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setPeriod('All dates');setSearch('');};
 
   async function signOut() {
@@ -710,11 +734,11 @@ function App() {
     <div className={`branch-layout${sidebarCollapsed?' admin-sidebar-collapsed':''}`}>
     <aside className="branch-sidebar admin-sidebar"><nav aria-label="Main navigation">
       <button type="button" className="sidebar-collapse-toggle" title={sidebarCollapsed?'Expand navigation':'Collapse navigation'} aria-label={sidebarCollapsed?'Expand navigation':'Collapse navigation'} aria-expanded={!sidebarCollapsed} onClick={()=>setSidebarCollapsed(value=>{localStorage.setItem('ayodhya-admin-sidebar-collapsed',String(!value));return !value;})}><svg viewBox="0 0 20 20" aria-hidden="true"><path d={sidebarCollapsed?'M7 4l6 6-6 6':'M13 4l-6 6 6 6'} /></svg></button>
-      {adminNavGroups.map(group=><section className="admin-nav-group" key={group.title}><h2>{group.title}</h2>{group.items.map(([label,target,permission,fallback,screen])=>{const active=page===target&&(!screen||adminScreen===screen);return <button title={label} aria-label={label} key={`${target}-${screen||label}`} aria-current={active?'page':undefined} onClick={()=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={target==='organization'?'organization':target==='products'?'products':target==='policies'?'policies':target==='support_master'?'register':target==='audit'?'audit':target==='settings'?'workflow':target} /><span>{label}</span></button>;})}</section>)}
+      {sidebarNavGroups.map(group=><section className="admin-nav-group" key={group.title}><h2>{group.title}</h2>{group.items.map(([label,target,permission,fallback,screen])=>{const active=page===target&&(!screen||adminScreen===screen);return <button title={label} aria-label={label} key={`${target}-${screen||label}`} aria-current={active?'page':undefined} onClick={()=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}}><WorkspaceIcon name={target==='organization'?'organization':target==='products'?'products':target==='policies'?'policies':target==='support_master'?'register':target==='audit'?'audit':target==='settings'?'workflow':target} /><span>{label}</span></button>;})}</section>)}
     </nav></aside>
     <main className="workspace">
       {alert}
-      {page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <div className="application-meta-bar">
           <div><span>Branch</span><strong>Branch {detail.branch_id||branch}</strong></div>
           <div><span>SM / BM</span><strong>{detail.sourced_by_name||detail.sourced_by_user_name||`User ID ${detail.sourced_by_user_id||'—'}`}</strong></div>
