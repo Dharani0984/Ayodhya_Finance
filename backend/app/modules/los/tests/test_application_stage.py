@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from app.modules.los.schemas.application_stage import LeadInput
 from app.modules.los.services.application_rules import (
-    active_product_pan_matches, age_in_years, product_limit_failures, valid_mobile, valid_pan,
+    active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile, valid_pan,
 )
 
 
@@ -37,6 +37,11 @@ class ApplicationStageRuleTests(unittest.TestCase):
     def test_age_uses_full_birthday_boundary(self):
         self.assertEqual(age_in_years(date(2000, 12, 12), date(2026, 12, 11)), 25)
         self.assertEqual(age_in_years(date(2000, 12, 11), date(2026, 12, 11)), 26)
+
+    def test_step_owner_roles_and_admin_override(self):
+        self.assertTrue(matches_step_owner("SM/BM", {"BM"}))
+        self.assertFalse(matches_step_owner("Ops", {"SM"}))
+        self.assertFalse(matches_step_owner(None, {"SM"}))
 
     def test_active_duplicate_excludes_terminal_cases(self):
         rows = [
