@@ -504,13 +504,23 @@ def create_application_stage_router(actor_dependency):
             old_value={"stage": row["stage"], "status": row["status"]},
             new_value={"stage": "Pre-Ops", "status": "Submitted", "pre_ops_due_at": str(due_at)},
             request=request)
-        event_bus.publish("los.application.sales_submitted", 1, __import__(
-            "app.modules.los.events.contracts", fromlist=["SalesSubmittedV1"]
-        ).SalesSubmittedV1(case_id=case_id, application_number=row["application_number"],
-            branch_id=row["branch_id"], product_code=row["product_code"], submitted_by=user,
-            occurred_at=stamp.isoformat(), pre_ops_due_at=due_at.isoformat() if due_at else None))
+        from app.modules.los.events.contracts import SalesSubmittedV1
+        event_bus.publish("los.application.sales_submitted", 1, SalesSubmittedV1(
+            case_id=case_id, application_number=row["application_number"], branch_id=row["branch_id"],
+            product_code=row["product_code"], submitted_by=user, occurred_at=stamp.isoformat(),
+            pre_ops_due_at=due_at.isoformat() if due_at else None))
+        assigned = employee_snapshot(user, row["branch_id"], row["sourcing_employee_id"])
+        recipient = (assigned or {}).get("email") or (assigned or {}).get("mobile")
+        if recipient:
+            channel = "EMAIL" if (assigned or {}).get("email") else "SMS"
+            event_bus.publish(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
+                NotificationRequestedV1(event_id=str(uuid.uuid4()),
+                    event_name="los.application.sales_submitted", channel=channel,
+                    language="English", recipient=recipient,
+                    variables={"application_number": row["application_number"],
+                               "branch": row["branch_name_snapshot"], "stage": "Pre-Ops"}))
         return {"id": case_id, "application_number": row["application_number"], "stage": "Pre-Ops",
-                "status": "Submitted", "pre_ops_due_at": due_at.isoformat() if due_at else None}
+                "step": next_stage_step, "status": "Submitted", "pre_ops_due_at": due_at.isoformat() if due_at else None}
 
     @router.get("/tasks")
     def my_tasks(branch_id: int | None = None, user: int = Depends(actor_dependency)):
