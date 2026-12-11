@@ -543,3 +543,9 @@ button,input,select{border-radius:6px}
   .application-detail-menu .workflow-step-chip,.application-detail-menu .application-stage-tabs button{width:auto;flex:0 0 auto;white-space:nowrap}
 }
 @media(max-width:560px){.application-detail-content .application-stage-form .form-grid{grid-template-columns:1fr}}
+
+.application-conversion-prompt{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;border:1px solid #f0d89d;background:#fffaf0}
+.application-conversion-prompt h2{margin:0 0 4px;font-size:15px}
+.application-conversion-prompt p{margin:0;color:#66758b;font-size:12px;line-height:1.45}
+.application-conversion-prompt .accent{flex:none;min-height:38px;padding:8px 14px}
+@media(max-width:560px){.application-conversion-prompt{align-items:stretch;flex-direction:column}}
