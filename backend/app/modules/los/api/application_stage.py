@@ -169,6 +169,86 @@ def create_application_stage_router(actor_dependency):
             reason=reason, details=details or {}, created_at=now(),
         ))
 
+    def ensure_customer(row):
+        """Create or reuse the canonical customer record used by legacy LOS screens."""
+        customers = table("customer", "customers")
+        stamp = now()
+        with database("customer").begin() as connection:
+            existing = connection.execute(select(customers).where(
+                customers.c.mobile == row["mobile"]
+            )).mappings().one_or_none()
+            if existing:
+                return existing["id"]
+            result = connection.execute(customers.insert().values(
+                customer_code="CUS-" + uuid.uuid4().hex[:12].upper(),
+                full_name=row["customer_name"], mobile=row["mobile"],
+                email=(row["email"].strip().lower() if row["email"] else None),
+                customer_type="INDIVIDUAL", created_at=stamp,
+            ))
+            return result.inserted_primary_key[0]
+
+    def ensure_canonical_case(connection, row, application_number, user_id, customer_id, stamp):
+        """Create the standard LOS records without cross-module SQL or joins."""
+        if row.get("legacy_application_id"):
+            return row["legacy_application_id"]
+        canonical_cases = table("los", "application_details")
+        canonical_requirements = table("los", "loan_requirement")
+        canonical_summary = table("los", "los_summary")
+        canonical_history = table("los", "stage_history")
+        existing = connection.execute(select(canonical_cases.c.id).where(
+            canonical_cases.c.application_number == application_number
+        )).scalar_one_or_none()
+        if existing:
+            connection.execute(stages.update().where(stages.c.id == row["id"]).values(
+                legacy_application_id=existing, updated_at=stamp
+            ))
+            return existing
+
+        assignments = identify(user_id, row["branch_id"])
+        actor_assignment = next((item for role_code in ("BM", "SM", "ADMIN", "SUPER_ADMIN")
+                                 for item in assignments if item["code"] == role_code), None)
+        if actor_assignment is None:
+            raise HTTPException(403, "An active branch role is required to create the LOS case")
+        product = get_application_product(row["product_code"], row["sub_product_code"])
+        product_version_id = product.get("legacy_product_version_id") or product["id"]
+        inserted = connection.execute(canonical_cases.insert().values(
+            application_number=application_number,
+            customer_id=customer_id,
+            user_id=user_id,
+            sourced_by_user_id=row["sourcing_employee_id"],
+            branch_id=row["branch_id"],
+            role_id=actor_assignment["role_id"],
+            created_at=stamp,
+        ))
+        application_id = inserted.inserted_primary_key[0]
+        connection.execute(canonical_requirements.insert().values(
+            application_id=application_id,
+            product_version_id=product_version_id,
+            requested_amount=row["requested_amount"],
+            tenure_months=row["tenure_months"],
+            purpose=row["loan_purpose"],
+            product_fields={},
+        ))
+        initial_stage = row.get("stage") or "Application"
+        initial_step = row.get("step") or "Application Entry"
+        initial_status = "Submitted" if row.get("sales_locked") else "Draft"
+        connection.execute(canonical_summary.insert().values(
+            application_id=application_id, stage=initial_stage, sub_stage=initial_step,
+            status=initial_status, assignee_user_id=None if row.get("sales_locked") else user_id,
+            stage_entered_at=stamp,
+        ))
+        connection.execute(canonical_history.insert().values(
+            application_id=application_id, actor_id=user_id, from_stage="Application",
+            to_stage=initial_stage,
+            remarks=("Application case linked from Application-stage intake"
+                     if initial_stage == "Application" else "Previously submitted application linked to canonical LOS"),
+            elapsed_seconds=0, created_at=stamp,
+        ))
+        connection.execute(stages.update().where(stages.c.id == row["id"]).values(
+            legacy_application_id=application_id, updated_at=stamp
+        ))
+        return application_id
+
     @router.get("/options")
     def options(branch_id: int | None = None, user: int = Depends(actor_dependency)):
         branches = accessible_branches(user)
@@ -421,10 +501,12 @@ def create_application_stage_router(actor_dependency):
     @router.post("/leads/{case_id}/convert")
     def convert_lead(case_id: int, request: Request, user: int = Depends(actor_dependency)):
         row = get_case(case_id, user, write=True)
-        if row["application_number"]:
+        if row["application_number"] and row.get("legacy_application_id"):
             return {"id": case_id, "application_number": row["application_number"], "status": row["status"]}
         year = date.today().year
         counters = table("los", "application_number_counters")
+        customer_id = ensure_customer(row)
+        legacy_application_id = None
         with database("los").begin() as connection:
             current = connection.execute(select(stages).where(stages.c.id == case_id).with_for_update()).mappings().one()
             if current["application_number"]:
@@ -454,10 +536,16 @@ def create_application_stage_router(actor_dependency):
                     step_state=step_state, updated_at=now()))
                 history_entry(connection, case_id, user, "LEAD_CONVERTED", old_step, "Application Entry",
                               old_status, "Draft", {"application_number": number})
-        publish_change(user, "application", case_id, "CONVERT", current["branch_id"],
-                       old_value={"status": current["status"]},
-                       new_value={"application_number": number, "status": "Draft"}, request=request)
-        return {"id": case_id, "application_number": number, "status": "Draft"}
+            legacy_application_id = ensure_canonical_case(
+                connection, dict(current), number, user, customer_id, now()
+            )
+        if not row["application_number"]:
+            publish_change(user, "application", case_id, "CONVERT", current["branch_id"],
+                           old_value={"status": current["status"]},
+                           new_value={"application_number": number, "status": "Draft",
+                                      "legacy_application_id": legacy_application_id}, request=request)
+        return {"id": case_id, "application_number": number, "status": "Draft",
+                "legacy_application_id": legacy_application_id}
 
     @router.get("/cases/{case_id}")
     def detail(case_id: int, user: int = Depends(actor_dependency)):
@@ -551,6 +639,22 @@ def create_application_stage_router(actor_dependency):
                 state[entry_step if row["application_number"] else lead_step] = "Completed" if entry_complete else "In Progress"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
                 step_state=state, updated_at=now()))
+            if row.get("legacy_application_id"):
+                canonical_sections = table("los", "application_sections")
+                legacy_section = connection.execute(select(canonical_sections).where(
+                    canonical_sections.c.application_id == row["legacy_application_id"],
+                    canonical_sections.c.section_code == code,
+                ).with_for_update()).mappings().one_or_none()
+                legacy_values = {"payload": payload, "completion_status": completion_status,
+                                 "updated_by": user, "updated_at": now()}
+                if legacy_section:
+                    connection.execute(canonical_sections.update().where(
+                        canonical_sections.c.id == legacy_section["id"]
+                    ).values(**legacy_values))
+                else:
+                    connection.execute(canonical_sections.insert().values(
+                        application_id=row["legacy_application_id"], section_code=code,
+                        **legacy_values))
         publish_change(user, "application_section", case_id, "UPDATE", row["branch_id"],
                        old_value=dict(existing) if existing else None, new_value={code: payload}, request=request)
         return {"case_id": case_id, "section_code": code, "completion_status": values["completion_status"]}
@@ -579,7 +683,8 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(422, "File format or size is outside the approved checklist")
         digest = hashlib.sha256(content).hexdigest()
         from app.modules.los.services.document_storage import put_private_object
-        storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{file.filename}", content,
+        safe_filename = (file.filename or "upload")[-160:]
+        storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{safe_filename}", content,
                                          file.content_type or "application/octet-stream")
         stamp = now()
         with database("los").begin() as connection:
@@ -589,6 +694,16 @@ def create_application_stage_router(actor_dependency):
                 password_protected=password_protected, received_physically=received_physically,
                 review_status="PENDING", uploaded_by=user, uploaded_at=stamp))
             doc_id = result.inserted_primary_key[0]
+            if row.get("legacy_application_id"):
+                canonical_documents = table("los", "application_documents")
+                connection.execute(canonical_documents.insert().values(
+                    application_id=row["legacy_application_id"], stage="Application",
+                    sub_stage="Documents Upload", category=document_code,
+                    file_name=file.filename or "upload", storage_key=storage_key,
+                    mime_type=file.content_type or "application/octet-stream",
+                    size_bytes=len(content), sha256=digest, review_status="PENDING",
+                    uploaded_by=user, uploaded_at=stamp,
+                ))
             state = dict(row["step_state"] or {})
             state["Documents Upload"] = "In Progress"
             connection.execute(stages.update().where(stages.c.id == case_id).values(step_state=state, updated_at=stamp))
@@ -819,6 +934,14 @@ def create_application_stage_router(actor_dependency):
         row = get_case(case_id, user, write=True)
         if not row["application_number"]:
             raise HTTPException(409, "Convert the lead to an application first")
+        if not row.get("legacy_application_id"):
+            customer_id = ensure_customer(row)
+            with database("los").begin() as connection:
+                current = connection.execute(select(stages).where(
+                    stages.c.id == case_id).with_for_update()).mappings().one()
+                row["legacy_application_id"] = ensure_canonical_case(
+                    connection, dict(current), current["application_number"], user,
+                    customer_id, now())
         if row["sales_locked"]:
             raise HTTPException(409, "Application has already been submitted")
         with database("los").connect() as connection:
@@ -862,6 +985,12 @@ def create_application_stage_router(actor_dependency):
         next_stage_step = (pre_ops_stage.get("steps") or [{}])[0].get("label")
         if not next_stage_step:
             raise HTTPException(503, "Pre-Ops entry step is not configured")
+        tat_key = (pre_ops_stage.get("steps") or [{}])[0].get("tat_policy_key")
+        tat_value = (product_config.get("policies") or {}).get(tat_key, {}).get("value") if tat_key else None
+        tat_hours = Decimal(str(tat_value or 0))
+        due_at = add_working_hours(stamp, float(tat_hours), row["branch_id"]) if tat_hours else None
+        canonical_summary = table("los", "los_summary")
+        canonical_history = table("los", "stage_history")
         with database("los").begin() as connection:
             old_step = row["step"]
             state[sales_step["label"]] = "Completed"
@@ -871,10 +1000,21 @@ def create_application_stage_router(actor_dependency):
                 pre_ops_tat_hours=tat_hours if tat_hours else None, pre_ops_tat_policy_key=tat_key))
             history_entry(connection, case_id, user, "SALES_SUBMITTED", old_step, next_stage_step,
                 row["status"], "Submitted", {"submitted_at": stamp.isoformat()})
-        tat_key = (pre_ops_stage.get("steps") or [{}])[0].get("tat_policy_key")
-        tat_value = (product_config.get("policies") or {}).get(tat_key, {}).get("value") if tat_key else None
-        tat_hours = Decimal(str(tat_value or 0))
-        due_at = add_working_hours(stamp, float(tat_hours), row["branch_id"]) if tat_hours else None
+            summary_row = connection.execute(select(canonical_summary).where(
+                canonical_summary.c.application_id == row["legacy_application_id"]
+            ).with_for_update()).mappings().one_or_none()
+            if summary_row is None:
+                raise HTTPException(409, "Canonical LOS case summary is unavailable")
+            elapsed = max(0, int((stamp - summary_row["stage_entered_at"]).total_seconds()))
+            connection.execute(canonical_summary.update().where(
+                canonical_summary.c.application_id == row["legacy_application_id"]
+            ).values(stage="Pre-Ops", sub_stage=next_stage_step, status="Submitted",
+                     assignee_user_id=None, stage_entered_at=stamp))
+            connection.execute(canonical_history.insert().values(
+                application_id=row["legacy_application_id"], actor_id=user,
+                from_stage=summary_row["stage"], to_stage="Pre-Ops",
+                remarks="Sales Submission", elapsed_seconds=elapsed, created_at=stamp,
+            ))
         publish_change(user, "application", case_id, "SALES_SUBMIT", row["branch_id"],
             old_value={"stage": row["stage"], "status": row["status"]},
             new_value={"stage": "Pre-Ops", "status": "Submitted", "pre_ops_due_at": str(due_at)},

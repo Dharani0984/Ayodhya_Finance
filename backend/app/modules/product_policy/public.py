@@ -163,16 +163,20 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
     configuration = dict(product.get("configuration") or {})
     legacy_products = table("los", "product_versions")
     with database("los").connect() as connection:
-        legacy = connection.execute(select(legacy_products.c.configuration).where(
+        legacy = connection.execute(select(legacy_products.c.id, legacy_products.c.configuration).where(
             legacy_products.c.product_code == product_code,
             legacy_products.c.sub_product_code == sub_product_code,
             legacy_products.c.published_at.is_not(None),
+            legacy_products.c.is_active.is_(True),
+            legacy_products.c.approval_status == "APPROVED",
+            legacy_products.c.version == product["version"],
         ).order_by(legacy_products.c.version.desc())).first()
-    if legacy and legacy[0]:
-        configuration.update(dict(legacy[0]))
+    if legacy and legacy[1]:
+        configuration.update(dict(legacy[1]))
     return {
         "id": product["id"], "product_code": product["product_code"],
         "sub_product_code": product["sub_product_code"], "version": product["version"],
+        "legacy_product_version_id": legacy[0] if legacy else None,
         "product_name": product.get("product_name"), "category": product.get("category"),
         "amount_min": product.get("amount_min"), "amount_max": product.get("amount_max"),
         "tenure_min": product.get("tenure_min"), "tenure_max": product.get("tenure_max"),
