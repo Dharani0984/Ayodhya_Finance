@@ -32,10 +32,8 @@ def upgrade():
         name = str(row.get("product_name") or "").upper()
         if not (("PERSONAL" in code or "EMPLOYEE" in code or "PERSONAL" in name or "EMPLOYEE" in name)):
             continue
-        if code not in product_configs:
-            continue
-        product_flow = dict(product_configs[code])
-        product_flow["stages"] = template.get("stages", product_flow.get("stages", []))
+        product_flow = dict(product_configs.get(code) or template)
+        product_flow["stages"] = product_flow.get("stages") or template.get("stages", [])
         product_flow["application_stage"] = app_config
         product_configs[code] = product_flow
         row_configuration = dict(row["configuration"] or {})
