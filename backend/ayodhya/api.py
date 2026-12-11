@@ -30,7 +30,7 @@ from app.modules.identity_org.public import (
     Actor, branch_access, create_router as create_identity_router, current_actor as actor, identify,
     register_approval_handlers, require_access_admin, require_master_role, require_super_admin,
 )
-from app.modules.los.public import handle_branch_changed_v1
+from app.modules.los.public import create_application_stage_router, handle_branch_changed_v1
 from app.modules.masters.public import create_router as create_masters_router, get_reason_code
 from app.modules.notification.public import create_router as create_notification_router
 from app.modules.notification.public import consume_notification_requested
@@ -1549,4 +1549,4 @@ app.include_router(create_product_master_router(database, table, actor, identify
 app.include_router(create_masters_router(actor))
 app.include_router(create_notification_router(actor))
 app.include_router(create_audit_router(actor))
-app.include_router(create_policy_engine_router(actor))
+app.include_router(create_policy_engine_router(actor))\napp.include_router(create_application_stage_router(actor))
