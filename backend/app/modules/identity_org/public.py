@@ -7,7 +7,7 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from app.modules.identity_org.services.identity_service import (
+from app.modules.identity_org.services.application_context import accessible_branches, branch_snapshot, branch_sourcing_employees, employee_snapshot\nfrom app.modules.identity_org.services.identity_service import (
     branch_access,
     current_actor,
     has_role,
