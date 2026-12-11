@@ -160,7 +160,16 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
     application = {"product_code": product_code, "sub_product_code": sub_product_code,
                    "as_of_date": as_of_date or date.today().isoformat()}
     product, policies, day = _resolve(application, test_mode=False)
-    configuration = product.get("configuration") or {}
+    configuration = dict(product.get("configuration") or {})
+    legacy_products = table("los", "product_versions")
+    with database("los").connect() as connection:
+        legacy = connection.execute(select(legacy_products.c.configuration).where(
+            legacy_products.c.product_code == product_code,
+            legacy_products.c.sub_product_code == sub_product_code,
+            legacy_products.c.published_at.is_not(None),
+        ).order_by(legacy_products.c.version.desc())).first()
+    if legacy and legacy[0]:
+        configuration.update(dict(legacy[0]))
     return {
         "id": product["id"], "product_code": product["product_code"],
         "sub_product_code": product["sub_product_code"], "version": product["version"],
