@@ -577,7 +577,20 @@ function App() {
     const missing=salesReadiness.filter(item=>!item.done);
     if(missing.length){setError(`Application readiness · ${missing[0].tab} tab · ${missing[0].label} is required`);goToReadinessItem(missing[0]);return;}
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/submit', {}); await load();}
-    catch (failure) {setError(failure.message);}
+    catch (failure) {
+      setError(failure.message);
+      // Keep the server rule authoritative, but take the user to the exact
+      // employment field when a legacy or stale case still fails validation.
+      if (/Financial tab/i.test(failure.message)) {
+        const match=failure.message.match(/Employer name|Employer type|Designation|Employed since|Employee ID|Employment type|Gross monthly salary|Net salary|Salary bank/i);
+        const field=match?({
+          'Employer name':'employer_name','Employer type':'employer_type','Designation':'designation',
+          'Employed since':'employment_since','Employee ID':'employee_id','Employment type':'employment_type',
+          'Gross monthly salary':'gross_salary','Net salary':'net_salary','Salary bank':'salary_bank_name',
+        }[match[0]]):null;
+        goToReadinessItem({tab:'Financial',field:field?`field-${field}`:null});
+      }
+    }
   }
   function goToReadinessItem(item) {
     setDetailTab(item.tab);
@@ -832,7 +845,9 @@ function App() {
     try { const key=`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`; const saved=localStorage.getItem(key); setSidebarCollapsed(saved==null?isCaseDetailPage:saved==='true'); }
     catch { setSidebarCollapsed(isCaseDetailPage); }
   },[session?.employee_code,isCaseDetailPage]);
-  const visibleGlobalNavItems=isCaseDetailPage?globalNavItems.filter(item=>item.id!=='applications'):globalNavItems;
+  // Applications holds the configured case screens (including Financial).
+  // Keep it visible in the case workspace so required fields remain reachable.
+  const visibleGlobalNavItems=globalNavItems;
   const caseStageIndex=caseWorkflowStages.findIndex(item=>item.code===effectiveCaseStage);
   const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
     const completed=index<caseStageIndex;
