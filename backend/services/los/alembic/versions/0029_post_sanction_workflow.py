@@ -57,34 +57,40 @@ def _configure(flow):
 
 
 def upgrade():
-    op.create_table("post_sanction_workflow_state",
-        sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), primary_key=True),
-        sa.Column("step_state", sa.JSON(), nullable=False),
-        sa.Column("sanction", sa.JSON()), sa.Column("fee_breakup", sa.JSON()),
-        sa.Column("documents", sa.JSON(), nullable=False), sa.Column("agreement", sa.JSON()),
-        sa.Column("esign", sa.JSON()), sa.Column("enach", sa.JSON()), sa.Column("fallback_payment", sa.JSON()),
-        sa.Column("conditions", sa.JSON(), nullable=False), sa.Column("qc", sa.JSON()),
-        sa.Column("bank_verification", sa.JSON()), sa.Column("disbursement_request", sa.JSON()),
-        sa.Column("disbursement_approval", sa.JSON()), sa.Column("payout", sa.JSON()),
-        sa.Column("postops_maker_id", sa.BigInteger()), sa.Column("qc_maker_id", sa.BigInteger()),
-        sa.Column("payout_idempotency_key", sa.String(100), unique=True),
-        sa.Column("payout_attempts", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("reconciliation_status", sa.String(32)), sa.Column("tat_due_at", sa.DateTime()),
-        sa.Column("tat_breached", sa.Boolean(), nullable=False, server_default=sa.false()),
-        sa.Column("updated_by", sa.BigInteger()), sa.Column("updated_at", sa.DateTime(), nullable=False))
-    op.create_table("post_sanction_approvals",
-        sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
-        sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
-        sa.Column("approval_type", sa.String(32), nullable=False), sa.Column("version", sa.Integer(), nullable=False),
-        sa.Column("maker_id", sa.BigInteger(), nullable=False), sa.Column("proposed", sa.JSON(), nullable=False),
-        sa.Column("status", sa.String(24), nullable=False, server_default="PENDING"),
-        sa.Column("checker_id", sa.BigInteger()), sa.Column("comment", sa.String(1000)),
-        sa.Column("reason_code", sa.String(60)), sa.Column("created_at", sa.DateTime(), nullable=False),
-        sa.Column("decided_at", sa.DateTime()),
-        sa.UniqueConstraint("application_id", "approval_type", "version", name="uq_post_sanction_approval_version"))
-    op.create_index("ix_post_sanction_approval_pending", "post_sanction_approvals", ["approval_type", "status"])
-
     bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("post_sanction_workflow_state"):
+        op.create_table("post_sanction_workflow_state",
+            sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), primary_key=True),
+            sa.Column("step_state", sa.JSON(), nullable=False),
+            sa.Column("sanction", sa.JSON()), sa.Column("fee_breakup", sa.JSON()),
+            sa.Column("documents", sa.JSON(), nullable=False), sa.Column("agreement", sa.JSON()),
+            sa.Column("esign", sa.JSON()), sa.Column("enach", sa.JSON()), sa.Column("fallback_payment", sa.JSON()),
+            sa.Column("conditions", sa.JSON(), nullable=False), sa.Column("qc", sa.JSON()),
+            sa.Column("bank_verification", sa.JSON()), sa.Column("disbursement_request", sa.JSON()),
+            sa.Column("disbursement_approval", sa.JSON()), sa.Column("payout", sa.JSON()),
+            sa.Column("postops_maker_id", sa.BigInteger()), sa.Column("qc_maker_id", sa.BigInteger()),
+            sa.Column("payout_idempotency_key", sa.String(100), unique=True),
+            sa.Column("payout_attempts", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("reconciliation_status", sa.String(32)), sa.Column("tat_due_at", sa.DateTime()),
+            sa.Column("tat_breached", sa.Boolean(), nullable=False, server_default=sa.false()),
+            sa.Column("updated_by", sa.BigInteger()), sa.Column("updated_at", sa.DateTime(), nullable=False))
+    if not inspector.has_table("post_sanction_approvals"):
+        op.create_table("post_sanction_approvals",
+            sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
+            sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
+            sa.Column("approval_type", sa.String(32), nullable=False), sa.Column("version", sa.Integer(), nullable=False),
+            sa.Column("maker_id", sa.BigInteger(), nullable=False), sa.Column("proposed", sa.JSON(), nullable=False),
+            sa.Column("status", sa.String(24), nullable=False, server_default="PENDING"),
+            sa.Column("checker_id", sa.BigInteger()), sa.Column("comment", sa.String(1000)),
+            sa.Column("reason_code", sa.String(60)), sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.Column("decided_at", sa.DateTime()),
+            sa.UniqueConstraint("application_id", "approval_type", "version", name="uq_post_sanction_approval_version"))
+    if inspector.has_table("post_sanction_approvals"):
+        index_names = {index["name"] for index in sa.inspect(bind).get_indexes("post_sanction_approvals")}
+        if "ix_post_sanction_approval_pending" not in index_names:
+            op.create_index("ix_post_sanction_approval_pending", "post_sanction_approvals", ["approval_type", "status"])
+
     master = sa.Table("workflow_master", sa.MetaData(), autoload_with=bind)
     versions = sa.Table("workflow_master_versions", sa.MetaData(), autoload_with=bind)
     current = bind.execute(sa.select(master).where(master.c.id == 1)).mappings().one_or_none()
@@ -96,13 +102,16 @@ def upgrade():
         if "PERSONAL" in str(code).upper() or "EMPLOYEE" in str(code).upper():
             products[code] = _configure(flow)
     configuration["products"] = products
-    revision = (bind.scalar(sa.select(sa.func.max(versions.c.revision))) or current["revision"]) + 1
-    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
-    bind.execute(master.update().where(master.c.id == 1).values(configuration=configuration,
-        revision=revision, updated_at=stamp))
-    bind.execute(versions.insert().values(revision=revision, configuration=configuration,
-        status="APPROVED", maker_id=None, checker_id=None,
-        change_reason="Personal / Employee sanction to disbursal workflow", created_at=stamp, approved_at=stamp))
+    if configuration != (current["configuration"] or {}):
+        revision = (bind.scalar(sa.select(sa.func.max(versions.c.revision))) or current["revision"]) + 1
+        stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+        master_values = {"configuration": configuration, "revision": revision}
+        if "updated_at" in master.c:
+            master_values["updated_at"] = stamp
+        bind.execute(master.update().where(master.c.id == 1).values(**master_values))
+        bind.execute(versions.insert().values(revision=revision, configuration=configuration,
+            status="APPROVED", maker_id=None, checker_id=None,
+            change_reason="Personal / Employee sanction to disbursal workflow", created_at=stamp, approved_at=stamp))
 
     summary = sa.Table("los_summary", sa.MetaData(), autoload_with=bind)
     history = sa.Table("stage_history", sa.MetaData(), autoload_with=bind)
