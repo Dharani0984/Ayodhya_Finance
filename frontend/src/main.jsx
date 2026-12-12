@@ -42,6 +42,37 @@ function withoutRetiredLoginFee(stage) {
   };
 }
 
+const EMPLOYMENT_FIELD_LABELS={
+  employer_name:{label:'Employer name',aliases:['Employer name']},
+  employer_type:{label:'Employer type',aliases:['Employer type']},
+  designation:{label:'Designation',aliases:['Designation']},
+  employment_since:{label:'Employed since',aliases:['Employed since','Current employment start date']},
+  employee_id:{label:'Employee ID',aliases:['Employee ID']},
+  employment_type:{label:'Employment type',aliases:['Employment type']},
+  gross_salary:{label:'Gross monthly salary',aliases:['Gross monthly salary']},
+  net_salary:{label:'Net salary',aliases:['Net salary','Net monthly salary']},
+  other_income:{label:'Other monthly income',aliases:['Other monthly income']},
+  monthly_obligations:{label:'Existing monthly obligations',aliases:['Existing monthly obligations']},
+  salary_bank_name:{label:'Salary bank account bank name',aliases:['Salary bank account bank name','Salary account bank']},
+  salary_account:{label:'Salary bank account available',aliases:['Salary bank account available','Salary bank account is required','Salary bank account']},
+};
+const REQUIRED_EMPLOYMENT_FIELDS=Object.keys(EMPLOYMENT_FIELD_LABELS).filter(key=>!['other_income','monthly_obligations'].includes(key));
+function financialFieldErrors(message) {
+  const text=String(message||'');
+  const listed=text.match(/Complete required field\(s\):\s*(.*)$/i)?.[1];
+  const labels=listed?listed.split(/,\s*/):Object.values(EMPLOYMENT_FIELD_LABELS)
+    .filter(item=>item.aliases.some(alias=>text.toLowerCase().includes(alias.toLowerCase())))
+    .map(item=>item.label);
+  const errors={};
+  for(const label of labels){
+    const found=Object.entries(EMPLOYMENT_FIELD_LABELS).find(([,item])=>
+      item.aliases.some(alias=>alias.toLowerCase()===label.trim().toLowerCase())||
+      (!listed&&item.aliases.some(alias=>text.toLowerCase().includes(alias.toLowerCase()))));
+    if(found)errors[found[0]]=listed?`${found[1].label} is required.`:text;
+  }
+  return errors;
+}
+
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
   const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const headers={'X-Request-ID':requestId};
@@ -412,6 +443,7 @@ function App() {
   const [insuranceStatus,setInsuranceStatus]=useState([]);
   const [queries, setQueries] = useState([]);
   const [sectionDraft, setSectionDraft] = useState({});
+  const [fieldErrors,setFieldErrors]=useState({});
   const [selectedProduct, setSelectedProduct] = useState('');
   const [documentStage, setDocumentStage] = useState('');
   const [documentSubstage, setDocumentSubstage] = useState('');
@@ -575,21 +607,23 @@ function App() {
   async function submitCase() {
     setError('');
     const missing=salesReadiness.filter(item=>!item.done);
-    if(missing.length){setError(`Application readiness · ${missing[0].tab} tab · ${missing[0].label} is required`);goToReadinessItem(missing[0]);return;}
+    if(missing.length){
+      const item=missing[0];
+      if(item.tab==='Financial'){
+        const errors=financialFieldErrors(`${item.label} is required`);
+        if(Object.keys(errors).length){setFieldErrors(errors);setError('');setDetailTab('Financial');window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),100);return;}
+      }
+      setError(`Application readiness · ${item.tab} tab · ${item.label} is required`);goToReadinessItem(item);return;
+    }
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/submit', {}); await load();}
     catch (failure) {
-      setError(failure.message);
       // Keep the server rule authoritative, but take the user to the exact
       // employment field when a legacy or stale case still fails validation.
       if (/Financial tab/i.test(failure.message)) {
-        const match=failure.message.match(/Employer name|Employer type|Designation|Employed since|Employee ID|Employment type|Gross monthly salary|Net salary|Salary bank/i);
-        const field=match?({
-          'Employer name':'employer_name','Employer type':'employer_type','Designation':'designation',
-          'Employed since':'employment_since','Employee ID':'employee_id','Employment type':'employment_type',
-          'Gross monthly salary':'gross_salary','Net salary':'net_salary','Salary bank':'salary_bank_name',
-        }[match[0]]):null;
-        goToReadinessItem({tab:'Financial',field:field?`field-${field}`:null});
-      }
+        const errors=financialFieldErrors(failure.message);
+        if(Object.keys(errors).length){setFieldErrors(errors);setError('');setDetailTab('Financial');window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),100);}
+        else {setError(failure.message);setDetailTab('Financial');}
+      } else setError(failure.message);
     }
   }
   function goToReadinessItem(item) {
@@ -661,7 +695,14 @@ function App() {
   const stageHistory=history.filter(item=>item.from_stage===viewedStage||item.to_stage===viewedStage);
   const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
     || stageDefinitions.find(item=>item.code===viewedStage) || null;
-  const visibleStageMenus=getConfiguredStageMenus(currentStageConfig);
+  const configuredStageMenus=getConfiguredStageMenus(currentStageConfig);
+  const stageMasterMenus=getConfiguredStageMenus(stageDefinitions.find(item=>item.code===viewedStage));
+  const employmentRequired=(detail?.configuration?.fields||[]).some(field=>field?.key==='employer_name'&&field.required);
+  const visibleStageMenus=[...configuredStageMenus];
+  if(!visibleStageMenus.some(menu=>menu.screen_key==='Financial')&&viewedStage==='Application'&&employmentRequired){
+    const financialMenu=stageMasterMenus.find(menu=>menu.screen_key==='Financial');
+    if(financialMenu)visibleStageMenus.push(financialMenu);
+  }
   const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key==='Custom'
     ? detailTab==='Custom'&&item.code===selectedCustomMenu
     : item.screen_key===detailTab);
@@ -897,14 +938,31 @@ function App() {
   }
 
   async function saveSection(event, code) {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault(); setError('');
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     const completion_status=event.nativeEvent.submitter?.value||'COMPLETE';
+    if(code==='employment_income'){
+      setFieldErrors({});
+      if(completion_status==='COMPLETE'){
+        const missing=REQUIRED_EMPLOYMENT_FIELDS.filter(key=>!String(payload[key]??'').trim());
+        if(missing.length){
+          const errors=Object.fromEntries(missing.map(key=>[key,`${EMPLOYMENT_FIELD_LABELS[key].label} is required.`]));
+          setFieldErrors(errors);
+          window.setTimeout(()=>document.getElementById(`field-${missing[0]}`)?.focus(),100);
+          return;
+        }
+      }
+    }
+    setBusy(true);
     try {
       await request(base + '/cases/' + encodeURIComponent(number) + '/sections/' + code,
         {payload, completion_status}, 'PUT');
       await load(); setSectionDraft({});
-    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
+    } catch (failure) {
+      const errors=code==='employment_income'?financialFieldErrors(failure.message):{};
+      if(Object.keys(errors).length){setFieldErrors(errors);window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),100);}
+      else setError(failure.message);
+    } finally {setBusy(false);}
   }
 
   async function uploadEvidence(event) {
@@ -1045,6 +1103,10 @@ function App() {
             <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'}/>
           </aside>
           <div className="application-detail-content">
+          {viewedStage==='Application'&&caseSectionChildren.some(item=>!/^case-menu-(stage|query|tat)$/.test(item.id))&&<nav className="case-entry-tabs" aria-label="Application Entry tabs">
+            <span className="case-entry-tabs-title">Application Entry</span>
+            <div className="case-entry-tabs-scroll">{caseSectionChildren.filter(item=>!/^case-menu-(stage|query|tat)$/.test(item.id)).map(item=><button type="button" key={item.id} className={caseSectionActiveId===item.id?'selected':''} aria-current={caseSectionActiveId===item.id?'page':undefined} onClick={item.onSelect}>{item.label}</button>)}</div>
+          </nav>}
           <div className="application-content">
         {detail.fee_breakup && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
           <summary><strong>Fee breakup {detail.fee_breakup_locked?'· Accepted at sanction':'· Current estimate'}</strong><span>Gross {formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)} · Net disbursal {formatIndianAmount(detail.fee_breakup.net_disbursal)}</span></summary>
@@ -1177,9 +1239,10 @@ function App() {
               <form className="form-grid section-fields" noValidate onSubmit={event=>saveSection(event,employmentCode)}>
                 {employmentFields.map(([key,label,type,choices])=>{
                   const initial=employmentSaved[key]??product[productAlias[key]||key]??(key==='employment_type'&&product.employment_type?'Salaried':'');
-                  const value=sectionDraft[key]??initial??'';const fieldId='field-'+key;
-                  const mandatory=['employer_name','employer_type','designation','employment_since','employee_id','employment_type','gross_salary','net_salary','salary_bank_name','salary_account'].includes(key);
-                  return <label key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>;
+                  const value=sectionDraft[key]??initial??'';const fieldId='field-'+key;const fieldError=fieldErrors[key];
+                  const mandatory=REQUIRED_EMPLOYMENT_FIELDS.includes(key);
+                  const clearFieldError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
+                  return <label className={fieldError?'field-has-error':''} key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}/>}{fieldError&&<small id={`${fieldId}-error`} className="field-error" role="alert">{fieldError}</small>}</label>;
                 })}
                 <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Employment &amp; Income</button></div>
               </form>

@@ -4,6 +4,7 @@ const fieldAliases = {
   net_monthly_salary: 'net_salary',
   salary_account_bank: 'salary_bank_name',
 };
+const employmentProductAliases = Object.fromEntries(Object.entries(fieldAliases).map(([product,section])=>[section,product]));
 
 export function buildSalesSubmissionReadiness({configuration={}, productFields={}, sections={}, queries=[], documents=[]}={}) {
   const items=[];
@@ -12,6 +13,15 @@ export function buildSalesSubmissionReadiness({configuration={}, productFields={
     const value=productFields[field.key];
     items.push({id:`product-${field.key}`,label:field.label||field.key,tab:'Financial',
       field:`field-${fieldAliases[field.key]||field.key}`,
+      done:value!==undefined&&value!==null&&String(value).trim()!==''});
+  }
+  const employmentFields=configuration.application_stage?.sections?.employment_income?.mandatory_fields||[];
+  const employmentPayload=sections.employment_income?.payload||{};
+  for(const key of employmentFields){
+    const productKey=employmentProductAliases[key]||key;
+    const value=employmentPayload[key]??productFields[productKey];
+    const label=(configuration.fields||[]).find(field=>field.key===productKey)?.label||key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());
+    items.push({id:`section-field-employment_income-${key}`,label,tab:'Financial',field:`field-${key}`,
       done:value!==undefined&&value!==null&&String(value).trim()!==''});
   }
   for(const sectionCode of configuration.required_sections||[]) {

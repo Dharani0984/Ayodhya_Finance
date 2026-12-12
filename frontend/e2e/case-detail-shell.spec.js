@@ -31,6 +31,7 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await expect(page.getByLabel('Application summary')).toContainText('Branch 1');
   await expect(page.getByLabel('Application summary')).toContainText('₹ 3,00,000');
+  await expect(page.getByRole('navigation',{name:'Application Entry tabs'})).toBeVisible();
   await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   await expect(page.locator('.application-detail-menu')).toHaveCSS('width','44px');
