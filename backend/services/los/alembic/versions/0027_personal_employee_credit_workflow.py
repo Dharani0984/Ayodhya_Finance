@@ -50,8 +50,20 @@ def _update_flow(flow):
     return flow
 
 
+def _create_table_if_missing(name, *elements):
+    if not sa.inspect(op.get_bind()).has_table(name):
+        op.create_table(name, *elements)
+
+
+def _create_index_if_missing(name, table_name, *columns):
+    inspector = sa.inspect(op.get_bind())
+    existing = {item["name"] for item in inspector.get_indexes(table_name)}
+    if name not in existing:
+        op.create_index(name, table_name, list(columns))
+
+
 def upgrade():
-    op.create_table(
+    _create_table_if_missing(
         "credit_workflow_state",
         sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), primary_key=True),
         sa.Column("assigned_analyst_id", sa.BigInteger()),
@@ -64,7 +76,7 @@ def upgrade():
         sa.Column("step_state", sa.JSON(), nullable=False),
         sa.Column("decision_locked_at", sa.DateTime()), sa.Column("updated_at", sa.DateTime(), nullable=False),
     )
-    op.create_table(
+    _create_table_if_missing(
         "credit_assignments",
         sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
         sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
@@ -73,8 +85,8 @@ def upgrade():
         sa.Column("workload_snapshot", sa.JSON(), nullable=False), sa.Column("assigned_at", sa.DateTime(), nullable=False),
         sa.Column("released_at", sa.DateTime()),
     )
-    op.create_index("ix_credit_assignments_active", "credit_assignments", ["analyst_id", "released_at"])
-    op.create_table(
+    _create_index_if_missing("ix_credit_assignments_active", "credit_assignments", "analyst_id", "released_at")
+    _create_table_if_missing(
         "credit_appraisals",
         sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
         sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
@@ -86,8 +98,8 @@ def upgrade():
         sa.Column("created_by", sa.BigInteger(), nullable=False), sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.UniqueConstraint("application_id", "version", name="uq_credit_appraisal_version"),
     )
-    op.create_index("ix_credit_appraisals_case", "credit_appraisals", ["application_id", "version"])
-    op.create_table(
+    _create_index_if_missing("ix_credit_appraisals_case", "credit_appraisals", "application_id", "version")
+    _create_table_if_missing(
         "credit_deviations",
         sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
         sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
@@ -100,8 +112,8 @@ def upgrade():
         sa.Column("checker_comment", sa.String(1000)), sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
     )
-    op.create_index("ix_credit_deviations_case_status", "credit_deviations", ["application_id", "status"])
-    op.create_table(
+    _create_index_if_missing("ix_credit_deviations_case_status", "credit_deviations", "application_id", "status")
+    _create_table_if_missing(
         "credit_conditions",
         sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
         sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
@@ -110,8 +122,8 @@ def upgrade():
         sa.Column("source_template_code", sa.String(80)), sa.Column("status", sa.String(24), nullable=False, server_default="OPEN"),
         sa.Column("created_by", sa.BigInteger(), nullable=False), sa.Column("created_at", sa.DateTime(), nullable=False),
     )
-    op.create_index("ix_credit_conditions_case", "credit_conditions", ["application_id", "condition_type", "status"])
-    op.create_table(
+    _create_index_if_missing("ix_credit_conditions_case", "credit_conditions", "application_id", "condition_type", "status")
+    _create_table_if_missing(
         "credit_decisions",
         sa.Column("id", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), primary_key=True, autoincrement=True),
         sa.Column("application_id", sa.BigInteger(), sa.ForeignKey("application_details.id"), nullable=False),
@@ -123,7 +135,7 @@ def upgrade():
         sa.Column("approved_at", sa.DateTime()),
         sa.UniqueConstraint("application_id", "decision_type", "version", name="uq_credit_decision_version"),
     )
-    op.create_index("ix_credit_decisions_case", "credit_decisions", ["application_id", "decision_type", "version"])
+    _create_index_if_missing("ix_credit_decisions_case", "credit_decisions", "application_id", "decision_type", "version")
 
     bind = op.get_bind()
     master = sa.Table("workflow_master", sa.MetaData(), autoload_with=bind)
@@ -142,14 +154,15 @@ def upgrade():
     if not products_updated and "PERSONAL_EMPLOYEE" in products:
         products["PERSONAL_EMPLOYEE"] = _update_flow(products["PERSONAL_EMPLOYEE"])
     configuration["products"] = products
-    revision_num = (bind.scalar(sa.select(sa.func.max(versions.c.revision))) or current["revision"]) + 1
     stamp = datetime.now(timezone.utc).replace(tzinfo=None)
-    bind.execute(master.update().where(master.c.id == 1).values(
-        configuration=configuration, revision=revision_num, updated_at=stamp))
-    bind.execute(versions.insert().values(revision=revision_num, configuration=configuration,
-        status="APPROVED", maker_id=None, checker_id=None,
-        change_reason="Personal / Employee Credit and Pre-Sanction workflow baseline",
-        created_at=stamp, approved_at=stamp))
+    if configuration != (current["configuration"] or {}):
+        revision_num = (bind.scalar(sa.select(sa.func.max(versions.c.revision))) or current["revision"]) + 1
+        bind.execute(master.update().where(master.c.id == 1).values(
+            configuration=configuration, revision=revision_num, updated_at=stamp))
+        bind.execute(versions.insert().values(revision=revision_num, configuration=configuration,
+            status="APPROVED", maker_id=None, checker_id=None,
+            change_reason="Personal / Employee Credit and Pre-Sanction workflow baseline",
+            created_at=stamp, approved_at=stamp))
 
     # Active personal/employee cases formerly sitting on collateral checks now
     # continue at Conditions Review. Their prior history remains untouched.
