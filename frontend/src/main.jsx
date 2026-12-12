@@ -646,8 +646,11 @@ function App() {
     : '';
   const isCurrentSubstage = Boolean(detail && viewedStage === effectiveCaseStage &&
     activeSubstage?.toLowerCase() === currentCaseSubstage?.toLowerCase());
-  const canSubmitApplication = (session?.entry_branches?.includes(branch) ?? true) ||
+  const canSubmitApplication = (session?.entry_branches?.includes(branch) ?? true) || session?.access_admin ||
     (session?.role_codes||[]).some(role=>['ADMIN','SUPER_ADMIN'].includes(role));
+  const showSalesSubmissionAction = String(detail?.stage||'').trim().toLowerCase()==='application' &&
+    String(activeSubstage||'').trim().toLowerCase()==='sales submission' &&
+    !detail?.sales_locked && canSubmitApplication;
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
@@ -937,7 +940,7 @@ function App() {
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
-          {isCurrentSubstage && detail.stage === 'Application' && canSubmitApplication && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
+          {showSalesSubmissionAction && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
         </section>
         {isCurrentSubstage && detail.stage === 'Pre-Ops' && session?.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
           event.preventDefault();
