@@ -749,7 +749,7 @@ function App() {
       children:stepRows.map((step,stepIndex)=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
           (step.label===currentCaseSubstage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===currentCaseSubstage)?'Completed':'Pending');
-        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[step.label]||'Stage';
+        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
