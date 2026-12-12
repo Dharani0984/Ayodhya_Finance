@@ -83,16 +83,44 @@ def test_fee_calculation_gst_actuals_and_net_disbursal(monkeypatch):
     meta.create_all(db)
     with db.begin() as connection:
         connection.execute(products.insert().values(id=1,product_code="PERSONAL_EMPLOYEE",sub_product_code="STANDARD",version=1,approval_status="APPROVED",effective_from=date(2026,1,1),is_active=True,amount_min=10000,amount_max=500000,tenure_min=6,tenure_max=60,configuration={}))
-        rows=[(1,"PROCESSING_FEE","PERCENT",2,True,False,"DISBURSAL"),(2,"LOGIN_FEE","FLAT",2000,True,True,"LOGIN"),(3,"DOCUMENT_CHARGE","FLAT",2000,True,True,"DISBURSAL"),(4,"DOCUMENT_HANDLING","FLAT",500,True,True,"DISBURSAL"),(5,"GST_RATE","PERCENT",18,False,False,"DISBURSAL")]
+        connection.execute(products.insert().values(id=2,product_code="LAP_MORTGAGE",sub_product_code="STANDARD",version=1,approval_status="APPROVED",effective_from=date(2026,1,1),is_active=True,amount_min=10000,amount_max=500000,tenure_min=6,tenure_max=60,configuration={}))
+        rows=[(1,"PROCESSING_FEE","PERCENT",2,True,False,"DISBURSAL_DEDUCTION"),
+              (2,"DOCUMENT_CHARGE","FLAT",2000,True,True,"DISBURSAL_DEDUCTION"),
+              (3,"DOCUMENT_HANDLING","FLAT",500,True,True,"DISBURSAL_DEDUCTION"),
+              (4,"LEGAL_INSPECTION","FLAT",2000,True,True,"DISBURSAL_DEDUCTION"),
+              (5,"DISHONOUR_CHARGE","FLAT",500,True,False,"EVENT"),
+              (6,"GST_RATE","PERCENT",18,False,False,"DISBURSAL_DEDUCTION")]
         for ident,code,calc,value,gst,inclusive,stage in rows:
             connection.execute(charges.insert().values(id=ident,charge_code=code,version=1,name=code,calc_type=calc,value=value,gst_applicable=gst,gst_inclusive=inclusive,payable_stage=stage,refundable=False,status="APPROVED",effective_from=date(2026,1,1),rules={}))
-            if ident < 5: connection.execute(mappings.insert().values(product_version_id=1,charge_version_id=ident,is_applicable=True))
-        connection.execute(mappings.insert().values(product_version_id=1,charge_version_id=5,is_applicable=True))
+            if ident < 6 and not (code == "LEGAL_INSPECTION" and ident == 4):
+                connection.execute(mappings.insert().values(product_version_id=1,charge_version_id=ident,is_applicable=True))
+                connection.execute(mappings.insert().values(product_version_id=2,charge_version_id=ident,is_applicable=True))
+            elif code == "LEGAL_INSPECTION":
+                connection.execute(mappings.insert().values(product_version_id=2,charge_version_id=ident,is_applicable=True))
+        connection.execute(mappings.insert().values(product_version_id=1,charge_version_id=6,is_applicable=True))
+        connection.execute(mappings.insert().values(product_version_id=2,charge_version_id=6,is_applicable=True))
     monkeypatch.setattr(module,"database",lambda _name:db)
     monkeypatch.setattr(module,"table",lambda _service,name:{"products":products,"policies":policies,"charges":charges,"charge_mappings":mappings}[name])
-    result=module.calculate_fees({"product_code":"PERSONAL_EMPLOYEE","requested_amount":100000,"actuals":{},"as_of_date":"2026-12-09"})
-    assert result["total_charges"] == "6860.00"
+    result=module.calculate_fees({"product_code":"PERSONAL_EMPLOYEE","requested_amount":100000,"actuals":{},"as_of_date":"2026-12-09", "annual_interest_rate":24, "tenure_months":12})
+    assert result["total_charges"] == "4860.00"
+    assert result["total_fees"] == "4860.00"
+    assert result["gross_sanctioned_amount"] == "100000.00"
     assert result["net_disbursal"] == "95140.00"
+    processing = next(item for item in result["charges"] if item["charge_code"] == "PROCESSING_FEE")
+    inclusive_document = next(item for item in result["charges"] if item["charge_code"] == "DOCUMENT_CHARGE")
+    assert (processing["base"], processing["gst"], processing["total"]) == ("2000.00", "360.00", "2360.00")
+    assert (inclusive_document["base"], inclusive_document["gst"], inclusive_document["total"]) == ("1694.92", "305.08", "2000.00")
+    assert not any(item["charge_code"] == "LEGAL_INSPECTION" for item in result["charges"])
+    gross_schedule=module.calculate_emi_schedule(Decimal("100000"),Decimal("24"),12)
+    assert result["apr_pct"] > gross_schedule["apr_pct"] > 24
+    lap_result=module.calculate_fees({"product_code":"LAP_MORTGAGE","requested_amount":100000,"actuals":{},"as_of_date":"2026-12-09"})
+    assert lap_result["net_disbursal"] == "93140.00"
+    legal = next(item for item in lap_result["charges"] if item["charge_code"] == "LEGAL_INSPECTION")
+    assert (legal["base"], legal["gst"], legal["total"], legal["refundable"]) == ("1694.92", "305.08", "2000.00", False)
+    event_result=module.calculate_fees({"product_code":"LAP_MORTGAGE","requested_amount":100000,
+        "actuals":{},"selected_options":["DISHONOUR_CHARGE"],"as_of_date":"2026-12-09"})
+    event=next(item for item in event_result["charges"] if item["charge_code"]=="DISHONOUR_CHARGE")
+    assert (event["base"], event["gst"], event["total"]) == ("500.00", "90.00", "590.00")
     assert result["is_draft"] is False
 
 
@@ -109,3 +137,16 @@ def test_schedule_and_apr(repayment):
         assert all(Decimal(row["principal"]) == 0 for row in result["schedule"][:-1])
         assert Decimal(result["schedule"][-1]["principal"]) == Decimal("100000.00")
 
+
+
+def test_sanction_fee_lock_and_exact_net_payout():
+    from app.modules.product_policy.public import fee_breakups_match, validate_net_payout
+    accepted = {"charges": [{"charge_code":"PROCESSING_FEE","base":"2000.00","gst":"360.00","total":"2360.00"}],
+        "total_fees":"2360.00", "total_charges":"2360.00", "gross_sanctioned_amount":"100000.00",
+        "net_disbursal":"97640.00", "policy_versions":{"product":2}, "apr_pct":27.123}
+    assert fee_breakups_match(accepted, dict(accepted))
+    changed = dict(accepted, net_disbursal="97000.00")
+    assert not fee_breakups_match(accepted, changed)
+    assert validate_net_payout(accepted, "97640.00") == Decimal("97640.00")
+    with pytest.raises(ValueError, match="net disbursal"):
+        validate_net_payout(accepted, "100000.00")

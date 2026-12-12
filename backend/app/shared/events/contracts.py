@@ -111,3 +111,24 @@ POLICY_DECISION_RECORDED = "product_policy.decision.recorded"
 POLICY_DECISION_RECORDED_VERSION = 1
 PRODUCT_POLICY_SNAPSHOT_UPDATED = "product_policy.snapshot.updated"
 PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION = 1
+
+
+class AccountsDisbursementPostedV1(BaseModel):
+    """Gross-to-net fee details sent to Accounts after payout approval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: int
+    application_number: str
+    branch_id: int
+    gross_sanctioned_amount: str
+    fee_lines: list[dict[str, Any]] = Field(default_factory=list)
+    total_fees: str
+    total_gst: str
+    net_disbursal: str
+    utr: str
+    occurred_at: str
+
+
+ACCOUNTS_DISBURSEMENT_POSTED = "accounts.disbursement.posted"
+ACCOUNTS_DISBURSEMENT_POSTED_VERSION = 1

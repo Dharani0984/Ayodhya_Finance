@@ -406,7 +406,7 @@ Workflow tests: `python -m pytest -q tests/test_workflow_redesign.py`.
 
 ## Personal / Employee Application stage
 
-The Application-stage dashboard is available from the LOS workspace as **New Lead**. It supports lead intake, branch and active SM/BM assignment snapshots, duplicate checking, conversion, application sections, checklist documents, PSR visit evidence, login-fee receipts, timeline, tasks, and Sales Submission. The flow is product- and workflow-configured; only approved, effective product/policy/checklist data is accepted.
+The Application-stage dashboard is available from the LOS workspace as **New Lead**. It supports lead intake, branch and active SM/BM assignment snapshots, duplicate checking, conversion, application sections, checklist documents, PSR visit evidence, fee breakup estimates, timeline, tasks, and Sales Submission. The flow is product- and workflow-configured; only approved, effective product/policy/checklist data is accepted.
 
 Apply the incremental LOS migrations through revision `0024_application_legacy_case_link` before starting the API. Lead conversion creates and links the canonical `application_details`, `loan_requirement`, and `los_summary` records; section and document saves are mirrored to the existing LOS tables, and Sales Submission updates canonical `los_summary` and `stage_history`. Existing converted Application-stage records are linked lazily when conversion is retried or the case is submitted. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
 
@@ -416,8 +416,6 @@ Relevant endpoints are rooted at `/api/los/application`:
 - `POST /leads/{case_id}/convert`, `GET /cases/{case_id}`, `PUT /cases/{case_id}/sections/{section_code}`
 - `POST /cases/{case_id}/documents`, `GET /cases/{case_id}/documents/{document_id}/download`
 - `POST /cases/{case_id}/psr/photos`, `GET /cases/{case_id}/psr/photos/{photo_id}`
-- `POST /cases/{case_id}/login-fee`, `GET /cases/{case_id}/login-fees/{fee_id}/receipt.pdf`
-- `POST /cases/{case_id}/login-fees/{fee_id}/reversal`, `POST /cases/{case_id}/login-fees/{fee_id}/reversal/decision`
 - `POST /cases/{case_id}/submit`, `GET /tasks`
 
 The React dashboard runs from `frontend` with `npm install` and `npm run dev`. Build verification uses `npm run build`; component tests use `npm test`; browser tests use `npm run test:e2e`.
@@ -488,3 +486,14 @@ Apply both the LOS and Masters migrations before using these endpoints:
 Credit collection is in `tests/postman/phase1.postman_collection.json` under
 **Credit and Pre-Sanction · Personal / Employee**. Run focused checks with
 `python -m pytest backend/app/modules/los/tests/test_credit_rules.py backend/app/modules/integration_adapter/tests/test_mock_analysis.py tests/test_architecture_boundaries.py`.
+
+
+## Disbursal fee breakup
+
+The application has no login-fee collection step. LOS migration `0028_disbursal_fee_model` archives the existing receipt table and retires the legacy policy without deleting historical data. It removes Login Fee from the active workflow and Sales Submission checks. Product Policy migration `pp_0002_disbursal_fee_model` archives the old policy row and retires its active version.
+
+`POST /api/policy-engine/fees` is the single fee calculator. It uses approved product and charge mappings to return charge lines with taxable base, GST, gross charge, total fees, net disbursal, policy versions and APR. EMI and scheduled interest remain calculated on the gross sanctioned amount; APR uses net disbursal. Event charges are included only when selected. Legal & inspection charges use code `LEGAL_INSPECTION`, are non-refundable, capped at ₹2,000 including GST, and are not mapped to Personal/Employee Loan until business confirms.
+
+Sanction acceptance locks the fee breakup, calculation inputs and policy versions. Any change after sanction requires maker-checker approval and a verified re-issued KFS. Disbursement is blocked unless the current breakup matches the accepted sanction breakup and the payout equals net disbursal. An approved payout publishes `accounts.disbursement.posted` v1 with gross sanctioned amount, charge lines and GST, total fees and net payout for Accounts to post vouchers.
+
+The same calculator output is shown in the Fees tab and case screens for the Sanction Order/KFS, Agreement and Disbursement Request/Approval. Admin charge mappings continue through the existing maker-checker workflow.

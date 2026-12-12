@@ -25,6 +25,7 @@ from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
     LMS_BOARDING_REQUESTED, LMS_BOARDING_REQUESTED_VERSION, LmsBoardingRequestedV1,
+    ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION, AccountsDisbursementPostedV1,
 )
 from app.modules.identity_org.public import (
     Actor, branch_access, branch_snapshot, create_router as create_identity_router, current_actor as actor, identify,
@@ -36,7 +37,7 @@ from app.modules.notification.public import create_router as create_notification
 from app.modules.notification.public import consume_notification_requested
 from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer
 from app.modules.product_policy.public import (
-    calculate_application_fees, calculate_schedule, check_eligibility, get_application_product, create_router as create_policy_engine_router,
+    calculate_application_fees, calculate_fee_breakup, fee_breakups_match, validate_net_payout, calculate_schedule, check_eligibility, get_application_product, create_router as create_policy_engine_router,
     subscribe_snapshot_consumer,
 )
 from app.shared.maker_checker import register_approval_handler, request_change
@@ -100,7 +101,7 @@ def update_project_checklist(checklist_key: str, data: ChecklistUpdate, user: Ac
 
 
 WORKFLOW_STAGE_SUBSTAGES = {
-    "Application": {"Lead Registration", "Application Entry", "Documents Upload", "PSR Upload", "Login Fee", "Sales Submission"},
+    "Application": {"Lead Registration", "Application Entry", "Documents Upload", "PSR Upload", "Sales Submission"},
     "Pre-Ops": {"Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"},
     "Credit": {"Credit Allocation", "Credit Appraisal", "Deviation Review", "Credit Recommendation"},
     "Pre-Sanction": {"Valuation", "Legal (TSR)", "Conditions Review", "Final Credit Approval"},
@@ -717,9 +718,85 @@ def case_detail(branch: int, number: str, user: Actor):
         product_record = get_application_product(record["product_code"], record["sub_product_code"])
     except (HTTPException, KeyError, ValueError):
         product_record = {}
+    product_fields = record.get("product_fields") or {}
+    snapshot = {
+        "application_id": record["id"], "product_code": record["product_code"],
+        "sub_product_code": record.get("sub_product_code") or "STANDARD",
+        "requested_amount": str(record["requested_amount"]), "tenure_months": record.get("tenure_months"),
+        "date_of_birth": product_fields.get("date_of_birth") or record.get("date_of_birth"),
+        "maturity_date": product_fields.get("maturity_date"), "foir_pct": product_fields.get("foir_pct"),
+        "bureau_score": product_fields.get("bureau_score"), "employment_type": product_fields.get("employment_type"),
+        "months_with_current_employer": product_fields.get("months_with_current_employer"),
+        "ltv_pct": product_fields.get("ltv_pct"), "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+    }
+    try:
+        result = check_eligibility(snapshot, actor_id=user)
+    except LookupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return snapshot, result
+
+
+def include_customer_names(rows):
+    if not rows:
+        return rows
+    customers = table("customer", "customers")
+    customer_ids = {row["customer_id"] for row in rows}
+    with database("customer").connect() as connection:
+        customer_rows = connection.execute(select(
+            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type
+        ).where(customers.c.id.in_(customer_ids))).mappings().all()
+    profiles = {row["id"]: row for row in customer_rows}
+    return [dict(row) | {
+        "customer_name": profiles.get(row["customer_id"], {}).get("full_name", "—"),
+        "customer_mobile": profiles.get(row["customer_id"], {}).get("mobile"),
+        "customer_email": profiles.get(row["customer_id"], {}).get("email"),
+        "customer_type": profiles.get(row["customer_id"], {}).get("customer_type", "INDIVIDUAL"),
+    } for row in rows]
+
+
+@app.get("/api/branches/{branch}/cases")
+def list_cases(branch: int, user: Actor):
+    branch_access(user, branch)
+    query, cases = case_query()
+    with database("los").connect() as connection:
+        rows = connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
+    return include_customer_names(rows)
+
+
+@app.get("/api/branches/{branch}/cases/{number}")
+def case_detail(branch: int, number: str, user: Actor):
+    branch_access(user, branch)
+    query, cases = case_query()
+    with database("los").connect() as connection:
+        row = connection.execute(query.where(
+            cases.c.branch_id == branch, cases.c.application_number == number
+        )).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Application not found")
+    record = include_customer_names([row])[0]
+    branch_record = branch_snapshot(user, branch)
+    try:
+        product_record = get_application_product(record["product_code"], record["sub_product_code"])
+    except (HTTPException, KeyError, ValueError):
+        product_record = {}
+    product_fields = record.get("product_fields") or {}
+    locked_breakup = product_fields.get("sanction_fee_breakup")
+    fee_breakup = locked_breakup
+    if not fee_breakup and record.get("product_code"):
+        quote_input = {"application_id": record["id"], "product_code": record["product_code"],
+            "sub_product_code": record.get("sub_product_code") or "STANDARD",
+            "requested_amount": str(record["requested_amount"]),
+            "selected_options": product_fields.get("selected_fee_options", []),
+            "actuals": product_fields.get("fee_actuals", {})}
+        try:
+            fee_breakup = calculate_fee_breakup(quote_input)
+        except (LookupError, ValueError):
+            fee_breakup = None
     return record | {
         "branch_name": branch_record.get("name") if branch_record else None,
         "product_name": product_record.get("product_name"),
+        "fee_breakup": fee_breakup,
+        "fee_breakup_locked": bool(locked_breakup),
     }
 
 
@@ -1350,6 +1427,12 @@ class SanctionInput(BaseModel):
     tenure_months: int | None = Field(default=None, gt=0, le=600)
 
 
+class SanctionFeeBreakupChangeInput(BaseModel):
+    selected_options: list[str] = Field(default_factory=list)
+    actuals: dict[str, Decimal] = Field(default_factory=dict)
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class WorkflowActionInput(BaseModel):
     remarks: str = Field(min_length=2, max_length=500)
     amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
@@ -1380,11 +1463,15 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
             raise HTTPException(422, "Enter sanctioned amount, annual interest rate and tenure")
         if data.sanctioned_amount > record["requested_amount"]:
             raise HTTPException(422, "Sanctioned amount cannot exceed the requested amount")
+        existing_fields = record.get("product_fields") or {}
         fee_snapshot = {"application_id": record["id"], "product_code": record["product_code"],
             "sub_product_code": record.get("sub_product_code") or "STANDARD", "requested_amount": str(record["requested_amount"]),
-            "sanctioned_amount": str(data.sanctioned_amount), "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
+            "sanctioned_amount": str(data.sanctioned_amount), "tenure_months": data.tenure_months,
+            "annual_interest_rate": str(data.annual_interest_rate), "selected_options": existing_fields.get("selected_fee_options", []),
+            "actuals": existing_fields.get("fee_actuals", {}),
+            "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
         try:
-            calculate_application_fees(fee_snapshot, actor_id=user)
+            fee_breakup = calculate_application_fees(fee_snapshot, actor_id=user)
             calculate_schedule(data.sanctioned_amount, data.annual_interest_rate, data.tenure_months,
                 application=fee_snapshot | {"requested_amount": str(data.sanctioned_amount)}, actor_id=user)
         except LookupError as exc:
@@ -1401,6 +1488,9 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
                 "sanctioned_amount": str(data.sanctioned_amount),
                 "annual_interest_rate": str(data.annual_interest_rate),
                 "sanctioned_tenure_months": data.tenure_months,
+                "sanction_fee_breakup": fee_breakup,
+                "sanction_fee_breakup_locked_at": datetime.now(timezone.utc).isoformat(),
+                "sanction_fee_breakup_kfs_reissue_required": False,
             }))
         move_case(record, user, "Sanction", "Awaiting Decision", "Post-Ops",
                   workflow_substage("Post-Ops"), "Approved", remarks, write_extra=save_sanction_terms)
@@ -1408,6 +1498,35 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
         move_case(record, user, "Sanction", "Awaiting Decision", "Sanction",
                   workflow_substage("Sanction", "declined"), "Declined", remarks)
     return {"decision": data.decision}
+
+
+@app.post("/api/branches/{branch}/cases/{number}/sanction-fee-breakup-change")
+def request_sanction_fee_breakup_change(branch: int, number: str, data: SanctionFeeBreakupChangeInput, user: Actor):
+    branch_access(user, branch, {"SANCTION"})
+    record = case_detail(branch, number, user)
+    if record["stage"] not in {"Post-Ops", "QC", "Disbursal"}:
+        raise HTTPException(409, "A fee-breakup change can be requested only after sanction acceptance")
+    fields = record.get("product_fields") or {}
+    accepted = fields.get("sanction_fee_breakup")
+    if not accepted:
+        raise HTTPException(409, "No accepted sanction fee breakup exists")
+    proposed_input = {"application_id": record["id"], "product_code": record["product_code"],
+        "sub_product_code": record.get("sub_product_code") or "STANDARD",
+        "requested_amount": str(fields.get("sanctioned_amount", record["requested_amount"])),
+        "sanctioned_amount": str(fields.get("sanctioned_amount", record["requested_amount"])),
+        "tenure_months": fields.get("sanctioned_tenure_months"),
+        "annual_interest_rate": fields.get("annual_interest_rate"),
+        "selected_options": data.selected_options, "actuals": {key: str(value) for key, value in data.actuals.items()},
+        "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
+    try:
+        proposed = calculate_fee_breakup(proposed_input)
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return request_change(module="los", entity="sanction_fee_breakup", entity_id=record["id"],
+        operation="UPDATE_SANCTION_FEE_BREAKUP", maker_id=user, maker_name=f"Employee {user}",
+        maker_role="SANCTION", branch_id=branch, old_value=accepted, new_value=proposed,
+        request_data={"branch_id": branch, "application_number": number, "fee_input": proposed_input},
+        reason=data.reason.strip())
 
 
 @app.post("/api/branches/{branch}/cases/{number}/workflow-action")
@@ -1464,8 +1583,37 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
             raise HTTPException(409, "Application is not ready for disbursement")
         if data.amount is None or not data.reference or not data.reference.strip():
             raise HTTPException(422, "Enter the disbursed amount and transaction reference")
-        if data.amount > sanctioned_amount:
-            raise HTTPException(422, "Disbursed amount cannot exceed the sanctioned amount")
+        locked_breakup = product_fields.get("sanction_fee_breakup")
+        if not locked_breakup:
+            raise HTTPException(409, "Sanctioned fee breakup is missing; re-issue and accept the KFS before disbursal")
+        fee_input = {"application_id": record["id"], "product_code": record["product_code"],
+            "sub_product_code": record.get("sub_product_code") or "STANDARD",
+            "requested_amount": str(sanctioned_amount), "sanctioned_amount": str(sanctioned_amount),
+            "selected_options": (locked_breakup.get("selected_options") or product_fields.get("selected_fee_options", [])),
+            "actuals": (locked_breakup.get("actuals") or product_fields.get("fee_actuals", {})),
+            "annual_interest_rate": product_fields.get("annual_interest_rate"),
+            "tenure_months": product_fields.get("sanctioned_tenure_months"),
+            "as_of_date": locked_breakup.get("as_of_date") or datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
+        try:
+            current_breakup = calculate_fee_breakup(fee_input)
+        except (LookupError, ValueError) as exc:
+            raise HTTPException(409, "Unable to reproduce the accepted sanction fee breakup") from exc
+        if not fee_breakups_match(locked_breakup, current_breakup):
+            raise HTTPException(409, {"message": "Fee breakup differs from accepted sanction KFS; maker-checker approval and KFS re-issue are required", "sanction_fee_breakup": locked_breakup, "current_fee_breakup": current_breakup})
+        if product_fields.get("sanction_fee_breakup_kfs_reissue_required"):
+            with database("los").connect() as connection:
+                latest_kfs = connection.execute(select(documents.c.uploaded_at).where(
+                    documents.c.application_id == record["id"], documents.c.category == "kfs",
+                    documents.c.review_status == "VERIFIED").order_by(documents.c.uploaded_at.desc()).limit(1)).scalar_one_or_none()
+            changed_at = product_fields.get("sanction_fee_breakup_changed_at")
+            if isinstance(changed_at, str):
+                changed_at = datetime.fromisoformat(changed_at.replace("Z", "+00:00")).replace(tzinfo=None)
+            if latest_kfs is None or (changed_at and latest_kfs.replace(tzinfo=None) <= changed_at):
+                raise HTTPException(409, "Upload and verify the re-issued KFS reflecting the approved fee breakup before disbursal")
+        try:
+            expected_payout = validate_net_payout(locked_breakup, data.amount)
+        except ValueError as exc:
+            raise HTTPException(422, {"message": str(exc), "net_disbursal": locked_breakup["net_disbursal"]}) from exc
         disbursement = saved_sections.get("disbursement", {})
         disbursement_payload = disbursement.get("payload", {})
         required_disbursement_fields = ("beneficiary_name", "bank_account_last_four", "ifsc", "payment_mode")
@@ -1476,18 +1624,18 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
         payload = dict(disbursement.get("payload", {}))
         payload.update({"amount": str(data.amount), "reference": data.reference.strip(), "remarks": remarks,
                         "recorded_by": user, "recorded_at": datetime.now(timezone.utc).isoformat()})
-        fee_snapshot = {"application_id": record["id"], "product_code": record["product_code"],
-            "sub_product_code": record.get("sub_product_code") or "STANDARD", "requested_amount": str(record["requested_amount"]),
-            "sanctioned_amount": str(sanctioned_amount), "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
-        try:
-            fees = calculate_application_fees(fee_snapshot, actor_id=user)
-        except LookupError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        payload["policy_fee_snapshot"] = fees
+        fees = locked_breakup
+        payload.update({"gross_sanctioned_amount": str(sanctioned_amount),
+            "fee_lines": fees.get("charges", []), "total_fees": fees.get("total_fees", fees.get("total_charges")),
+            "total_gst": str(sum((Decimal(str(item.get("gst", 0))) for item in fees.get("charges", [])), Decimal("0.00"))),
+            "net_disbursal": fees["net_disbursal"], "policy_fee_snapshot": fees})
         pending = request_change(module="los", entity="disbursement", entity_id=record["id"],
             operation="APPROVE_DISBURSEMENT", maker_id=user, maker_name=f"Employee {user}", maker_role="DISBURSEMENT",
             branch_id=branch, old_value={"stage": record["stage"], "status": record["status"]},
-            new_value={"amount": str(data.amount), "reference": data.reference.strip()},
+            new_value={"amount": str(expected_payout), "reference": data.reference.strip(),
+                "gross_sanctioned_amount": str(sanctioned_amount), "fee_lines": fees.get("charges", []),
+                "total_fees": fees.get("total_fees", fees.get("total_charges")),
+                "total_gst": payload["total_gst"], "net_disbursal": fees["net_disbursal"]},
             request_data={"branch_id": branch, "application_number": number, "payload": payload, "remarks": remarks},
             approval_url=f"/api/branches/{branch}/cases/{number}/workflow-action?action=disburse",
             reason=remarks)
@@ -1523,6 +1671,27 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
 
 
 def _approve_disbursement(change, checker_id, reason):
+    if change.get("entity") == "sanction_fee_breakup":
+        data = change["request_data"]
+        branch, number = int(data["branch_id"]), data["application_number"]
+        record = case_detail(branch, number, checker_id)
+        fields = dict(record.get("product_fields") or {})
+        if not fields.get("sanction_fee_breakup"):
+            raise ValueError("Accepted sanction fee breakup is unavailable")
+        fee_input = data["fee_input"]
+        updated_breakup = calculate_fee_breakup(fee_input)
+        requirements = table("los", "loan_requirement")
+        with database("los").begin() as connection:
+            current = connection.execute(select(requirements.c.product_fields).where(
+                requirements.c.application_id == record["id"]).with_for_update()).scalar_one() or {}
+            if current.get("sanction_fee_breakup") != fields["sanction_fee_breakup"]:
+                raise ValueError("Sanction fee breakup changed while approval was pending")
+            current.update({"sanction_fee_breakup": updated_breakup,
+                "sanction_fee_breakup_locked_at": datetime.now(timezone.utc).isoformat(),
+                "sanction_fee_breakup_changed_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+                "sanction_fee_breakup_kfs_reissue_required": True})
+            connection.execute(requirements.update().where(requirements.c.application_id == record["id"]).values(product_fields=current))
+        return
     data = change["request_data"]
     branch, number = int(data["branch_id"]), data["application_number"]
     record = case_detail(branch, number, checker_id)
@@ -1544,6 +1713,15 @@ def _approve_disbursement(change, checker_id, reason):
             connection.execute(sections.insert().values(application_id=record["id"], section_code="disbursement", **values))
     move_case(record, checker_id, "Disbursal", "Ready for Disbursement", "Disbursal", "Payout (UTR)",
               "Completed", reason or data["remarks"], write_extra=save_disbursement)
+    fee_breakup = payload["policy_fee_snapshot"]
+    total_gst = sum((Decimal(str(item.get("gst", 0))) for item in fee_breakup.get("charges", [])), Decimal("0.00"))
+    event_bus.publish(ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION, AccountsDisbursementPostedV1(
+        application_id=record["id"], application_number=number, branch_id=branch,
+        gross_sanctioned_amount=str(payload["gross_sanctioned_amount"]),
+        fee_lines=fee_breakup.get("charges", []), total_fees=str(fee_breakup.get("total_fees", fee_breakup.get("total_charges"))),
+        total_gst=str(total_gst), net_disbursal=str(fee_breakup["net_disbursal"]),
+        utr=str(payload["reference"]), occurred_at=datetime.now(timezone.utc).isoformat(),
+    ))
     event_bus.publish(LMS_BOARDING_REQUESTED, LMS_BOARDING_REQUESTED_VERSION, LmsBoardingRequestedV1(
         application_id=record["id"], application_number=number, branch_id=branch,
         product_code=record["product_code"], sub_product_code=record.get("sub_product_code") or "STANDARD",

@@ -493,7 +493,7 @@ function App() {
   }
   const fallbackStages = ['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const fallbackSubstages = {
-    Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Login Fee','Sales Submission'],
+    Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
     'Pre-Ops':['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'],
     Credit:['Credit Allocation','Credit Appraisal','Deviation Review','Credit Recommendation'],
     'Pre-Sanction':['Valuation','Legal (TSR)','Conditions Review','Final Credit Approval'],
@@ -725,7 +725,7 @@ function App() {
       children:stepRows.map((step,stepIndex)=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
           (step.label===detail?.sub_stage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===detail?.sub_stage)?'Completed':'Pending');
-        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Login Fee':'Fees','Sales Submission':'Summary'})[step.label]||'Stage';
+        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
@@ -885,6 +885,17 @@ function App() {
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
+        {detail.fee_breakup && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
+          <summary><strong>Fee breakup {detail.fee_breakup_locked?'· Accepted at sanction':'· Current estimate'}</strong><span>Gross {formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)} · Net disbursal {formatIndianAmount(detail.fee_breakup.net_disbursal)}</span></summary>
+          <div className="table-scroll"><table><thead><tr><th>Charge</th><th>Base</th><th>GST</th><th>Total</th></tr></thead><tbody>{(detail.fee_breakup.charges||[]).map((fee,index)=><tr key={`${fee.charge_code}-${index}`}><td>{displayName(fee.name||fee.charge_code)}</td><td>{formatIndianAmount(fee.base)}</td><td>{formatIndianAmount(fee.gst)}</td><td>{formatIndianAmount(fee.total)}</td></tr>)}</tbody><tfoot><tr><th>Total fees</th><td></td><td>{formatIndianAmount((detail.fee_breakup.charges||[]).reduce((sum,item)=>sum+Number(item.gst||0),0))}</td><th>{formatIndianAmount(detail.fee_breakup.total_fees||detail.fee_breakup.total_charges)}</th></tr></tfoot></table></div>
+          <p className="muted-copy">EMI and interest are calculated on the sanctioned amount. APR on net disbursal: {detail.fee_breakup.apr_pct==null?'—':`${detail.fee_breakup.apr_pct}%`}</p>
+        </details>}
+        {detail.fee_breakup_locked && ['Post-Ops','QC','Disbursal'].includes(detail.stage) && session?.review_roles?.some(([id,role])=>id===branch&&role==='SANCTION') && <details className="panel fee-breakup-change">
+          <summary>Request a fee-breakup change · Maker-checker required</summary>
+          <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=new FormData(event.currentTarget);let actuals={};try{actuals=JSON.parse(String(form.get('actuals')||'{}'));}catch{setError('Actual charge amounts must be valid JSON.');return;}setBusy(true);setError('');try{const result=await request(base+'/cases/'+encodeURIComponent(number)+'/sanction-fee-breakup-change',{selected_options:String(form.get('selected_options')||'').split(',').map(item=>item.trim()).filter(Boolean),actuals,reason:String(form.get('reason')||'')});setNotice('Fee-breakup change sent for maker-checker approval · '+(result.request_id||result.id||'pending'));event.currentTarget.reset();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
+            <label>Selected optional charge codes, comma separated<input name="selected_options" placeholder="INSURANCE_PREMIUM"/></label><label>Actual charge amounts as JSON<textarea name="actuals" rows="2" defaultValue="{}"/></label><label>Reason<textarea name="reason" minLength="3" maxLength="500" required/></label><button className="accent" disabled={busy}>Submit for approval</button>
+          </form>
+        </details>}
         {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
           ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
               step={activeSubstage} session={session} onUpdated={load} />
@@ -947,7 +958,7 @@ function App() {
           <button className="accent" disabled={busy}>Complete Post-Ops</button>
         </form>}
         {isCurrentSubstage && detail.stage === 'Disbursal' && detail.status === 'Ready for Disbursement' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'DISBURSEMENT') && <form className="panel entry" onSubmit={event=>{event.preventDefault();workflowAction('disburse',Object.fromEntries(new FormData(event.currentTarget)));}}>
-          <h2>Disbursement request and payout</h2><div className="form-grid"><label>Disbursed amount (₹)<input name="amount" type="number" min="1" max={detail.requested_amount} step="0.01" required /></label><label>Bank transaction reference<input name="reference" maxLength="100" required /></label></div>
+          <h2>Disbursement request and payout</h2><div className="form-grid"><label>Net payout amount (₹)<input name="amount" type="number" min="0.01" max={detail.fee_breakup?.net_disbursal} step="0.01" defaultValue={detail.fee_breakup?.net_disbursal||''} readOnly required /></label><label>Bank transaction reference<input name="reference" maxLength="100" required /></label></div>
           <label>Disbursement remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label><button className="accent" disabled={busy}>Submit payout for approval</button>
         </form>}
         {isCurrentSubstage && detail.stage === 'QC' && detail.status === 'Pending QC' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'QC') && <div className="panel entry"><h2>Quality check</h2><div className="form-grid"><label>QC remarks<textarea id="qc-remarks" minLength="2" maxLength="500" defaultValue="" /></label><label>Failed Post-Ops step<select id="qc-failed-step" defaultValue={(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[])[0]?.label||''}>{(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[]).map(step=><option key={step.code} value={step.label}>{step.label}</option>)}</select></label></div><div className="button-row"><button className="accent" disabled={busy} onClick={()=>workflowAction('qc_complete',{remarks:document.getElementById('qc-remarks')?.value||''})}>Pass QC · Continue to Disbursal</button><button className="secondary" disabled={busy} onClick={()=>workflowAction('qc_rework',{remarks:document.getElementById('qc-remarks')?.value||'',failed_postops_step:document.getElementById('qc-failed-step')?.value||''})}>Return failed Post-Ops step for rework</button></div></div>}

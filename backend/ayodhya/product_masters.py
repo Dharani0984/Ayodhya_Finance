@@ -347,7 +347,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
         value: Decimal | None = Field(default=None, ge=0)
         gst_applicable: bool
         gst_inclusive: bool
-        payable_stage: str = Field(pattern="^(LOGIN|DISBURSAL|EVENT|CLOSURE)$")
+        payable_stage: str = Field(pattern="^(DISBURSAL_DEDUCTION|EVENT|CLOSURE)$")
         refundable: bool
         max_cap: Decimal | None = Field(default=None, ge=0)
         rules: dict[str, object] = Field(default_factory=dict)

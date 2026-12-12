@@ -21,8 +21,12 @@ def check_eligibility(application, test_mode=False, actor_id=None):
     record_decision(application, "ELIGIBILITY", result, actor_id)
     return result
 
+def calculate_fee_breakup(application, test_mode=False):
+    """Return the policy-engine fee quote without creating a decision record."""
+    return calculate_fees(application, test_mode)
+
 def calculate_application_fees(application, test_mode=False, actor_id=None):
-    result = calculate_fees(application, test_mode)
+    result = calculate_fee_breakup(application, test_mode)
     record_decision(application, "FEES", result, actor_id)
     return result
 
@@ -40,8 +44,10 @@ def calculate_schedule(principal, annual_rate_pct, tenure_months, repayment_type
             repayment_type = product.get("repayment_type") or repayment_type
     apr_initial_amount = None
     if application is not None and application.get("product_code"):
-        fee_snapshot = calculate_fees(application)
-        apr_initial_amount = Decimal(str(principal)) - Decimal(str(fee_snapshot["total_charges"]))
+        fee_snapshot = calculate_fees(application | {"sanctioned_amount": str(principal),
+            "annual_interest_rate": str(annual_rate_pct), "tenure_months": tenure_months,
+            "repayment_type": repayment_type})
+        apr_initial_amount = Decimal(str(fee_snapshot["net_disbursal"]))
         if apr_initial_amount <= 0:
             raise ValueError("Policy charges leave no net amount for the APR calculation")
     result = calculate_emi_schedule(principal, annual_rate_pct, tenure_months, repayment_type, apr_initial_amount)
@@ -51,6 +57,20 @@ def calculate_schedule(principal, annual_rate_pct, tenure_months, repayment_type
     if application is not None:
         record_decision(application, "SCHEDULE", result, actor_id)
     return result
+
+def fee_breakups_match(accepted, proposed):
+    """Compare the immutable economic terms of an accepted KFS fee snapshot."""
+    fields = ("charges", "total_fees", "total_charges", "net_disbursal",
+              "gross_sanctioned_amount", "policy_versions", "apr_pct")
+    return all(accepted.get(key) == proposed.get(key) for key in fields
+               if key in accepted or key in proposed)
+
+def validate_net_payout(fee_breakup, payout_amount):
+    from decimal import Decimal
+    expected = Decimal(str(fee_breakup["net_disbursal"]))
+    if Decimal(str(payout_amount)) != expected:
+        raise ValueError(f"Payout amount must equal net disbursal ({expected:.2f})")
+    return expected
 
 def calculate_stage_tat(start, hours, branch_id, application=None, actor_id=None):
     result = calculate_tat(start, hours, branch_id)
@@ -224,7 +244,7 @@ def create_router(actor_dependency):
     from app.modules.product_policy.api.router import create_router as build
     return build(actor_dependency)
 
-__all__ = ["calculate_application_fees", "calculate_emi_schedule", "calculate_schedule",
+__all__ = ["calculate_application_fees", "calculate_fee_breakup", "fee_breakups_match", "validate_net_payout", "calculate_emi_schedule", "calculate_schedule",
            "calculate_stage_tat", "check_eligibility", "consume_snapshot", "create_router", "get_product",
            "get_application_product", "get_document_checklist", "list_application_products",
            "publish_snapshot", "record_decision", "subscribe_snapshot_consumer"]

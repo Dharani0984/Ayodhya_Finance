@@ -143,34 +143,92 @@ def _charge_rows(product, application, test_mode):
     return [dict(row) for row in rows if _effective(dict(row), day, test_mode)]
 
 def calculate_fees(application, test_mode=False):
+    """Calculate charges deducted at payout from sanctioned principal.
+
+    Event charges are included only when their charge code is present in the
+    caller's selected_options. Login collection is deliberately unsupported.
+    When rate and tenure are supplied, APR uses net payout as day-zero cash flow
+    while scheduled payments continue to amortize the gross sanctioned amount.
+    """
     product, policies, _ = _resolve(application, test_mode)
     charge_rows = _charge_rows(product, application, test_mode)
-    principal = Decimal(str(application.get("sanctioned_amount", application.get("requested_amount", 0))))
+    principal = _money(application.get("sanctioned_amount", application.get("requested_amount", 0)))
     gst_rate = Decimal("0")
     for row in charge_rows:
-        if row["charge_code"] == "GST_RATE": gst_rate = Decimal(str(row["value"] or 0)) / 100
-    charges = []
-    total_deductions = Decimal("0")
-    upfront_collected = Decimal("0")
+        if row["charge_code"] == "GST_RATE":
+            gst_rate = Decimal(str(row["value"] or 0)) / 100
+    raw_options = application.get("selected_options", []) or []
+    selected = set(raw_options if isinstance(raw_options, list) else
+                   [key for key, value in raw_options.items() if value])
     actuals = application.get("actuals", {}) or {}
+    charges = []
+    total_fees = Decimal("0")
     for row in charge_rows:
-        if row["charge_code"] == "GST_RATE": continue
+        if row["charge_code"] == "GST_RATE":
+            continue
         stage, calc = row["payable_stage"], row["calc_type"]
-        if stage not in {"LOGIN", "DISBURSAL"}: continue
-        if calc == "ACTUALS": base = Decimal(str(actuals.get(row["charge_code"], 0)))
-        elif calc == "PERCENT": base = principal * Decimal(str(row["value"] or 0)) / 100
-        else: base = Decimal(str(row["value"] or 0))
-        if row["max_cap"] is not None: base = min(base, Decimal(str(row["max_cap"])))
-        tax = Decimal("0") if not row["gst_applicable"] else (base * gst_rate if not row["gst_inclusive"] else base - base / (1 + gst_rate) if gst_rate else Decimal("0"))
-        total = _money(base + tax if not row["gst_inclusive"] else base)
-        charges.append({"charge_code": row["charge_code"], "stage": stage, "base": str(_money(base)), "gst": str(_money(tax)), "total": str(total)})
-        total_deductions += total
-        if stage == "LOGIN": upfront_collected += total
-    return {"charges": charges, "total_charges": str(_money(total_deductions)),
-            "upfront_login_collected": str(_money(upfront_collected)),
-            "net_disbursal": str(_money(principal - total_deductions + upfront_collected)),
-            "policy_versions": {"product": product["version"], **{key: row["version"] for key, row in policies.items()}},
-            "is_draft": product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())}
+        rules = row.get("rules") or {}
+        if stage == "EVENT" and row["charge_code"] not in selected:
+            continue
+        if rules.get("optional") and row["charge_code"] not in selected:
+            continue
+        if stage not in {"DISBURSAL_DEDUCTION", "DISBURSAL", "EVENT"}:
+            continue
+        if calc == "ACTUALS":
+            quoted = Decimal(str(actuals.get(row["charge_code"], 0) or 0))
+        elif calc == "PERCENT":
+            quoted = principal * Decimal(str(row["value"] or 0)) / 100
+        else:
+            quoted = Decimal(str(row["value"] or 0))
+        if row["max_cap"] is not None:
+            cap = Decimal(str(row["max_cap"]))
+            quoted = min(quoted, cap)
+        inclusive = bool(row["gst_inclusive"])
+        if not row["gst_applicable"] or not gst_rate:
+            base, tax, total = quoted, Decimal("0"), quoted
+        elif inclusive:
+            total = quoted
+            base = total / (1 + gst_rate)
+            tax = total - base
+        else:
+            base = quoted
+            tax = base * gst_rate
+            total = base + tax
+        base, tax, total = _money(base), _money(tax), _money(total)
+        # Inclusive charges are capped at the customer-facing gross amount.
+        if row["max_cap"] is not None and inclusive and total > _money(row["max_cap"]):
+            total = _money(row["max_cap"])
+            base = _money(total / (1 + gst_rate)) if row["gst_applicable"] and gst_rate else total
+            tax = _money(total - base)
+        if total == 0:
+            continue
+        charges.append({"charge_code": row["charge_code"], "name": row["name"],
+            "stage": stage, "base": str(base), "gst": str(tax), "total": str(total),
+            "refundable": bool(row["refundable"])})
+        total_fees += total
+    total_fees = _money(total_fees)
+    net_disbursal = _money(principal - total_fees)
+    if net_disbursal < 0:
+        raise ValueError("Total fees cannot exceed the sanctioned amount")
+    result = {"charges": charges, "total_fees": str(total_fees),
+        "total_charges": str(total_fees), "net_disbursal": str(net_disbursal),
+        "gross_sanctioned_amount": str(principal),
+        "selected_options": sorted(selected), "actuals": {key: str(value) for key, value in actuals.items()},
+        "as_of_date": str(application.get("as_of_date") or date.today().isoformat()),
+        "policy_versions": {"product": product["version"],
+            "charges": {row["charge_code"]: row["version"] for row in charge_rows},
+            **{key: row["version"] for key, row in policies.items()}},
+        "is_draft": product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())}
+    rate = application.get("annual_interest_rate", application.get("annual_interest_rate_pa"))
+    months = application.get("tenure_months")
+    if rate is not None and months is not None:
+        if net_disbursal <= 0:
+            raise ValueError("Net disbursal must be positive to calculate APR")
+        schedule = calculate_emi_schedule(principal, rate, months,
+            application.get("repayment_type") or product.get("repayment_type") or "EMI",
+            apr_initial_amount=net_disbursal)
+        result["apr_pct"] = schedule["apr_pct"]
+    return result
 
 def calculate_emi_schedule(principal, annual_rate_pct, tenure_months, repayment_type="EMI", apr_initial_amount=None):
     principal, rate, months = Decimal(str(principal)), Decimal(str(annual_rate_pct)) / 1200, int(tenure_months)

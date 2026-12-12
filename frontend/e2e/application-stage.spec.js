@@ -4,7 +4,6 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   let converted=false;
   const savedSections=new Map();
   const documents=[];
-  const receipts=[];
   const session={employee_id:7,employee_code:'SM007',full_name:'Sample SM',role_codes:['SM'],branches:[1],permissions:[]};
   const workflow=[
     {code:'application',label:'Application',sort_order:1,steps:[
@@ -12,7 +11,6 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
       {code:'application_entry',label:'Application Entry',sort_order:2,mandatory:true},
       {code:'documents_upload',label:'Documents Upload',sort_order:3,mandatory:true},
       {code:'psr_upload',label:'PSR Upload',sort_order:4,mandatory:false},
-      {code:'login_fee',label:'Login Fee',sort_order:5,mandatory:true},
       {code:'sales_submission',label:'Sales Submission',sort_order:6,mandatory:true},
     ]},
     {code:'pre_ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document_scrutiny',label:'Document Scrutiny',sort_order:1}]},
@@ -23,11 +21,12 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
     sub_product_code:'STANDARD',customer_name:'Test Applicant',mobile:'9876543210',email:'test@example.com',
     pan:'ABCDE1234F',date_of_birth:'1990-01-01',requested_amount:'10000',tenure_months:12,stage:converted?'Application':'Application',
     status:converted?'Draft':'Lead',step:converted?'Application Entry':'Application Entry',sales_locked:false,
-    step_state:{'Lead Registration':'Completed','Application Entry':'In Progress','Documents Upload':'In Progress','PSR Upload':'Pending','Login Fee':'Pending','Sales Submission':'Pending'},
+    step_state:{'Lead Registration':'Completed','Application Entry':'In Progress','Documents Upload':'In Progress','PSR Upload':'Pending','Sales Submission':'Pending'},
     workflow_stages:workflow,product_configuration:{application_stage:{tabs:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','Fees','TAT','Timeline','References','Communication','PSR']}},
     document_checklist:[{document_code:'KYC_ID',name:'KYC ID',mandatory:true,allowed_formats:['pdf'],max_size_mb:5}],
     sections:Array.from(savedSections.entries()).map(([section_code,payload])=>({section_code,payload,completion_status:'COMPLETE'})),
-    documents,login_fee_receipts:receipts,timeline:[],psr_photos:[]});
+    fee_breakup:{charges:[],total_fees:'0.00',total_charges:'0.00',gross_sanctioned_amount:'10000.00',net_disbursal:'10000.00',policy_versions:{}},
+  });
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname,method=request.method();
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
@@ -49,7 +48,6 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
       const code=path.split('/').pop(),body=request.postDataJSON();savedSections.set(code,body.payload||{});return json({case_id:10,section_code:code,completion_status:'COMPLETE'});
     }
     if(path.endsWith('/documents')&&method==='POST'){documents.push({id:20,document_code:'KYC_ID',file_name:'kyc.pdf',review_status:'PENDING'});return json({id:20,document_code:'KYC_ID'},201);}
-    if(path.endsWith('/login-fee')&&method==='POST'){receipts.push({id:30,receipt_number:'LF-BR1-2026-00000001',amount:'100',gst_amount:'18',total_amount:'118',payment_mode:'UPI',status:'POSTED'});return json({id:30,receipt_number:'LF-BR1-2026-00000001',amount:'100',gst_amount:'18',total_amount:'118',status:'POSTED'},201);}
     if(path.endsWith('/submit')&&method==='POST')return json({id:10,application_number:detail().application_number,stage:'Pre-Ops',step:'Document Scrutiny',status:'Submitted',pre_ops_due_at:null});
     if(path.endsWith('/tasks'))return json({items:[]});
     return json({});
@@ -104,7 +102,8 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await page.locator('[name="file"]').setInputFiles({name:'kyc.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 sample')});
   await page.getByRole('button',{name:'Upload',exact:true}).click();
   await page.getByRole('button',{name:'Fees',exact:true}).click();
-  await page.getByRole('button',{name:'Post fee from approved charge master'}).click();
+  await expect(page.getByText('Fee breakup')).toBeVisible();
+  await expect(page.getByText(/Net disbursal/)).toBeVisible();
   await page.getByRole('button',{name:'Summary',exact:true}).click();
   await page.getByRole('button',{name:'Sales Submission'}).click();
   await expect(page.getByText(/Submitted to Pre-Ops/)).toBeVisible();

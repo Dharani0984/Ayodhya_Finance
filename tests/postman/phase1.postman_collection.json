@@ -900,7 +900,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"application\": {\"application_id\": 1001, \"product_code\": \"PERSONAL_EMPLOYEE\", \"sub_product_code\": \"STANDARD\", \"requested_amount\": 200000, \"sanctioned_amount\": 180000, \"actuals\": {}}}"
+              "raw": "{\"application\":{\"application_id\":1001,\"product_code\":\"PERSONAL_EMPLOYEE\",\"sub_product_code\":\"STANDARD\",\"requested_amount\":200000,\"sanctioned_amount\":180000,\"tenure_months\":36,\"annual_interest_rate\":28,\"selected_options\":[],\"actuals\":{}}}"
             }
           }
         },
@@ -917,7 +917,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"application\": {\"application_id\": 1001}, \"principal\": 180000, \"annual_rate_pct\": 28, \"tenure_months\": 36, \"repayment_type\": \"EMI\"}"
+              "raw": "{\"application\":{\"application_id\":1001},\"principal\":180000,\"annual_rate_pct\":28,\"tenure_months\":36,\"repayment_type\":\"EMI\"}"
             }
           }
         }
@@ -974,6 +974,23 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/history"
+          }
+        },
+        {
+          "name": "Request sanction fee-breakup change (maker-checker)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"selected_options\":[],\"actuals\":{},\"reason\":\"Update a fee after sanction; requires independent checker and re-issued KFS\"}"
+            },
+            "url": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/sanction-fee-breakup-change"
           }
         }
       ]
@@ -1153,57 +1170,6 @@
               ]
             },
             "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/psr/photos"
-          }
-        },
-        {
-          "name": "Post login fee",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{}"
-            },
-            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/login-fee?payment_mode=UPI&payment_date=2026-12-11&reference_number=UPI-REF-001"
-          }
-        },
-        {
-          "name": "Request posted receipt reversal",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\"reason\":\"Duplicate payment entry\"}"
-            },
-            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/login-fees/{{feeId}}/reversal"
-          }
-        },
-        {
-          "name": "Decide receipt reversal as checker",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\"approved\":true,\"comment\":\"Verified duplicate receipt\"}"
-            },
-            "url": "{{baseUrl}}/los/application/cases/{{applicationCaseId}}/login-fees/{{feeId}}/reversal/decision"
           }
         },
         {
