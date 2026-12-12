@@ -531,8 +531,18 @@ function App() {
     if (choice === 'Today') return day === today;
     return day.slice(0, 7) === (choice === 'This month' ? today : businessDate.format(lastMonth)).slice(0, 7);
   }
-  const viewedStage = inspectedStage || detail?.stage;
   const productWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
+  const caseWorkflowStages=(productWorkflow.stages?.length?productWorkflow.stages:stageDefinitions)
+    .filter(item=>item.active!==false).slice().sort((a,b)=>a.sort_order-b.sort_order);
+  const rawCaseStage=detail?.stage||detail?.current_stage||detail?.stage_code;
+  const matchingCaseStage=caseWorkflowStages.find(item=>(item.steps||[]).some(step=>
+      step.label===detail?.sub_stage||step.code===detail?.sub_stage)
+    ||(item.sub_stages||[]).some(step=>(typeof step==='string'?step:step?.label)===detail?.sub_stage));
+  const effectiveCaseStage=caseWorkflowStages.some(item=>item.code===rawCaseStage)
+    ? rawCaseStage
+    : matchingCaseStage?.code||caseWorkflowStages.find(item=>item.code?.toLowerCase()==='application')?.code
+      ||caseWorkflowStages[0]?.code||rawCaseStage||'Application';
+  const viewedStage = inspectedStage || effectiveCaseStage;
   const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
     || stageDefinitions.find(item=>item.code===viewedStage) || null;
   const visibleStageMenus=getConfiguredStageMenus(currentStageConfig);
@@ -611,9 +621,9 @@ function App() {
     ...documents.flatMap(item=>[{key:'upload-'+item.id,time:item.uploaded_at,actor:'Employee '+item.uploaded_by,action:'Uploaded · '+item.file_name,detail:item.stage+' / '+item.sub_stage},...(item.reviewed_at?[{key:'review-'+item.id,time:item.reviewed_at,actor:'Employee '+item.reviewed_by,action:'Document '+item.review_status.toLowerCase()+' · '+item.file_name,detail:item.review_remarks||item.category}]:[])]),
   ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
   const activeSubstage = viewedStage && detail
-    ? viewedSubstage || (viewedStage === detail.stage ? detail.sub_stage : stageSubstages[viewedStage]?.[0])
+    ? viewedSubstage || (viewedStage === effectiveCaseStage ? detail.sub_stage : stageSubstages[viewedStage]?.[0])
     : '';
-  const isCurrentSubstage = Boolean(detail && viewedStage === detail.stage &&
+  const isCurrentSubstage = Boolean(detail && viewedStage === effectiveCaseStage &&
     activeSubstage?.toLowerCase() === detail.sub_stage?.toLowerCase());
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
@@ -712,9 +722,7 @@ function App() {
   ];
   const isCaseDetailPage=Boolean((number&&detail)||(page==='application_stage'&&ribbonContext?.stageChip));
   const visibleGlobalNavItems=isCaseDetailPage?globalNavItems.filter(item=>item.id!=='applications'):globalNavItems;
-  const caseWorkflowStages=(productWorkflow.stages?.length?productWorkflow.stages:stageDefinitions)
-    .filter(item=>item.active!==false).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const caseStageIndex=caseWorkflowStages.findIndex(item=>item.code===detail?.stage);
+  const caseStageIndex=caseWorkflowStages.findIndex(item=>item.code===effectiveCaseStage);
   const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
     const completed=index<caseStageIndex;
     const current=index===caseStageIndex;
@@ -851,7 +859,7 @@ function App() {
     <header className="topbar app-ribbon">
       <button className="ribbon-hamburger" type="button" aria-label="Open navigation" onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
       <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Ayodhya Finance</span></a>
-      <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[detail.stage]||detail.stage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
+      <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[effectiveCaseStage]||effectiveCaseStage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
       <div className="top-tools">
         <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
         {(page==='dashboard'||page==='register')&&(session?.entry_branches?.includes(branch)??true)&&<button className="ribbon-create-button" type="button" onClick={openEntry}>+ New</button>}
@@ -877,12 +885,12 @@ function App() {
           <div className="case-summary-item product-summary"><span>Product</span><strong>{displayName(detail.product_name||detail.product_code)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
           <div className="case-summary-item"><span>Amount</span><strong>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
           <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
-          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[detail.stage]||detail.stage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
+          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
           <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div><span>Source <strong>{detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span></div></details>
         </section>
         <div className="application-detail-layout">
           <aside className="application-detail-menu">
-            <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${detail.stage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
+            <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${effectiveCaseStage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
