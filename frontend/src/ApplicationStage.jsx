@@ -31,6 +31,7 @@ const communicationFields = [
   ['nominee_name','Nominee name','text'],['nominee_relation','Nominee relation','text'],
   ['communication_language','Preferred language','select'],['communication_channel','Communication preference','text']
 ];
+const EMPTY_TABS = [];
 
 export default function ApplicationStage({request, branch, session, onBranchChange, onRibbonContext, initialLeadId=null}) {
   const [options,setOptions]=useState({branches:[],employees:[],products:[]});
@@ -186,7 +187,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const currentStageIndex=workflowStages.findIndex(item=>item.label===detail?.stage);
   const currentStage=workflowStages[currentStageIndex];
   const configuredTabs=detail?.product_configuration?.application_stage?.tabs;
-  const visibleTabs=Array.isArray(configuredTabs)?configuredTabs:[];
+  const visibleTabs=Array.isArray(configuredTabs)?configuredTabs:EMPTY_TABS;
   const sectionItems=visibleTabs.flatMap((item,index)=>{
     const name=typeof item==='string'?item:item.label;
     if(!name)return [];
