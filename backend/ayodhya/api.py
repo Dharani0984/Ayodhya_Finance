@@ -1319,9 +1319,13 @@ def respond_application_query(branch: int, number: str, query_id: int,
 
 @app.post("/api/branches/{branch}/cases/{number}/submit")
 def submit_case(branch: int, number: str, user: Actor):
-    branch_access(user, branch, {"SM", "BM"})
+    branch_access(user, branch, {"SM", "BM", "ADMIN", "SUPER_ADMIN"})
     record = case_detail(branch, number, user)
-    if record["user_id"] != user and not any(row["code"] == "BM" for row in identify(user, branch)):
+    branch_roles = {row["code"] for row in identify(user, branch)}
+    is_global_super_admin = any(row["code"] == "SUPER_ADMIN" for row in identify(user))
+    if record["user_id"] != user and not (
+        branch_roles.intersection({"BM", "ADMIN"}) or is_global_super_admin
+    ):
         raise HTTPException(403, "Case belongs to another officer")
     validate_product_fields(record.get("configuration") or {}, record.get("product_fields") or {}, require_required=True)
     require_approved_product_policy(record)
