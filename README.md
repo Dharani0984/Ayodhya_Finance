@@ -612,3 +612,28 @@ mapping only. A checker-approved legal template and blank field-addressable
 membership form are prerequisites for production-quality merged PDFs and insurer
 form flattening; the APIs intentionally do not invent wording, stamp charges,
 premium rates, or policy numbers.
+
+## Personal / Employee Loan UAT test pack
+
+Run the backend/API, migration, policy, architecture and frontend component
+tests plus the production frontend build from Windows PowerShell:
+
+```powershell
+.\scripts\test.ps1
+```
+
+Run the Playwright UI suite separately:
+
+```powershell
+.\scripts\e2e.ps1
+```
+
+Playwright starts Vite through `frontend/playwright.config.js`. The current UI
+specifications use deterministic API route fixtures; they do not exercise a
+live backend or complete a Lead-to-Payout journey. Install the Playwright
+Chromium browser or set `PLAYWRIGHT_CHROMIUM_PATH` before running them.
+
+The current execution report, per-stage manual and automated cases,
+traceability matrix, open coverage gaps and UAT sign-off checklist are in
+`reports/uat/personal-employee-loan/`. A `NOT RUN` or `UNVERIFIED` result is
+not a pass. The pack distinguishes unit/API coverage from human UAT execution.

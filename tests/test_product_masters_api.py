@@ -74,7 +74,7 @@ def test_product_charge_document_lifecycle_and_checker(tmp_path, monkeypatch):
     assert client.get(f"/api/masters/products/{product_id}/mappings", headers={"X-Test-User":"3"}).json()["documents"][0]["needs_review"] is True
 
     fee = client.post("/api/masters/charges", json={"charge_code":"TEST_FEE","name":"Test fee","calc_type":"FLAT","value":300,
-        "gst_applicable":True,"gst_inclusive":False,"payable_stage":"DISBURSAL","refundable":False,"max_cap":300,
+        "gst_applicable":True,"gst_inclusive":False,"payable_stage":"DISBURSAL_DEDUCTION","refundable":False,"max_cap":300,
         "rules":{},"effective_from":date.today().isoformat(),"change_reason":"Initial test fee value"}, headers={"X-Test-User":"4"})
     assert fee.status_code == 201, fee.text
     fee_id=fee.json()["id"]

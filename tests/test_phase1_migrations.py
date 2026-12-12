@@ -28,7 +28,11 @@ def test_phase1_migrations_create_org_and_pending_policy_seed(tmp_path, monkeypa
         rows = connection.execute(text("select policy_key, policy_value, status from policy_master")).all()
         assert len(rows) > 20
         assert connection.execute(text("select count(*) from policy_master where status='DRAFT_PENDING_APPROVAL'")).scalar_one() > 130
-        assert connection.execute(text("select count(*) from policy_master where status='SUPERSEDED'")).scalar_one() == 8
+        # 0009 supersedes eight legacy fee-policy rows. Migration 0028 archives
+        # login_fee separately when retiring its collection workflow, leaving
+        # seven rows in SUPERSEDED and one preserved in ARCHIVED.
+        assert connection.execute(text("select count(*) from policy_master where status='SUPERSEDED'")).scalar_one() == 7
+        assert connection.execute(text("select count(*) from policy_master where policy_key='login_fee' and status='ARCHIVED'")).scalar_one() == 1
         assert connection.execute(text("select count(*) from product_versions where published_at is null")).scalar_one() == 14
         products = connection.execute(text("select product_code, sub_product_code, category, rate_min_pa, rate_max_pa, amount_min, amount_max, tenure_type, repayment_type, approval_status from product_versions")).all()
         assert {row.product_code for row in products} == {"HOUSING", "LAP_MORTGAGE", "GOLD_LOAN", "CAR_LOAN", "TWO_WHEELER_LOAN", "THREE_WHEELER_LOAN", "COMMERCIAL_VEHICLE_LOAN", "PERSONAL_EMPLOYEE", "CONSUMER_DURABLE_LOAN", "EDUCATION_LOAN", "BNPL", "SME_BUSINESS"}

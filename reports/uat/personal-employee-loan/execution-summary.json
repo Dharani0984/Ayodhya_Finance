@@ -1,0 +1,37 @@
+{
+  "runDate": "2026-12-12",
+  "backend": {
+    "result": "PASS",
+    "passed": 70,
+    "failed": 0,
+    "subtests": 6,
+    "warnings": 6
+  },
+  "frontend": {
+    "result": "PASS",
+    "passed": 23,
+    "files": 6
+  },
+  "build": {
+    "result": "PASS"
+  },
+  "playwright": {
+    "result": "UNVERIFIED",
+    "discovered": 11,
+    "executed": 0,
+    "reason": "Chromium executable unavailable"
+  },
+  "migrations": {
+    "result": "PASS",
+    "headsResolved": 9,
+    "isolatedUpgradeRoots": 10
+  },
+  "seedLogin": {
+    "result": "UNVERIFIED",
+    "reason": "No database URLs configured"
+  },
+  "testCases": 87,
+  "manualNotRun": 50,
+  "traceRows": 114,
+  "gaps": 79
+}
