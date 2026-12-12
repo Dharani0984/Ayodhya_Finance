@@ -421,8 +421,12 @@ function App() {
   const [checklistCanEdit, setChecklistCanEdit] = useState(false);
   const [checklistLoading, setChecklistLoading] = useState(false);
   const [checklistSaving, setChecklistSaving] = useState('');
+  const [sourcingEmployees,setSourcingEmployees]=useState([]);
+  const [sourcingChange,setSourcingChange]=useState({employee_id:'',reason:''});
+  const [sourcingNotice,setSourcingNotice]=useState('');
   const number = new URLSearchParams(location.search).get('case');
   const base = '/branches/' + branch;
+  const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
   async function load() {
     if (!session || !branch) return;
     try {
@@ -434,6 +438,10 @@ function App() {
           request(path + '/queries').catch(()=>[])
         ]);
         setDetail(record);
+        if(canManageSourcing&&!record.sourcing_employee_id){
+          const staff=await request('/los/application/branches/'+record.branch_id+'/sourcing-employees').catch(()=>({items:[]}));
+          setSourcingEmployees(staff.items||[]);
+        } else setSourcingEmployees([]);
         setHistory(movements);
         setSections(Object.fromEntries(savedSections.map(item => [item.section_code, item])));
         setDocuments(files);
@@ -508,6 +516,13 @@ function App() {
     setError('');
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/submit', {}); await load();}
     catch (failure) {setError(failure.message);}
+  }
+  async function saveSourcingChange(event) {
+    event.preventDefault();setBusy(true);setError('');setSourcingNotice('');
+    try {
+      await request('/los/application/cases/'+detail.id+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
+      setSourcingChange({employee_id:'',reason:''});setSourcingNotice('Sourcing officer assigned.');await load();
+    } catch(failure) {setError(failure.message);} finally {setBusy(false);}
   }
   const fallbackStages = ['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const fallbackSubstages = {
@@ -915,6 +930,16 @@ function App() {
         </section>
         <div className="application-detail-layout">
           <aside className="application-detail-menu">
+            {!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot&&canManageSourcing&&<details className="application-sourcing-change" open>
+              <summary>Assign sourcing officer · SM / BM</summary>
+              <form className="form-grid" onSubmit={saveSourcingChange}>
+                <label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={event=>setSourcingChange({...sourcingChange,employee_id:event.target.value})}><option value="">Choose officer</option>{sourcingEmployees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label>
+                {!sourcingEmployees.length&&<small>No active SM / BM is assigned to this branch. Add one in Settings → Employee access first.</small>}
+                <label>Reason<input required minLength="3" maxLength="500" value={sourcingChange.reason} onChange={event=>setSourcingChange({...sourcingChange,reason:event.target.value})}/></label>
+                <button className="accent" disabled={busy||!sourcingEmployees.length}>Save assignment</button>
+                {sourcingNotice&&<small role="status">{sourcingNotice}</small>}
+              </form>
+            </details>}
             <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${effectiveCaseStage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
           </aside>
           <div className="application-detail-content">
