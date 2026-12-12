@@ -121,7 +121,7 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
         const disabled = item.disabled;
         return <div className={`accordion-item ${expanded ? 'expanded' : ''} ${current ? 'active-parent' : ''} ${item.status === 'locked' ? 'stage-locked' : ''}`} key={item.id}>
           <button ref={element => buttonRefs.current.set(item.id, element)} type="button" className="accordion-main" title={collapsed ? item.label : undefined}
-            aria-label={item.label} aria-expanded={item.children.length ? expanded : undefined} aria-current={item.id === activeId ? 'page' : undefined}
+            aria-label={item.label} aria-expanded={item.children.length ? expanded : undefined} aria-current={item.id === activeId ? 'page' : item.status === 'current' ? 'step' : undefined}
             aria-disabled={disabled || undefined} disabled={disabled} onClick={() => toggle(item)} onKeyDown={event => handleKey(event, item)}>
             {item.number && <span className={`accordion-number ${item.status || ''}`}>{item.status === 'completed' ? '✓' : item.number}</span>}
             {!item.number && <SidebarIcon name={item.icon} size={18}/>}

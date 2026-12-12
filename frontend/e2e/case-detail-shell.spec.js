@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 
 test('application case opens with compact ribbon, summary and configured workflow accordion',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -28,6 +29,12 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await expect(page.getByLabel('Application summary')).toContainText('Branch 1');
   await expect(page.getByLabel('Application summary')).toContainText('₹ 3,00,000');
+  await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
+  await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
+  await expect(page.locator('.application-detail-menu')).toHaveCSS('width','44px');
+  const narrowContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
+  expect(narrowContentWidth).toBeGreaterThanOrEqual(1260);
+  await page.getByRole('button',{name:'Expand stage panel'}).click();
   await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Application Entry'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Pre-Ops'})).toHaveAttribute('aria-expanded','false');
@@ -37,4 +44,12 @@ test('application case opens with compact ribbon, summary and configured workflo
   await appNav.getByRole('button',{name:'Borrower details'}).click();
   await expect(page.locator('.application-tabs')).toHaveCount(0);
   await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
+  await page.evaluate(()=>localStorage.removeItem('ayodhya-case-stage-panel:ADMIN09'));
+  await page.setViewportSize({width:1920,height:1080});
+  await page.reload();
+  await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
+  await expect(page.locator('.application-detail-menu')).toHaveCSS('width','232px');
+  await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
+  const wideContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
+  expect(wideContentWidth).toBeGreaterThan(1500);
 });

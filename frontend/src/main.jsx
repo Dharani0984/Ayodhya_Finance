@@ -11,6 +11,7 @@ import ApplicationStage from './ApplicationStage';
 import CreditWorkspace from './CreditWorkspace';
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
+import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
 import './style.css';
@@ -375,17 +376,18 @@ function WorkflowMaster({request,data,onSaved,setError}) {
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
-    try { return localStorage.getItem(`ayodhya-sidebar:${readEmployeeSession()?.employee_code||'guest'}`)==='true'; }
-    catch { return false; }
+    const user=readEmployeeSession()?.employee_code||'guest';
+    const initialQuery=new URLSearchParams(location.search); const initialCase=Boolean(initialQuery.get('application_lead')||initialQuery.get('case')||initialQuery.get('application'));
+    try { const saved=localStorage.getItem(`ayodhya-sidebar:${user}:${initialCase?'case':'workspace'}`); return saved==null?initialCase:saved==='true'; }
+    catch { return initialCase; }
   });
   const [mobileDrawerOpen,setMobileDrawerOpen]=useState(false);
   const [globalSearch,setGlobalSearch]=useState('');
   const [ribbonContext,setRibbonContext]=useState(null);
   const [copiedApplicationId,setCopiedApplicationId]=useState(false);
-  const sidebarStorageKey=`ayodhya-sidebar:${session?.employee_code||'guest'}`;
   const toggleSidebar=()=>setSidebarCollapsed(value=>{
     const next=!value;
-    try { localStorage.setItem(sidebarStorageKey,String(next)); } catch { /* storage can be disabled */ }
+    try { localStorage.setItem(`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`,String(next)); } catch { /* storage can be disabled */ }
     return next;
   });
   const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
@@ -414,6 +416,9 @@ function App() {
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
   const [detailTab, setDetailTab] = useState('');
   const [documentFilter, setDocumentFilter] = useState('ALL');
+  const [selectedDocumentId, setSelectedDocumentId] = useState(null);
+  const [documentChecklistWidth, setDocumentChecklistWidth] = useState(()=>{try{return Math.max(260,Math.min(520,Number(localStorage.getItem(`ayodhya-document-list-width:${readEmployeeSession()?.employee_code||'guest'}`))||320));}catch{return 320;}});
+  useEffect(()=>{try{setDocumentChecklistWidth(Math.max(260,Math.min(520,Number(localStorage.getItem(`ayodhya-document-list-width:${session?.employee_code||'guest'}`))||320)));}catch{setDocumentChecklistWidth(320);}},[session?.employee_code]);
   const [psrSubTab, setPsrSubTab] = useState('business');
   const [customSubTab, setCustomSubTab] = useState('');
   const [selectedCustomMenu,setSelectedCustomMenu]=useState('');
@@ -784,6 +789,10 @@ function App() {
     {id:'settings',label:'Settings',icon:'settings',children:[{id:'settings_hub-settings_hub',label:'Settings home',icon:'settings',onSelect:()=>selectAdminPage('settings_hub')},...groupItems('Settings')]},
   ];
   const isCaseDetailPage=Boolean((number&&detail)||(page==='application_stage'&&ribbonContext?.stageChip));
+  useEffect(()=>{
+    try { const key=`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`; const saved=localStorage.getItem(key); setSidebarCollapsed(saved==null?isCaseDetailPage:saved==='true'); }
+    catch { setSidebarCollapsed(isCaseDetailPage); }
+  },[session?.employee_code,isCaseDetailPage]);
   const visibleGlobalNavItems=isCaseDetailPage?globalNavItems.filter(item=>item.id!=='applications'):globalNavItems;
   const caseStageIndex=caseWorkflowStages.findIndex(item=>item.code===effectiveCaseStage);
   const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
@@ -906,6 +915,7 @@ function App() {
         : detailTab === 'Documents' && documentFilter === 'REJECTED'
           ? documents.filter(file=>file.review_status==='REJECTED')
           : documents;
+  const previewDocument=visibleEvidence.find(file=>String(file.id)===String(selectedDocumentId))||visibleEvidence[0]||null;
 
   if (!session) return <main className="login-layout">
     <div className="login-masthead">
@@ -946,14 +956,14 @@ function App() {
       {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <section className="case-summary-strip" aria-label="Application summary">
           <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
-            <span>Application ID</span><strong>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
+            <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
           </button>
-          <div className="case-summary-item"><span>Branch</span><strong>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
-          <div className="case-summary-item"><span>SM / BM</span><strong>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
-          <div className="case-summary-item product-summary"><span>Product</span><strong>{displayName(detail.product_name||detail.product_code)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
-          <div className="case-summary-item"><span>Amount</span><strong>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
-          <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
-          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
+          <div className="case-summary-item"><span>Branch</span><strong title={detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
+          <div className="case-summary-item"><span>SM / BM</span><strong title={detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
+          <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(detail.product_name||detail.product_code)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(detail.product_name||detail.product_code)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
+          <div className="case-summary-item"><span>Amount</span><strong title={formatIndianAmount(detail.requested_amount??detail.amount)}>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
+          <div className="case-summary-item"><span>Tenure</span><strong title={`${detail.tenure_months||'—'} months`}>{detail.tenure_months||'—'} months</strong></div>
+          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong title={`${stageLabels[effectiveCaseStage]||effectiveCaseStage} · ${detail.status}`}><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
           <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
             {canManageSourcing&&<section className="application-sourcing-change">
               <strong>{detail.sourcing_employee_name_snapshot?'Change sourcing officer · SM / BM':'Assign sourcing officer · SM / BM'}</strong>
@@ -970,7 +980,7 @@ function App() {
         </section>
         <div className="application-detail-layout">
           <aside className="application-detail-menu">
-            <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${effectiveCaseStage}`} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
+            <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'}/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
@@ -1115,7 +1125,12 @@ function App() {
             <label>Document category<select name="category" defaultValue={detailTab==='PSR'&&psrSubTab==='business'?'business_front_photo':detailTab==='PSR'&&psrSubTab==='residence'?'residence_front_photo':detailTab==='PSR'&&psrSubTab==='address'?'address_photo':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document'].map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
           </form>
-          <div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>
+          {detailTab==='Documents'&&<div className="document-workspace" style={{'--document-list-width':`${documentChecklistWidth}px`}}>
+            <div className="document-checklist"><div className="document-checklist-head"><strong>Document checklist</strong><span>{visibleEvidence.length} files</span></div>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <button type="button" key={file.id} className={`document-checklist-row ${String(previewDocument?.id)===String(file.id)?'selected':''}`} onClick={()=>setSelectedDocumentId(file.id)} title={file.file_name}><span className="document-checkmark">{file.review_status==='VERIFIED'?'✓':'•'}</span><span className="document-checklist-name">{file.file_name}<small>{file.stage} · {file.sub_stage} · {file.category?.replaceAll('_',' ')}</small></span><span className="document-review-state">{displayName(file.review_status||'PENDING')}</span><a href={url} target="_blank" rel="noopener" onClick={event=>event.stopPropagation()} aria-label={`Open ${file.file_name} in new tab`}>Open</a></button>})}{!visibleEvidence.length&&<p className="empty">No documents are available for this application.</p>}</div>
+            <button type="button" className="document-splitter" aria-label="Resize document checklist" title="Drag to resize" onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.buttons!==1)return;const bounds=event.currentTarget.parentElement.getBoundingClientRect();const width=Math.max(260,Math.min(520,event.clientX-bounds.left));setDocumentChecklistWidth(width);try{localStorage.setItem(`ayodhya-document-list-width:${session?.employee_code||'guest'}`,String(width));}catch{}}}/>
+            <div className="document-preview" aria-label="Document preview">{previewDocument?(()=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+previewDocument.id+'/download';return <>{previewDocument.mime_type?.startsWith('image/')?<img src={url} alt={previewDocument.file_name} />:previewDocument.mime_type==='application/pdf'||previewDocument.file_name?.toLowerCase().endsWith('.pdf')?<iframe src={url} title={`Preview ${previewDocument.file_name}`} />:<div className="document-preview-empty"><strong>{previewDocument.file_name}</strong><p>Preview is unavailable for this file type.</p><a href={url} target="_blank" rel="noopener">Open document</a></div>}</>;})():<div className="document-preview-empty">Select a document to preview it.</div>}</div>
+          </div>}
+          {detailTab!=='Documents'&&<div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>}
         </section>}
           {!detailTabSection&&!['Stage','PSR','Query','Evidence','History','Rejected Docs','TAT','Documents'].includes(detailTab)&&<section className="panel workflow-tab-placeholder"><span className="eyebrow">{detail.product_code} · CASE DETAILS</span><h2>{detailTab}</h2><p className="muted-copy">This product tab is configured in Workflow master. Its dedicated data screen will appear here when that section is implemented.</p></section>}
           </div>

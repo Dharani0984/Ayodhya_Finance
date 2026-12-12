@@ -1,0 +1,69 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {AlertCircle, Check, ChevronLeft, ChevronRight, Circle, LockKeyhole, RotateCcw} from 'lucide-react';
+import AccordionSidebar from './AccordionSidebar.jsx';
+
+const statusLabel = item => item.status === 'completed' ? 'Completed' : item.status === 'locked' ? 'Locked' : item.status === 'query' ? 'Query raised' : item.status === 'rework' ? 'Rework' : 'In progress';
+const safeRead = (key, fallback) => { try { const value = localStorage.getItem(key); return value == null ? fallback : value === 'true'; } catch { return fallback; } };
+
+export function stageNavigationDefaultCollapsed(width = typeof window === 'undefined' ? 1920 : window.innerWidth) { return width <= 1440; }
+export function activeLabelContrast() { const rgb = [49,95,232].map(value => { const channel=value/255; return channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4; }); return 1.05/(0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]+0.05); }
+
+export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest'}) {
+  const storageKey = `ayodhya-case-stage-panel:${employeeKey}`;
+  const [collapsed, setCollapsed] = useState(() => safeRead(storageKey, stageNavigationDefaultCollapsed()));
+  const [narrowViewport, setNarrowViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 1024);
+  const [flyoutId, setFlyoutId] = useState(null);
+  const nodeRefs = useRef([]);
+  const rootRef = useRef(null);
+  const visible = useMemo(() => items.filter(item => item.id !== 'application-history'), [items]);
+  const currentIndex = Math.max(0, visible.findIndex(item => item.status === 'current'));
+  const activeStage = visible.find(item => item.status === 'current');
+  const activeStep = activeStage?.children?.find(step => step.active);
+  const trackerMode = collapsed || narrowViewport;
+  const modeToggle = () => setCollapsed(current => { const next = !current; try { localStorage.setItem(storageKey, String(next)); } catch {} return next; });
+
+  useEffect(() => {
+    const close = event => {
+      if (event.key === 'Escape') setFlyoutId(null);
+      if (event.type === 'pointerdown' && !rootRef.current?.contains(event.target)) setFlyoutId(null);
+    };
+    document.addEventListener('keydown', close); document.addEventListener('pointerdown', close);
+    return () => { document.removeEventListener('keydown', close); document.removeEventListener('pointerdown', close); };
+  }, []);
+  useEffect(() => setCollapsed(safeRead(storageKey, stageNavigationDefaultCollapsed())), [storageKey]);
+  useEffect(() => { const resize=()=>setNarrowViewport(window.innerWidth<=1024); window.addEventListener('resize',resize); return()=>window.removeEventListener('resize',resize); }, []);
+
+  const moveFocus = (index, delta) => {
+    const next = (index + delta + visible.length) % visible.length;
+    nodeRefs.current[next]?.focus();
+  };
+  const openStage = item => { item.onToggle?.(); setFlyoutId(current => current === item.id ? null : item.id); };
+
+  return <aside ref={rootRef} className={`application-detail-menu case-stage-navigation ${trackerMode ? 'is-tracker' : 'is-expanded'}`} aria-label="Case workflow">
+    <div className="case-stage-panel-head"><button type="button" className="case-stage-mode-toggle" onClick={modeToggle} aria-label={trackerMode ? 'Expand stage panel' : 'Collapse stage panel'} aria-expanded={!trackerMode} title={trackerMode ? 'Expand stages' : 'Collapse stages'}>{trackerMode ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button></div>
+    {trackerMode ? <nav className="case-stage-tracker" aria-label="Case workflow stages">
+      <span className="case-stage-tracker-line" aria-hidden="true" style={{'--progress': `${visible.length ? (currentIndex + 0.5) / visible.length * 100 : 0}%`}}/>
+      {visible.map((item, index) => {
+        const current = item.status === 'current';
+        const status = [statusLabel(item),...(item.queryRaised||item.children?.some(step=>step.status==='Query Raised')?['Query raised']:[]),...(item.children?.some(step=>step.status==='Rework')?['Rework']:[])].join(' · ');
+        const activeName = item.children?.find(step => step.active)?.label;
+        const stepIndex = item.children?.findIndex(step => step.active) ?? -1;
+        const tooltipId = `stage-tooltip-${String(item.id).replace(/[^a-z0-9_-]/gi, '-')}`;
+        const queryRaised = item.queryRaised || item.children?.some(step=>step.status==='Query Raised');
+        const rework = item.children?.some(step=>step.status==='Rework');
+        const Icon = item.status === 'completed' ? Check : item.status === 'locked' ? LockKeyhole : current ? Circle : Circle;
+        return <div className={`case-stage-node-wrap stage-tone-${index % 8}`} key={item.id}>
+          <button ref={node => { nodeRefs.current[index] = node; }} type="button" className={`case-stage-node ${current ? 'is-current' : ''} ${item.status === 'completed' ? 'is-complete' : ''} ${item.status === 'locked' ? 'is-locked' : ''}`} aria-label={`${item.label}. ${status}${current && activeName ? `. Step ${Math.max(1, stepIndex + 1)} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}`} aria-describedby={tooltipId} aria-current={current ? 'step' : undefined} aria-expanded={flyoutId === item.id} onClick={() => openStage(item)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); moveFocus(index, 1); } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); moveFocus(index, -1); } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStage(item); } }}>
+            {queryRaised || item.status === 'query' ? <AlertCircle size={12}/> : rework || item.status === 'rework' ? <RotateCcw size={12}/> : <Icon size={12} fill={current ? 'currentColor' : 'none'}/>}
+          </button>
+          <span className="case-stage-tooltip" id={tooltipId} role="tooltip">{item.label} · {status}{current && activeName ? ` · Step ${stepIndex + 1} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}</span>
+          {flyoutId === item.id && <div className="case-stage-flyout" role="group" aria-label={`${item.label} steps`}>
+            <strong>{item.label} <small>· {status}</small></strong>
+            {(item.children || []).map(step => <button type="button" key={step.id} className={`case-stage-flyout-step ${step.active ? 'active' : ''} ${step.locked ? 'locked' : ''}`} aria-current={step.active ? 'step' : undefined} disabled={step.locked} onClick={() => { step.onSelect?.(); setFlyoutId(null); }}><span>{step.status === 'Completed' ? <Check size={13}/> : step.locked ? <LockKeyhole size={13}/> : step.status === 'Rework' ? <RotateCcw size={13}/> : step.status === 'Query Raised' ? <AlertCircle size={13}/> : <Circle size={13}/>}</span>{step.label}<small>{step.status || (step.locked ? 'Locked' : '')}</small></button>)}
+          </div>}
+        </div>;
+      })}
+    </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
+    <div className="case-stage-compact-summary" aria-live="polite">{activeStage?.label}{activeStep ? ` · ${activeStep.label}` : ''}</div>
+  </aside>;
+}
