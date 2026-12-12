@@ -5,7 +5,8 @@ test('application case opens with compact ribbon, summary and configured workflo
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
-      {code:'documents',label:'Documents',screen_key:'Rejected Docs',sort_order:2,active:true,submenus:[]},
+      {code:'financial',label:'Financial',screen_key:'Financial',sort_order:2,active:true,submenus:[]},
+      {code:'documents',label:'Documents',screen_key:'Rejected Docs',sort_order:3,active:true,submenus:[]},
     ],steps:[{code:'lead-registration',label:'Lead Registration',sort_order:1},{code:'application-entry',label:'Application Entry',sort_order:2}]},
     {code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document-scrutiny',label:'Document Scrutiny',sort_order:1}]},
     ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,steps:[{code:label.toLowerCase(),label:`${label} review`,sort_order:1}]})),
@@ -41,9 +42,15 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('button',{name:'Pre-Ops'})).toHaveAttribute('aria-expanded','false');
   await expect(page.locator('.application-tabs')).toHaveCount(0);
   const appNav=page.getByRole('navigation',{name:'Main navigation'});
+  await expect(appNav.getByRole('button',{name:'Applications'})).toBeVisible();
+  await appNav.getByRole('button',{name:'Applications'}).click();
   await expect(appNav.getByRole('button',{name:'Borrower details'})).toBeVisible();
   await appNav.getByRole('button',{name:'Borrower details'}).click();
   await expect(page.locator('.application-tabs')).toHaveCount(0);
+  await appNav.getByRole('button',{name:'Applications'}).click();
+  await appNav.getByRole('button',{name:'Financial'}).click();
+  await expect(page.getByRole('heading',{name:'Employment & Income'})).toBeVisible();
+  await expect(page.getByLabel('Employer name')).toBeVisible();
   await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
   await expect(page.getByText('No activity recorded for this sub-stage yet.')).toBeVisible();
   expect(pageErrors).toEqual([]);
