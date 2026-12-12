@@ -648,9 +648,8 @@ function App() {
     activeSubstage?.toLowerCase() === currentCaseSubstage?.toLowerCase());
   const canSubmitApplication = (session?.entry_branches?.includes(branch) ?? true) || session?.access_admin ||
     (session?.role_codes||[]).some(role=>['ADMIN','SUPER_ADMIN'].includes(role));
-  const showSalesSubmissionAction = String(detail?.stage||'').trim().toLowerCase()==='application' &&
-    String(activeSubstage||'').trim().toLowerCase()==='sales submission' &&
-    !detail?.sales_locked && canSubmitApplication;
+  const showSalesSubmissionAction = String(effectiveCaseStage||'').trim().toLowerCase()==='application' &&
+    String(activeSubstage||'').trim().toLowerCase()==='sales submission' && canSubmitApplication;
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
