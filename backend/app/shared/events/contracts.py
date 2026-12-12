@@ -132,3 +132,47 @@ class AccountsDisbursementPostedV1(BaseModel):
 
 ACCOUNTS_DISBURSEMENT_POSTED = "accounts.disbursement.posted"
 ACCOUNTS_DISBURSEMENT_POSTED_VERSION = 1
+
+
+class DisbursementCompletedV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: int
+    application_number: str
+    branch_id: int
+    branch_name: str | None = None
+    sourcing_employee_id: int | None = None
+    sourcing_employee_name: str | None = None
+    sourcing_employee_role: str | None = None
+    product_code: str
+    sub_product_code: str
+    product_name: str | None = None
+    tenure_months: int
+    annual_interest_rate: str
+    repayment_schedule: list[dict[str, Any]] = Field(default_factory=list)
+    gross_sanctioned_amount: str
+    fee_lines: list[dict[str, Any]] = Field(default_factory=list)
+    total_gst: str
+    net_disbursal: str
+    utr: str
+    bank_details_reference: str
+    beneficiary_name: str
+    disbursement_date: str
+    occurred_at: str
+
+
+class LoanReadyForBoardingV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: int
+    application_number: str
+    branch_id: int
+    product_code: str
+    sub_product_code: str
+    occurred_at: str
+
+
+DISBURSEMENT_COMPLETED = "disbursement_completed"
+DISBURSEMENT_COMPLETED_VERSION = 1
+LOAN_READY_FOR_BOARDING = "loan_ready_for_boarding"
+LOAN_READY_FOR_BOARDING_VERSION = 1

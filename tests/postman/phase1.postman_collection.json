@@ -56,6 +56,26 @@
     {
       "key": "workflowVersionId",
       "value": "1"
+    },
+    {
+      "key": "applicationId",
+      "value": "1"
+    },
+    {
+      "key": "sanctionApprovalId",
+      "value": "1"
+    },
+    {
+      "key": "disbursementApprovalId",
+      "value": "2"
+    },
+    {
+      "key": "netDisbursal",
+      "value": "0.00"
+    },
+    {
+      "key": "paymentModeFromPolicy",
+      "value": "NEFT"
     }
   ],
   "item": [
@@ -1335,6 +1355,353 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/memo.pdf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sanction, Post-Ops, QC and Disbursal · Personal / Employee",
+      "item": [
+        {
+          "name": "Read post-sanction case",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}"
+            }
+          }
+        },
+        {
+          "name": "Submit sanction for checker",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/sanction"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"Credit-approved terms submitted for sanction checker\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve sanction (checker only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/sanction/{{sanctionApprovalId}}/decision"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"APPROVE\",\n  \"comment\": \"Approved by independent checker\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Record customer acceptance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/acceptance"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"OTP\",\n  \"accepted_at\": \"2026-12-12T10:00:00\",\n  \"customer_reference\": \"OTP-VERIFIED-REFERENCE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Generate agreement and repayment schedule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/agreement/generate"
+            }
+          }
+        },
+        {
+          "name": "Verify agreement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/agreement/verify"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checks\": {\n    \"sanction_terms\": true,\n    \"kfs\": true,\n    \"fee_breakup\": true,\n    \"signatures\": true\n  },\n  \"remarks\": \"Agreement checked\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Start agreement eSign",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/esign"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"Start agreement signing\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Register eNACH",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/enach"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"account_reference\": \"BANK-ACCOUNT-REFERENCE\",\n  \"fallback_mode\": \"PDC\",\n  \"fallback_details\": {\n    \"reference\": \"PDC-REFERENCE\"\n  },\n  \"remarks\": \"Register mandate\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Complete pre-disbursement clearance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/pre-disbursement-clearance"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"All conditions and documents verified\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Submit QC checklist",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/qc/checklist"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"checks\": {\n    \"BORROWER_MATCH\": true,\n    \"SANCTION_TERMS_MATCH\": true,\n    \"SIGNATURES_VERIFIED\": true,\n    \"MANDATE_VERIFIED\": true,\n    \"BANK_VERIFIED\": true,\n    \"FEE_BREAKUP_MATCH\": true\n  },\n  \"remarks\": \"QC checklist passed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve QC",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/qc/approval"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"QC approved by independent checker\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify beneficiary bank",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/bank-verification"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"beneficiary_name\": \"Demo Borrower\",\n  \"account_reference\": \"BANK-ACCOUNT-REFERENCE\",\n  \"ifsc\": \"DEMO0000001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create disbursement request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/disbursement-request"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"{{netDisbursal}}\",\n  \"beneficiary_name\": \"Demo Borrower\",\n  \"account_reference\": \"BANK-ACCOUNT-REFERENCE\",\n  \"ifsc\": \"DEMO0000001\",\n  \"payment_mode\": \"{{paymentModeFromPolicy}}\",\n  \"disbursement_date\": \"2026-12-14\",\n  \"remarks\": \"Net payout request\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve disbursement (checker only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/disbursement-approval/{{disbursementApprovalId}}"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"APPROVE\",\n  \"comment\": \"Approved by independent checker\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Execute approved payout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/los/post-sanction/cases/{{applicationId}}/payout"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"Execute approved net payout\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         }
       ]

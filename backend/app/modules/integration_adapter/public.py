@@ -5,6 +5,12 @@ can replace these functions without LOS importing integration internals.
 """
 from collections import defaultdict
 from decimal import Decimal
+from hashlib import sha256
+from threading import Lock
+
+
+_payout_lock = Lock()
+_payout_results = {}
 
 
 def analyze_bank_statement(statement, mode="MOCK"):
@@ -63,4 +69,59 @@ def analyze_bureau(summary, mode="MOCK"):
             "source": "Pre-Ops bureau summary" if value else "No bureau summary available"}
 
 
-__all__ = ["analyze_bank_statement", "analyze_bureau"]
+def create_esign_request(payload, mode="MOCK", outcome="success"):
+    if mode != "MOCK":
+        raise ValueError("Only MOCK eSign is configured")
+    result = str(outcome).lower()
+    if result not in {"success", "declined", "expired", "retry"}:
+        raise ValueError("Unsupported eSign MOCK outcome")
+    reference = "ESIGN-" + sha256(str(payload.get("idempotency_key", "")).encode()).hexdigest()[:16].upper()
+    return {"mode": mode, "status": result.upper(), "reference": reference,
+            "signed_document": (b"MOCK-SIGNED:" + str(payload.get("document_sha256", "")).encode()) if result == "success" else None}
+
+
+def register_enach_mandate(payload, mode="MOCK", outcome="success"):
+    if mode != "MOCK":
+        raise ValueError("Only MOCK eNACH is configured")
+    result = str(outcome).lower()
+    if result not in {"success", "failed", "pending"}:
+        raise ValueError("Unsupported eNACH MOCK outcome")
+    reference = "NACH-" + sha256(str(payload.get("idempotency_key", "")).encode()).hexdigest()[:16].upper()
+    return {"mode": mode, "status": result.upper(), "mandate_reference": reference}
+
+
+def verify_bank_account(payload, mode="MOCK", outcome="success"):
+    if mode != "MOCK":
+        raise ValueError("Only MOCK penny-drop is configured")
+    result = str(outcome).lower()
+    if result not in {"success", "failure", "timeout"}:
+        raise ValueError("Unsupported penny-drop MOCK outcome")
+    expected = str(payload.get("beneficiary_name", "")).strip().lower()
+    returned = str(payload.get("mock_account_name") or payload.get("beneficiary_name", "")).strip()
+    score = Decimal("100.00") if result == "success" and expected == returned.lower() else Decimal("70.00") if result == "success" else Decimal("0.00")
+    return {"mode": mode, "status": "SUCCESS" if result == "success" else result.upper(),
+            "account_name": returned, "name_match_score": str(score),
+            "reference": "PD-" + sha256(str(payload.get("account_reference", "")).encode()).hexdigest()[:16].upper()}
+
+
+def submit_payout(payload, idempotency_key, mode="MOCK", outcome="success"):
+    if mode != "MOCK":
+        raise ValueError("Only MOCK payout is configured")
+    if not idempotency_key:
+        raise ValueError("Payout idempotency key is required")
+    with _payout_lock:
+        if idempotency_key in _payout_results:
+            return dict(_payout_results[idempotency_key], replayed=True)
+        result = str(outcome).lower()
+        if result not in {"success", "failure", "pending", "timeout"}:
+            raise ValueError("Unsupported payout MOCK outcome")
+        digest = sha256(idempotency_key.encode()).hexdigest()[:20].upper()
+        response = {"mode": mode, "status": result.upper(),
+            "utr": "MOCK" + digest if result == "success" else None,
+            "idempotency_key": idempotency_key, "replayed": False}
+        _payout_results[idempotency_key] = response
+        return dict(response)
+
+
+__all__ = ["analyze_bank_statement", "analyze_bureau", "create_esign_request",
+           "register_enach_mandate", "submit_payout", "verify_bank_account"]

@@ -1,3 +1,4 @@
 alembic>=1.14,<2
 SQLAlchemy>=2.0,<3
 PyMySQL>=1.1,<2
+reportlab>=4.2,<5

@@ -497,3 +497,51 @@ The application has no login-fee collection step. LOS migration `0028_disbursal_
 Sanction acceptance locks the fee breakup, calculation inputs and policy versions. Any change after sanction requires maker-checker approval and a verified re-issued KFS. Disbursement is blocked unless the current breakup matches the accepted sanction breakup and the payout equals net disbursal. An approved payout publishes `accounts.disbursement.posted` v1 with gross sanctioned amount, charge lines and GST, total fees and net payout for Accounts to post vouchers.
 
 The same calculator output is shown in the Fees tab and case screens for the Sanction Order/KFS, Agreement and Disbursement Request/Approval. Admin charge mappings continue through the existing maker-checker workflow.
+
+### Sanction through Disbursal · Personal / Employee
+
+The configured Personal / Employee workflow continues from Final Credit
+Approval through Sanction, Post-Ops, QC and Disbursal. Security Creation is
+disabled for this product. State and maker/checker proposals are recorded in
+`post_sanction_workflow_state` and `post_sanction_approvals`; generated and
+signed PDFs are retained in `application_documents`. Each committed action
+adds stage history where the stage moves and publishes an LOS audit event.
+
+Product and fee policy reads use `product_policy.public`; templates, reason
+codes and working calendars use `masters.public`; external integrations use
+`integration_adapter.public` in MOCK mode. Expired sanctions return to the maker-checker decision step. Sanction validity, TAT, approval
+bands, penny-drop match score and payment-mode bands must exist in an approved
+policy version. No fallback limits are supplied. eSign, eNACH, penny-drop and
+payout outcomes are configured in the approved product integration settings.
+For Telugu PDF generation, set `LOS_TELUGU_FONT_PATH` to a Telugu-capable TTF
+font on the application host.
+
+Post-Sanction API routes use `/api/los/post-sanction`:
+
+- `GET /cases/{application_id}`, `GET /cases/{application_id}/options`,
+  `GET /tasks?branch_id=...`
+- `POST /cases/{application_id}/sanction` and
+  `POST /cases/{application_id}/sanction/{approval_id}/decision`,
+  `POST /cases/{application_id}/sanction/reapproval`
+- `POST /cases/{application_id}/acceptance`
+- `POST /cases/{application_id}/agreement/generate`,
+  `/agreement/verify`, `/esign`, `/enach`,
+  `/conditions/{condition_id}/complete`, `/pre-disbursement-clearance`
+- `POST /cases/{application_id}/qc/checklist`, `/qc/approval`
+- `POST /cases/{application_id}/bank-verification`, `/disbursement-request`,
+  `/disbursement-approval/{approval_id}`, `/payout`
+
+Successful payout uses the locked net disbursal and the same idempotency key on
+retries. It publishes `accounts.disbursement.posted`, `disbursement_completed`
+and `loan_ready_for_boarding`; LMS consumption is intentionally deferred.
+Applications are read-only after successful payout. Legacy one-shot Sanction,
+QC, Post-Ops and payout actions reject cases whose product has this workflow
+enabled.
+
+The case detail page renders the current Sanction, Post-Ops, QC or Disbursal
+step in the shared workflow sidebar. Run LOS and Masters migrations before
+starting the application. Focused adapter and architecture tests:
+
+```powershell
+python -m pytest backend\app\modules\integration_adapter\tests\test_post_sanction_mocks.py tests\test_architecture_boundaries.py
+```
