@@ -82,8 +82,18 @@ def seed():
     with database("identity").begin() as db:
         users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
         branches = table("identity", "branches")
-        for branch_id, branch_code in ((1, "BR001"), (2, "BR002")):
-            find_or_add(db, branches, ("id",), id=branch_id, branch_code=branch_code, name=f"Branch {branch_id}",
+        branch_rows = (
+            (1, "BR001", "Branch 1"),
+            (2, "BR002", "Branch 2"),
+            (3, "NLR", "Nellore"),
+            (4, "TPT", "Tirupati"),
+            (5, "HYD", "Hyderabad"),
+            (6, "RJM", "Rajamahendravaram"),
+            (7, "KKD", "Kakinada"),
+            (8, "VJA", "Vijayawada"),
+        )
+        for branch_id, branch_code, branch_name in branch_rows:
+            find_or_add(db, branches, ("id",), id=branch_id, branch_code=branch_code, name=branch_name,
                         status="active", created_at=now, updated_at=now)
         for code, role, branches, email, mobile in (
             ("SM001", "SM", (1,), "sm@example.test", "+910000000001"),
@@ -117,6 +127,30 @@ def seed():
             for branch in branches:
                 find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                             user_id=employee["id"], branch_id=branch, role_id=role_row["id"])
+        # Synthetic branch officers make the branch -> SM/BM selectors usable in development.
+        branch_officers = (
+            (3, "DEMO_SM_NLR", "Demo SM - Nellore", "sm.nellore@example.test", "+910000000021", "SM"),
+            (3, "DEMO_BM_NLR", "Demo BM - Nellore", "bm.nellore@example.test", "+910000000022", "BM"),
+            (4, "DEMO_SM_TPT", "Demo SM - Tirupati", "sm.tirupati@example.test", "+910000000023", "SM"),
+            (4, "DEMO_BM_TPT", "Demo BM - Tirupati", "bm.tirupati@example.test", "+910000000024", "BM"),
+            (5, "DEMO_SM_HYD", "Demo SM - Hyderabad", "sm.hyderabad@example.test", "+910000000025", "SM"),
+            (5, "DEMO_BM_HYD", "Demo BM - Hyderabad", "bm.hyderabad@example.test", "+910000000026", "BM"),
+            (6, "DEMO_SM_RJM", "Demo SM - Rajamahendravaram", "sm.rajamahendravaram@example.test", "+910000000027", "SM"),
+            (6, "DEMO_BM_RJM", "Demo BM - Rajamahendravaram", "bm.rajamahendravaram@example.test", "+910000000028", "BM"),
+            (7, "DEMO_SM_KKD", "Demo SM - Kakinada", "sm.kakinada@example.test", "+910000000029", "SM"),
+            (7, "DEMO_BM_KKD", "Demo BM - Kakinada", "bm.kakinada@example.test", "+910000000030", "BM"),
+            (8, "DEMO_SM_VJA", "Demo SM - Vijayawada", "sm.vijayawada@example.test", "+910000000031", "SM"),
+            (8, "DEMO_BM_VJA", "Demo BM - Vijayawada", "bm.vijayawada@example.test", "+910000000032", "BM"),
+        )
+        for branch_id, employee_code, full_name, email, mobile, role_code in branch_officers:
+            role_row = find_or_add(db, roles, ("code",), code=role_code)
+            employee = find_or_add(
+                db, users, ("employee_code",), employee_code=employee_code, email=email, mobile=mobile,
+                password_hash=password_hash(password), status="active", full_name=full_name,
+            )
+            employees[employee_code] = (employee["id"], role_row["id"])
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                        user_id=employee["id"], branch_id=branch_id, role_id=role_row["id"])
     with database("customer").begin() as db:
         customers = table("customer", "customers")
         customer_ids = [
