@@ -58,7 +58,9 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
   if (!response.ok || data === null) {
     const detailMessage=Array.isArray(data?.detail)
       ? data.detail.map(item=>item?.msg||item?.loc?.join('.')||'Invalid request').join('; ')
-      : typeof data?.detail==='string' ? data.detail : data?.detail ? JSON.stringify(data.detail) : null;
+      : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
+          ...(data.detail.missing_fields||[]),...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
+          .filter(Boolean).join(' · ')||JSON.stringify(data.detail) : null;
     const message = detailMessage || (response.status >= 500
       ? `The API returned HTTP ${response.status}. Check the FastAPI terminal for the request traceback.`
       : data === null
@@ -643,6 +645,7 @@ function App() {
     : matchingCaseStage?.code||caseWorkflowStages.find(item=>item.code?.toLowerCase()==='application')?.code
       ||caseWorkflowStages[0]?.code||rawCaseStage||'Application';
   const viewedStage = inspectedStage || effectiveCaseStage;
+  const stageHistory=history.filter(item=>item.from_stage===viewedStage||item.to_stage===viewedStage);
   const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
     || stageDefinitions.find(item=>item.code===viewedStage) || null;
   const visibleStageMenus=getConfiguredStageMenus(currentStageConfig);

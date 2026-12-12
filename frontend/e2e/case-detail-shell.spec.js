@@ -11,6 +11,7 @@ test('application case opens with compact ribbon, summary and configured workflo
     ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,steps:[{code:label.toLowerCase(),label:`${label} review`,sort_order:1}]})),
   ];
   const session={employee_id:9,employee_code:'ADMIN09',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true};
+  const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
   const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',
     sourcing_employee_name_snapshot:'Sample BM',sourcing_employee_role_snapshot:'BM',product_code:'PERSONAL_LOAN',
     product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,
@@ -43,6 +44,9 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(appNav.getByRole('button',{name:'Borrower details'})).toBeVisible();
   await appNav.getByRole('button',{name:'Borrower details'}).click();
   await expect(page.locator('.application-tabs')).toHaveCount(0);
+  await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
+  await expect(page.getByText('No activity recorded for this sub-stage yet.')).toBeVisible();
+  expect(pageErrors).toEqual([]);
   await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
   await page.evaluate(()=>localStorage.removeItem('ayodhya-case-stage-panel:ADMIN09'));
   await page.setViewportSize({width:1920,height:1080});
