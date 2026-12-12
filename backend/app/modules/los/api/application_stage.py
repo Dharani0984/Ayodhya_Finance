@@ -68,6 +68,8 @@ def create_application_stage_router(actor_dependency):
 
     def actor_role(user_id, branch_id):
         roles = {row["code"] for row in identify(user_id, branch_id)}
+        if has_role(user_id, {"SUPER_ADMIN"}):
+            roles.add("SUPER_ADMIN")
         return roles
 
     def ensure_branch(user_id, branch_id, write=False):

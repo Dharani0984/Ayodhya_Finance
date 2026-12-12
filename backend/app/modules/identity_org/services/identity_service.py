@@ -103,6 +103,11 @@ def branch_access(user_id: int, branch_id: int, allowed: set[str] | None = None)
         or (branch["effective_from"] and branch["effective_from"] > today)
         or (branch["effective_to"] and branch["effective_to"] < today)):
         raise HTTPException(403, "Branch is inactive or outside its effective dates")
+    global_super_admin = next(
+        (assignment for assignment in identify(user_id) if assignment["code"] == "SUPER_ADMIN"), None
+    )
+    if global_super_admin and (allowed is None or "SUPER_ADMIN" in allowed):
+        return global_super_admin
     for assignment in identify(user_id, branch_id):
         if allowed is None or assignment["code"] in allowed:
             return assignment
