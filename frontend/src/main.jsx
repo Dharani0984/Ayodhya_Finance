@@ -453,7 +453,8 @@ function App() {
           created_by:creatorId,
           created_by_name:stageHeader?.created_by_name||createdByEmployee?.name||record.created_by_name||(creatorId?'Employee '+creatorId:null),
           created_at:stageHeader?.created_at||record.created_at,
-          source:stageHeader?.source_name_code||stageHeader?.source||record.source||record.product_fields?.source||'Not recorded',
+          source:stageHeader?.source||record.source||record.product_fields?.source||'Not recorded',
+          source_name_code:stageHeader?.source_name_code||record.source_name_code||record.product_fields?.source_name_code||null,
           sourcing_employee_id:sourcedById||null,
           sourcing_employee_name_snapshot:stageHeader?.sourcing_employee_name_snapshot||sourcedByEmployee?.name||record.sourcing_employee_name_snapshot||null,
           sourcing_employee_code_snapshot:stageHeader?.sourcing_employee_code_snapshot||sourcedByEmployee?.emp_code||record.sourcing_employee_code_snapshot||null,
@@ -953,7 +954,7 @@ function App() {
           <div className="case-summary-item"><span>Amount</span><strong>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
           <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
           <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
-          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source_name_code||detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
+          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
             {canManageSourcing&&<section className="application-sourcing-change">
               <strong>{detail.sourcing_employee_name_snapshot?'Change sourcing officer · SM / BM':'Assign sourcing officer · SM / BM'}</strong>
               {detail.sourcing_employee_name_snapshot&&<small>Current officer: {detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot||'SM/BM'}</small>}
