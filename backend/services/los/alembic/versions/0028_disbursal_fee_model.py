@@ -68,9 +68,14 @@ def upgrade():
             if has_stage_check:
                 batch.drop_constraint("ck_charge_payable_stage", type_="check")
             batch.alter_column("payable_stage", existing_type=sa.String(16), type_=sa.String(32), existing_nullable=False)
+        # Convert legacy values before adding the stricter CHECK constraint.
+        # MySQL validates existing rows while adding a CHECK, so the old LOGIN
+        # and DISBURSAL values must already be migrated at that point.
+        bind.execute(charges.update().where(charges.c.payable_stage.in_(["LOGIN", "DISBURSAL"])).values(
+            payable_stage="DISBURSAL_DEDUCTION"))
+        with op.batch_alter_table("charge_versions") as batch:
             batch.create_check_constraint("ck_charge_payable_stage",
                 "payable_stage IN ('DISBURSAL_DEDUCTION','EVENT','CLOSURE')")
-        bind.execute(charges.update().where(charges.c.payable_stage.in_(["LOGIN", "DISBURSAL"])).values(payable_stage="DISBURSAL_DEDUCTION"))
         bind.execute(charges.update().where(charges.c.charge_code == "LOGIN_LEGAL_INSPECTION").values(
             charge_code="LEGAL_INSPECTION", name="Legal & inspection charges", calc_type="FLAT", value=2000,
             gst_applicable=True, gst_inclusive=True, payable_stage="DISBURSAL_DEDUCTION",
