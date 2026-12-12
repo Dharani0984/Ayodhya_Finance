@@ -649,7 +649,6 @@ function App() {
     setViewedSubstage(step.label);setDetailTab(step.label==='PSR Upload'?'PSR':'Stage');
     setDocumentStage(viewedStage);setDocumentSubstage(step.label);
   };
-  const stageHistory = history.filter(item => item.from_stage === viewedStage || item.to_stage === viewedStage);
   const notificationItems=[
     ...queries.filter(item=>item.status==='OPEN').map(item=>({key:'query-'+item.id,title:'Open query · '+item.subject,detail:'Assigned to '+item.assigned_role,time:item.created_at})),
     ...documents.filter(item=>item.review_status==='REJECTED').map(item=>({key:'document-'+item.id,title:'Document rejected · '+item.file_name,detail:item.review_remarks||item.stage+' / '+item.sub_stage,time:item.reviewed_at||item.uploaded_at})),
@@ -774,15 +773,17 @@ function App() {
     return {id:`stage-${stageItem.code}`,label:stageItem.label||stageItem.code,icon:'stage',number:stageItem.sort_order||index+1,
       status:completed?'completed':current?'current':'locked',
       onToggle:()=>openWorkflowStage(stageItem.code),
-      children:stepRows.map((step,stepIndex)=>{
+      children:[...stepRows.map((step,stepIndex)=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
           (step.label===currentCaseSubstage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===currentCaseSubstage)?'Completed':'Pending');
         const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
-      })};
+      }),{id:`query-${stageItem.code}`,label:'Query',icon:'query',active:detailTab==='Evidence'&&viewedStage===stageItem.code,
+        onSelect:()=>{setViewedSubstage('Query');inspectStage(stageItem.code);setDetailTab('Evidence');setDocumentStage(stageItem.code);setDocumentSubstage('Query');}}]};
   });
+  caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',active:detailTab==='History',onSelect:()=>setDetailTab('History')});
   const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?(ribbonContext?.activeSectionId||'leads'):number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
     ['products','policies','organization','support_master'].includes(page)?'masters':page==='audit'?'governance':
     page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow'].includes(page)?'settings':null;
@@ -873,14 +874,16 @@ function App() {
     {'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC','Financial':'Loan details'}[detailTab];
   const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
   const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Application');
-  const documentSubstages = activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
+  const documentSubstages = detailTab==='Evidence' ? ['Query'] : activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
   const visibleEvidence = detailTab === 'PSR'
     ? documents.filter(file=>file.stage==='PSR')
     : detailTab === 'Stage'
       ? documents.filter(file=>file.stage===viewedStage&&file.sub_stage?.toLowerCase()===activeSubstage?.toLowerCase())
-      : detailTab === 'Documents' && documentFilter === 'REJECTED'
-        ? documents.filter(file=>file.review_status==='REJECTED')
-        : documents;
+      : detailTab === 'Evidence'
+        ? documents.filter(file=>file.stage===activeDocumentStage&&file.sub_stage?.toLowerCase()==='query')
+        : detailTab === 'Documents' && documentFilter === 'REJECTED'
+          ? documents.filter(file=>file.review_status==='REJECTED')
+          : documents;
 
   if (!session) return <main className="login-layout">
     <div className="login-masthead">
@@ -944,7 +947,7 @@ function App() {
         </section>
         <div className="application-detail-layout">
           <aside className="application-detail-menu">
-            <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${effectiveCaseStage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
+            <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${effectiveCaseStage}`} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
@@ -1028,13 +1031,14 @@ function App() {
           <label>Disbursement remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label><button className="accent" disabled={busy}>Submit payout for approval</button>
         </form>}
         {isCurrentSubstage && detail.stage === 'QC' && detail.status === 'Pending QC' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'QC') && <div className="panel entry"><h2>Quality check</h2><div className="form-grid"><label>QC remarks<textarea id="qc-remarks" minLength="2" maxLength="500" defaultValue="" /></label><label>Failed Post-Ops step<select id="qc-failed-step" defaultValue={(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[])[0]?.label||''}>{(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[]).map(step=><option key={step.code} value={step.label}>{step.label}</option>)}</select></label></div><div className="button-row"><button className="accent" disabled={busy} onClick={()=>workflowAction('qc_complete',{remarks:document.getElementById('qc-remarks')?.value||''})}>Pass QC · Continue to Disbursal</button><button className="secondary" disabled={busy} onClick={()=>workflowAction('qc_rework',{remarks:document.getElementById('qc-remarks')?.value||'',failed_postops_step:document.getElementById('qc-failed-step')?.value||''})}>Return failed Post-Ops step for rework</button></div></div>}
-        <section className="panel register">
-          <div className="register-head"><h2>{viewedStage} history</h2></div>
-          {stageHistory.length ? <div className="table-scroll"><table>
+        </>)}
+        {detailTab === 'History' && <section className="panel register">
+          <div className="register-head"><h2>Application history</h2></div>
+          {history.length ? <div className="table-scroll"><table>
             <thead><tr><th>From stage / sub-stage</th><th>To stage / sub-stage</th><th>Status</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
-            <tbody>{stageHistory.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` · ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` · ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'—'} → {item.to_status||'—'}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
+            <tbody>{history.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` · ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` · ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'—'} → {item.to_status||'—'}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
-        </section></>)}
+        </section>}
         {detailTabSection && (() => {
           const [code, fields] = sectionDefinitions[detailTabSection];
           const saved = sections[code]?.payload || {};
@@ -1078,7 +1082,7 @@ function App() {
         {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{formatDate(file.reviewed_at)}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
         {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
         {detailTab === 'PSR' && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{formatDate(file.uploaded_at)}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
-        {(detailTab === 'Stage' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">DOCUMENTS & PHOTOS</span><h2>{detailTab==='PSR'?'PSR images':detailTab==='Documents'?'Application documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
+        {(detailTab === 'Evidence' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">{detailTab==='Evidence'?'QUERY':'DOCUMENTS & PHOTOS'}</span><h2>{detailTab==='Evidence'?'Query · Application evidence':detailTab==='PSR'?'PSR images':detailTab==='Documents'?'Application documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
           <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
             {detailTab==='PSR' ? <><input type="hidden" name="stage" value="PSR" /><input type="hidden" name="sub_stage" value={psrFormTab} /></> : <>
               <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
@@ -1089,7 +1093,7 @@ function App() {
           </form>
           <div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>
         </section>}
-          {!detailTabSection&&!['Stage','PSR','Query','Rejected Docs','TAT','Documents'].includes(detailTab)&&<section className="panel workflow-tab-placeholder"><span className="eyebrow">{detail.product_code} · CASE DETAILS</span><h2>{detailTab}</h2><p className="muted-copy">This product tab is configured in Workflow master. Its dedicated data screen will appear here when that section is implemented.</p></section>}
+          {!detailTabSection&&!['Stage','PSR','Query','Evidence','History','Rejected Docs','TAT','Documents'].includes(detailTab)&&<section className="panel workflow-tab-placeholder"><span className="eyebrow">{detail.product_code} · CASE DETAILS</span><h2>{detailTab}</h2><p className="muted-copy">This product tab is configured in Workflow master. Its dedicated data screen will appear here when that section is implemented.</p></section>}
           </div>
         </div>
         </div>
