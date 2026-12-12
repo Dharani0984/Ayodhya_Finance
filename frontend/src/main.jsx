@@ -454,8 +454,8 @@ function App() {
         const [savedSections, files, openQueries, stageHeader, staff] = await Promise.all([
           request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
           request(path + '/queries').catch(()=>[]),
-          request('/los/application/case-header?branch_id='+record.branch_id+'&application_number='+encodeURIComponent(number)).catch(()=>null),
-          canManageSourcing ? request('/org/employees?branch_id='+record.branch_id).catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
+          request('/los/application/case-header?branch_id='+branch+'&application_number='+encodeURIComponent(number)).catch(()=>null),
+          canManageSourcing ? request('/org/employees?branch_id='+branch).catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
         ]);
         const employeeItems=staff.items||[];
         const creatorId=stageHeader?.created_by??record.user_id;

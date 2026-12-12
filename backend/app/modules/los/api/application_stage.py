@@ -50,7 +50,29 @@ def create_application_stage_router(actor_dependency):
         if not product_config:
             raise HTTPException(422, "Product has no approved Application workflow configuration")
         stages_config = product_config.get("stages") or row.get("stages") or []
-        by_label = {item.get("label"): item for item in stages_config}
+        if not isinstance(stages_config, list):
+            raise HTTPException(503, "Application workflow stages are invalid")
+
+        # Workflow master data can be edited independently of this endpoint. Ignore
+        # malformed rows here so an incomplete step cannot turn lead registration
+        # into an unhandled KeyError. Keep the saved master untouched for correction.
+        normalized_stages = []
+        for stage_config in stages_config:
+            if not isinstance(stage_config, dict):
+                continue
+            stage = dict(stage_config)
+            raw_steps = stage.get("steps")
+            stage["steps"] = [
+                {**item, "label": item["label"].strip()}
+                for item in (raw_steps if isinstance(raw_steps, list) else [])
+                if isinstance(item, dict)
+                and isinstance(item.get("label"), str)
+                and item["label"].strip()
+            ]
+            normalized_stages.append(stage)
+
+        by_label = {item.get("label"): item for item in normalized_stages
+                    if isinstance(item.get("label"), str) and item.get("label").strip()}
         application_stage = by_label.get("Application")
         pre_ops_stage = by_label.get("Pre-Ops")
         if not application_stage or not pre_ops_stage:
