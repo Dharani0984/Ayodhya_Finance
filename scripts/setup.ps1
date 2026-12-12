@@ -22,6 +22,10 @@ $env:DEMO_EMPLOYEE_PASSWORD = $DemoPassword
 $env:RESET_DEMO_PASSWORDS = "1"
 $env:SESSION_SECRET = if ($env:SESSION_SECRET -and $env:SESSION_SECRET.Length -ge 32) { $env:SESSION_SECRET } else { "local-dev-session-secret-change-this-value-2026" }
 $env:SESSION_COOKIE_SECURE = "0"
+if (-not $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY) {
+    $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY = (& $pythonPath -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())").Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY) { throw "Could not generate the local adapter encryption key." }
+}
 
 $composeFile = Join-Path $repoRoot "infra\compose\docker-compose.yml"
 if (-not $SkipDocker) {
@@ -37,7 +41,7 @@ if (-not $SkipDocker) {
     if (-not $ready) { throw "MySQL did not become ready within 120 seconds." }
 }
 
-$databases = @("identity", "customer", "los", "audit", "product_policy", "documents", "insurance")
+$databases = @("identity", "customer", "los", "audit", "product_policy", "documents", "insurance", "integration_adapter")
 foreach ($module in $databases) {
     $schema = "${DatabasePrefix}_${module}"
     if (-not $SkipDocker) {
@@ -45,13 +49,18 @@ foreach ($module in $databases) {
         if ($LASTEXITCODE -ne 0) { throw "Could not create database $schema." }
     }
 }
+if ($SkipDocker) {
+    Write-Host "Creating fresh module databases on the configured local MySQL server..."
+    & $pythonPath (Join-Path $PSScriptRoot "create_databases.py") --host $DatabaseHost --port $DatabasePort --user $DatabaseUser --password $DatabasePassword --prefix $DatabasePrefix
+    if ($LASTEXITCODE -ne 0) { throw "Could not create module databases on local MySQL." }
+}
 
 Write-Host "Applying module migrations..."
 & (Join-Path $PSScriptRoot "migrate.ps1") -DatabaseHost $DatabaseHost -DatabasePort $DatabasePort -DatabaseUser $DatabaseUser -DatabasePassword $DatabasePassword -DatabasePrefix $DatabasePrefix
 if ($LASTEXITCODE -ne 0) { throw "Module migrations failed." }
 
 $encodedPassword = [Uri]::EscapeDataString($DatabasePassword)
-$dbMap = @{ IDENTITY="identity"; CUSTOMER="customer"; LOS="los"; AUDIT="audit"; PRODUCT_POLICY="product_policy"; DOCUMENTS="documents"; INSURANCE="insurance" }
+$dbMap = @{ IDENTITY="identity"; CUSTOMER="customer"; LOS="los"; AUDIT="audit"; PRODUCT_POLICY="product_policy"; DOCUMENTS="documents"; INSURANCE="insurance"; INTEGRATION_ADAPTER="integration_adapter" }
 foreach ($entry in $dbMap.GetEnumerator()) {
     $envName = "$($entry.Key)_DATABASE_URL"
     $envValue = "mysql+pymysql://${DatabaseUser}:$encodedPassword@${DatabaseHost}:${DatabasePort}/${DatabasePrefix}_$($entry.Value)"

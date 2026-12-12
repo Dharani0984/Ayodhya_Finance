@@ -3,16 +3,20 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pythonPath = Join-Path $repoRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path $pythonPath)) { $pythonPath = "python" }
 $databasePrefix = "ayodhya_e2e_$([Guid]::NewGuid().ToString('N').Substring(0,10))"
-$databasePassword = if ($env:MYSQL_ROOT_PASSWORD) { $env:MYSQL_ROOT_PASSWORD } else { "local_dev_root_change_me" }
+$databaseHost = if ($env:MYSQL_HOST) { $env:MYSQL_HOST } else { "127.0.0.1" }
+$databasePort = if ($env:MYSQL_PORT) { [int]$env:MYSQL_PORT } else { 3306 }
+$databaseUser = if ($env:MYSQL_USER) { $env:MYSQL_USER } else { "root" }
+$databasePassword = if ($env:MYSQL_ROOT_PASSWORD) { $env:MYSQL_ROOT_PASSWORD } elseif ($env:MYSQL_PASSWORD) { $env:MYSQL_PASSWORD } else { "local_dev_root_change_me" }
 $demoPassword = if ($env:DEMO_EMPLOYEE_PASSWORD) { $env:DEMO_EMPLOYEE_PASSWORD } else { "LocalDevPassword123!" }
 
-& (Join-Path $PSScriptRoot "setup.ps1") -DatabasePrefix $databasePrefix -DatabasePassword $databasePassword -DemoPassword $demoPassword -SkipLoginCheck
+& (Join-Path $PSScriptRoot "setup.ps1") -DatabasePrefix $databasePrefix -DatabaseHost $databaseHost -DatabasePort $databasePort -DatabaseUser $databaseUser -DatabasePassword $databasePassword -DemoPassword $demoPassword -SkipDocker -SkipLoginCheck
 if ($LASTEXITCODE -ne 0) { throw "E2E MySQL migration and seed setup failed." }
 
 $encodedPassword = [Uri]::EscapeDataString($databasePassword)
-$databaseMap = @{ IDENTITY="identity"; CUSTOMER="customer"; LOS="los"; AUDIT="audit"; PRODUCT_POLICY="product_policy"; DOCUMENTS="documents"; INSURANCE="insurance" }
+$databaseAuthority = "${databaseUser}:$encodedPassword@${databaseHost}:${databasePort}"
+$databaseMap = @{ IDENTITY="identity"; CUSTOMER="customer"; LOS="los"; AUDIT="audit"; PRODUCT_POLICY="product_policy"; DOCUMENTS="documents"; INSURANCE="insurance"; INTEGRATION_ADAPTER="integration_adapter" }
 foreach ($entry in $databaseMap.GetEnumerator()) {
-    [Environment]::SetEnvironmentVariable("$($entry.Key)_DATABASE_URL", "mysql+pymysql://root:$encodedPassword@127.0.0.1:3306/${databasePrefix}_$($entry.Value)", "Process")
+    [Environment]::SetEnvironmentVariable("$($entry.Key)_DATABASE_URL", "mysql+pymysql://${databaseAuthority}/${databasePrefix}_$($entry.Value)", "Process")
 }
 $env:MASTERS_DATABASE_URL = $env:LOS_DATABASE_URL
 $env:NOTIFICATION_DATABASE_URL = $env:LOS_DATABASE_URL

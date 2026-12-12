@@ -1224,7 +1224,7 @@
       ]
     },
     {
-      "name": "Credit and Pre-Sanction \u00b7 Personal / Employee",
+      "name": "Credit and Pre-Sanction · Personal / Employee",
       "description": "Credit allocation, appraisal, deviation review, recommendation, conditions review and final approval. Requires approved product policy keys and workflow configuration.",
       "item": [
         {
@@ -1364,7 +1364,7 @@
       ]
     },
     {
-      "name": "Sanction, Post-Ops, QC and Disbursal \u00b7 Personal / Employee",
+      "name": "Sanction, Post-Ops, QC and Disbursal · Personal / Employee",
       "item": [
         {
           "name": "Read post-sanction case",
@@ -1983,6 +1983,805 @@
                 "applications",
                 "{{applicationId}}",
                 "status"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pre-Ops and Integration Adapter",
+      "item": [
+        {
+          "name": "Pre-Ops case state",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/state",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "state"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pre-Ops step readiness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/readiness?step=Document%20Scrutiny",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "readiness"
+              ],
+              "query": [
+                {
+                  "key": "step",
+                  "value": "Document Scrutiny"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pre-Ops rejection reason codes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/reason-codes/DOCUMENT_REJECTION",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "reason-codes",
+                "DOCUMENT_REJECTION"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Record customer KYC consent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/kyc/consent",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "kyc",
+                "consent"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"consented\": true,\n  \"purpose\": \"Identity verification for loan application\",\n  \"source\": \"CUSTOMER\",\n  \"consent_mode\": \"IN_PERSON\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify PAN (MOCK)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/kyc/pan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "kyc",
+                "pan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pan\": \"ABCDE1234F\",\n  \"name\": \"Test Borrower\",\n  \"date_of_birth\": \"01-01-1990\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify Aadhaar last four (MOCK)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/kyc/aadhaar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "kyc",
+                "aadhaar"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"aadhaar_last_four\": \"1234\",\n  \"method\": \"OTP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Compare address proof",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/kyc/address",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "kyc",
+                "address"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"document_address\": \"10 Example Road, Hyderabad\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify bank account (MOCK)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/kyc/bank-account",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "kyc",
+                "bank-account"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"beneficiary_name\": \"Test Borrower\",\n  \"bank_name\": \"Mock Bank\",\n  \"account_last_four\": \"1234\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Dedupe re-check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/screening/dedupe",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "screening",
+                "dedupe"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Run screening (MOCK)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/screening/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "screening",
+                "run"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"outcome\": \"pass\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "View bureau raw response (authorized)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/screening/bureau-raw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "screening",
+                "bureau-raw"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Complete Document Scrutiny",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/document-scrutiny/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "document-scrutiny",
+                "complete"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"Mandatory documents accepted\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Complete KYC Verification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/kyc-verification/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "kyc-verification",
+                "complete"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"KYC verified\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Complete Screening",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/screening-dedupe-bureau-cersai/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "screening-dedupe-bureau-cersai",
+                "complete"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"Screening complete\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Complete Query Clearance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/preops/query-clearance/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "preops",
+                "query-clearance",
+                "complete"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remarks\": \"No open queries\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List application queries",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/queries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "queries"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Raise query linked to field",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/queries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "queries"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"Confirm employer name\",\n  \"query_text\": \"Please confirm employer name\",\n  \"assigned_role\": \"SM\",\n  \"linked_field\": \"field-employer_name\",\n  \"linked_document_id\": null,\n  \"due_at\": \"2026-12-15T16:00:00+05:30\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Respond to query (Sales)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/queries/1/respond",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "queries",
+                "1",
+                "respond"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"response_text\": \"Employer details updated in Financial tab\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Clear query (Ops)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/queries/1/clear",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "queries",
+                "1",
+                "clear"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reopen query (Ops)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/branches/{{branchId}}/cases/{{applicationNumber}}/queries/1/reopen",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "branches",
+                "{{branchId}}",
+                "cases",
+                "{{applicationNumber}}",
+                "queries",
+                "1",
+                "reopen"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Admin: list MOCK controls",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/integration/mock-control",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integration",
+                "mock-control"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Admin: set bureau MOCK outcome",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/integration/mock-control/credit_bureau",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integration",
+                "mock-control",
+                "credit_bureau"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"outcome\": \"refer\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Admin: view masked provider calls",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/integration/api-calls?limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integration",
+                "api-calls?limit=100"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Ops/Admin: list negative list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/integration/negative-list",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integration",
+                "negative-list"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Admin: add negative list PAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/integration/negative-list",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integration",
+                "negative-list"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"match_type\": \"PAN\",\n  \"value\": \"ABCDE1234F\",\n  \"reason\": \"Policy list match\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Admin: remove negative list entry",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "description": "",
+            "url": {
+              "raw": "{{baseUrl}}/integration/negative-list/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "integration",
+                "negative-list",
+                "1"
               ]
             }
           }

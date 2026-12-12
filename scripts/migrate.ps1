@@ -20,6 +20,7 @@ $db = @{
     PRODUCT_POLICY = "${DatabasePrefix}_product_policy"
     DOCUMENTS = "${DatabasePrefix}_documents"
     INSURANCE = "${DatabasePrefix}_insurance"
+    INTEGRATION_ADAPTER = "${DatabasePrefix}_integration_adapter"
 }
 foreach ($entry in $db.GetEnumerator()) {
     [Environment]::SetEnvironmentVariable("$($entry.Key)_DATABASE_URL", "mysql+pymysql://${DatabaseUser}:$encodedPassword@${DatabaseHost}:${DatabasePort}/$($entry.Value)", "Process")
@@ -37,7 +38,8 @@ $configs = @(
     "backend\app\modules\notification\alembic.ini",
     "backend\app\modules\product_policy\alembic.ini",
     "backend\app\modules\documents\alembic.ini",
-    "backend\app\modules\insurance\alembic.ini"
+    "backend\app\modules\insurance\alembic.ini",
+    "backend\app\modules\integration_adapter\alembic.ini"
 )
 $oldLocation = Get-Location
 try {
@@ -47,5 +49,5 @@ try {
         & $pythonPath -m alembic -c $config upgrade head
         if ($LASTEXITCODE -ne 0) { throw "Migration failed: $config (exit code $LASTEXITCODE)" }
     }
-    Write-Host "All 9 migration roots upgraded to head."
+    Write-Host "All 10 migration roots upgraded to head."
 } finally { Set-Location $oldLocation }

@@ -36,12 +36,14 @@ from app.modules.identity_org.public import (
 )
 from app.modules.los.public import (create_application_stage_router, create_credit_workflow_router,
     create_post_sanction_router, handle_branch_changed_v1, load_document_context)
+from app.modules.los.api.preops import create_preops_router
+from app.modules.integration_adapter.api.router import create_router as create_integration_adapter_router
 from app.modules.masters.public import create_router as create_masters_router, get_reason_code
 from app.modules.documents.public import create_router as create_documents_router
 from app.modules.insurance.public import create_router as create_insurance_router
 from app.modules.notification.public import create_router as create_notification_router
 from app.modules.notification.public import consume_notification_requested
-from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer
+from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer, make_event, publish_event
 from app.modules.product_policy.public import (
     calculate_application_fees, calculate_fee_breakup, fee_breakups_match, validate_net_payout, calculate_schedule, check_eligibility, get_application_product, create_router as create_policy_engine_router,
     subscribe_snapshot_consumer,
@@ -194,6 +196,18 @@ def validate_workflow_master(configuration):
         entry_substage = stage.get("entry_substage")
         if not isinstance(entry_substage, str) or entry_substage not in sub_stages:
             raise HTTPException(422, f"Stage {code} entry sub-stage must be in its sub-stage list")
+        expected_step_labels = WORKFLOW_STAGE_SUBSTAGES[code]
+        if set(sub_stages) != expected_step_labels:
+            missing = sorted(expected_step_labels - set(sub_stages))
+            unexpected = sorted(set(sub_stages) - expected_step_labels)
+            raise HTTPException(422, f"Stage {code} step mapping is incomplete: missing {missing}; unsupported {unexpected}")
+        configured_steps = stage.get("steps")
+        if not isinstance(configured_steps, list) or {item.get("label") for item in configured_steps if isinstance(item, dict)} != expected_step_labels:
+            raise HTTPException(422, f"Stage {code} must map every configured step to a registered screen")
+        for step in configured_steps:
+            if (not isinstance(step, dict) or not isinstance(step.get("code"), str) or not step["code"].strip()
+                    or not isinstance(step.get("sort_order"), int) or step["sort_order"] < 1):
+                raise HTTPException(422, f"Every configured {code} step needs a code and sort order")
         outcomes = stage.get("outcome_substages", {})
         expected_outcomes = set()
         if (not isinstance(outcomes, dict) or set(outcomes) != expected_outcomes
@@ -590,10 +604,18 @@ def require_no_open_queries(application_id, stage_name):
     queries = table("los", "application_queries")
     with database("los").connect() as connection:
         count = connection.scalar(select(func.count()).select_from(queries).where(
-            queries.c.application_id == application_id, queries.c.status == "OPEN"
+            queries.c.application_id == application_id, queries.c.status.in_(["OPEN", "RESPONDED", "REOPENED"])
         ))
     if count:
         raise HTTPException(409, f"Application · Query tab · Resolve {count} open application quer{'y' if count == 1 else 'ies'} before {stage_name}")
+
+
+def audit_case_action(user, record, action, *, old_value=None, new_value=None, reason=None):
+    now = datetime.now(timezone.utc).isoformat()
+    roles = ",".join(sorted(item["code"] for item in identify(user, record["branch_id"]))) or "UNKNOWN"
+    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user, actor_name=f"Employee {user}",
+        actor_role=roles, occurred_at=now, module="los", entity="application", entity_id=str(record["id"]),
+        action=action, branch_id=record["branch_id"], old_value=old_value or {}, new_value=new_value or {}, reason=reason))
 
 
 def require_verified_documents(application_id, required_categories, message):
@@ -1374,12 +1396,15 @@ def download_application_document(branch: int, number: str, document_id: int, us
 class DocumentReviewInput(BaseModel):
     review_status: str = Field(pattern="^(VERIFIED|REJECTED)$")
     remarks: str | None = Field(default=None, max_length=500)
+    reason_code: str | None = Field(default=None, max_length=64)
 
 
 @app.patch("/api/branches/{branch}/cases/{number}/documents/{document_id}")
 def review_application_document(branch: int, number: str, document_id: int,
                                data: DocumentReviewInput, user: Actor):
     record = case_detail(branch, number, user)
+    if record["stage"] == "Pre-Ops":
+        branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
     documents = table("los", "application_documents")
     with database("los").begin() as connection:
         doc = connection.execute(select(documents).where(
@@ -1389,11 +1414,28 @@ def review_application_document(branch: int, number: str, document_id: int,
             raise HTTPException(404, "Document not found")
         role_section = {"Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
                         "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"}.get(doc["stage"], "guarantor")
-        require_section_role(user, branch, role_section)
+        if record["stage"] != "Pre-Ops":
+            require_section_role(user, branch, role_section)
+        if data.review_status == "REJECTED":
+            if not data.reason_code or not get_reason_code(data.reason_code.strip().upper(), "DOCUMENT_REJECTION", "Pre-Ops"):
+                raise HTTPException(422, "Documents tab · Select an active document rejection reason code")
+            if not (data.remarks or "").strip():
+                raise HTTPException(422, "Documents tab · Enter the document rejection details")
         connection.execute(documents.update().where(documents.c.id == document_id).values(
             review_status=data.review_status, reviewed_by=user,
             reviewed_at=datetime.now(timezone.utc).replace(tzinfo=None), review_remarks=data.remarks,
         ))
+        if data.review_status == "REJECTED":
+            queries = table("los", "application_queries")
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            connection.execute(queries.insert().values(application_id=record["id"], subject=f"Re-upload {doc['category']}",
+                query_text=(data.remarks or "Document rejected; please upload a corrected document.").strip(), raised_by=user,
+                assigned_role=(record.get("sourcing_employee_role_snapshot") or "SM"), status="OPEN",
+                reason_code=data.reason_code.strip().upper(), linked_document_id=document_id,
+                linked_field=f"document-{doc['category']}", due_at=now + timedelta(days=2), tat_paused_at=now,
+                tat_pause_seconds=0, created_at=now, updated_at=now))
+    audit_case_action(user, record, "DOCUMENT_REVIEWED", new_value={"document_id": document_id,
+        "review_status": data.review_status, "reason_code": data.reason_code})
     return {"review_status": data.review_status}
 
 
@@ -1401,6 +1443,9 @@ class ApplicationQueryInput(BaseModel):
     subject: str = Field(min_length=2, max_length=160)
     query_text: str = Field(min_length=2, max_length=2000)
     assigned_role: str = Field(pattern="^(SM|BM|PREOPS|CREDIT|PRESANCTION|SANCTION|POSTOPS|DISBURSEMENT|QC)$")
+    linked_field: str | None = Field(default=None, max_length=120)
+    linked_document_id: int | None = Field(default=None, gt=0)
+    due_at: datetime | None = None
 
 
 @app.get("/api/branches/{branch}/cases/{number}/queries")
@@ -1425,9 +1470,13 @@ def raise_application_query(branch: int, number: str, data: ApplicationQueryInpu
     with database("los").begin() as connection:
         result = connection.execute(queries.insert().values(
             application_id=record["id"], subject=data.subject.strip(), query_text=data.query_text.strip(),
-            raised_by=user, assigned_role=data.assigned_role, status="OPEN", created_at=now, updated_at=now,
+            raised_by=user, assigned_role=data.assigned_role, status="OPEN", linked_field=data.linked_field,
+            linked_document_id=data.linked_document_id, due_at=data.due_at, tat_paused_at=now,
+            tat_pause_seconds=0, created_at=now, updated_at=now,
         ))
-        return connection.execute(select(queries).where(queries.c.id == result.inserted_primary_key[0])).mappings().one()
+        row = connection.execute(select(queries).where(queries.c.id == result.inserted_primary_key[0])).mappings().one()
+    audit_case_action(user, record, "QUERY_RAISED", new_value={"query_id": row["id"], "assigned_role": data.assigned_role, "status": "OPEN"})
+    return row
 
 
 class ApplicationQueryResponse(BaseModel):
@@ -1446,13 +1495,54 @@ def respond_application_query(branch: int, number: str, query_id: int,
         )).mappings().one_or_none()
         if query is None:
             raise HTTPException(404, "Query not found")
-        branch_access(user, branch, {query["assigned_role"], "BM", "SUPER_ADMIN"})
+        branch_access(user, branch, {"SM", "BM", "SUPER_ADMIN"})
         connection.execute(queries.update().where(queries.c.id == query_id).values(
             response_text=data.response_text.strip(), responded_by=user,
-            status="CLOSED" if data.close_query else "OPEN",
+            status="RESPONDED",
             updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
         ))
-    return {"status": "CLOSED" if data.close_query else "OPEN"}
+    audit_case_action(user, record, "QUERY_RESPONDED", new_value={"query_id": query_id, "status": "RESPONDED"})
+    return {"status": "RESPONDED"}
+
+
+@app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/clear")
+def clear_application_query(branch: int, number: str, query_id: int, user: Actor):
+    branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
+    record = case_detail(branch, number, user)
+    queries = table("los", "application_queries")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with database("los").begin() as connection:
+        query = connection.execute(select(queries).where(queries.c.id == query_id,
+            queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
+        if query is None:
+            raise HTTPException(404, "Query not found")
+        if query["status"] != "RESPONDED":
+            raise HTTPException(409, "Sales must respond before Ops can clear this query")
+        paused = query.get("tat_paused_at")
+        pause_seconds = int(query.get("tat_pause_seconds") or 0) + (int((now - paused).total_seconds()) if paused else 0)
+        connection.execute(queries.update().where(queries.c.id == query_id).values(
+            status="CLEARED", tat_paused_at=None, tat_pause_seconds=pause_seconds, updated_at=now))
+    audit_case_action(user, record, "QUERY_CLEARED", new_value={"query_id": query_id, "status": "CLEARED", "tat_pause_seconds": pause_seconds})
+    return {"status": "CLEARED", "tat_pause_seconds": pause_seconds}
+
+
+@app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/reopen")
+def reopen_application_query(branch: int, number: str, query_id: int, user: Actor):
+    branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
+    record = case_detail(branch, number, user)
+    queries = table("los", "application_queries")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with database("los").begin() as connection:
+        query = connection.execute(select(queries).where(queries.c.id == query_id,
+            queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
+        if query is None:
+            raise HTTPException(404, "Query not found")
+        if query["status"] not in {"RESPONDED", "CLEARED"}:
+            raise HTTPException(409, "Only responded or cleared queries can be reopened")
+        connection.execute(queries.update().where(queries.c.id == query_id).values(
+            status="REOPENED", tat_paused_at=now, updated_at=now))
+    audit_case_action(user, record, "QUERY_REOPENED", new_value={"query_id": query_id, "status": "REOPENED"})
+    return {"status": "REOPENED"}
 
 
 @app.post("/api/branches/{branch}/cases/{number}/submit")
@@ -1480,6 +1570,12 @@ def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status
     workflow_master = table("los", "workflow_master")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     entered = record["stage_entered_at"]
+    paused_seconds = 0
+    if from_stage == "Pre-Ops":
+        queries = table("los", "application_queries")
+        with database("los").connect() as connection:
+            paused_seconds = connection.scalar(select(func.coalesce(func.sum(queries.c.tat_pause_seconds), 0)).where(
+                queries.c.application_id == record["id"])) or 0
     with database("los").begin() as connection:
         config_row = connection.execute(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)).one_or_none()
         configured_edges = (config_row[0] or {}).get("allowed_stage_transitions", []) if config_row else []
@@ -1499,7 +1595,7 @@ def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status
             application_id=record["id"], actor_id=user, from_stage=from_stage, to_stage=to_stage,
             from_sub_stage=record["sub_stage"], to_sub_stage=sub_stage,
             from_status=from_status, to_status=status,
-            remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds())),
+            remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds()) - int(paused_seconds)),
             created_at=now,
         ))
     from app.modules.audit.public import make_event, publish_event
@@ -1517,22 +1613,7 @@ class ReviewInput(BaseModel):
 
 @app.post("/api/branches/{branch}/cases/{number}/preops-complete")
 def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
-    branch_access(user, branch, {"PREOPS"})
-    remarks = data.remarks.strip()
-    if not remarks:
-        raise HTTPException(422, "Enter review remarks")
-    record = case_detail(branch, number, user)
-    require_approved_product_policy(record)
-    _, eligibility = evaluate_case_policy(record, user)
-    if not eligibility["eligible"]:
-        raise HTTPException(409, {"message": "Policy eligibility failed", "decision": eligibility})
-    if record["stage"] != "Pre-Ops" or record["status"] != "Submitted":
-        raise HTTPException(409, "Application is not awaiting Pre-Ops review")
-    require_no_open_queries(record["id"], "Pre-Ops clearance")
-    required_documents = (record.get("configuration") or {}).get("required_documents", [])
-    require_verified_documents(record["id"], required_documents, "Verify the required KYC documents")
-    move_case(record, user, "Pre-Ops", "Submitted", "Credit", workflow_substage("Credit"), "Pending Review", remarks)
-    return {"stage": "Credit"}
+    raise HTTPException(409, "Pre-Ops must be completed from each configured step's readiness panel")
 
 
 @app.get("/api/branches/{branch}/cases/{number}/history")
@@ -1907,3 +1988,5 @@ app.include_router(create_credit_workflow_router(actor))
 app.include_router(create_post_sanction_router(actor))
 app.include_router(create_documents_router(actor, identify, load_document_context))
 app.include_router(create_insurance_router(actor, identify, load_document_context))
+app.include_router(create_preops_router(actor, identify, branch_access, case_detail, move_case, workflow_substage))
+app.include_router(create_integration_adapter_router(actor, identify))

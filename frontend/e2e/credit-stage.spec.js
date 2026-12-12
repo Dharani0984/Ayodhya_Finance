@@ -18,6 +18,9 @@ test('Credit application opens the configured allocation workspace',async({page}
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
+  await page.getByRole('button',{name:'Expand stage panel'}).click();
+  await page.getByRole('button',{name:'Credit',exact:true}).click();
+  await page.getByRole('button',{name:'Credit Allocation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Allocate Credit Analyst'})).toBeVisible();
   await expect(page.getByText('TAT not started')).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:'Credit Allocation'})).toBeVisible();

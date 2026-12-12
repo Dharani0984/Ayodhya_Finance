@@ -1,5 +1,8 @@
 from decimal import Decimal
 
+import pytest
+
+from app.modules.integration_adapter import public as adapter
 from app.modules.integration_adapter.public import analyze_bank_statement, analyze_bureau
 
 
@@ -24,3 +27,33 @@ def test_mock_bureau_adapter_preserves_preops_summary():
     assert result["score"] == 710
     assert result["active_loans"] == [{"emi": 1000}]
     assert result["settled"] is False
+
+
+@pytest.mark.parametrize("outcome,expected", [("pass", "PASS"), ("refer", "REFER"), ("fail", "FAIL"),
+                                                ("mismatch", "MISMATCH"), ("failure", "FAILED"),
+                                                ("timeout", "TIMEOUT"), ("retry", "RETRY")])
+def test_bureau_selectable_outcomes(outcome, expected):
+    result = adapter.pull_credit_bureau({"idempotency_key": "case-1"}, outcome=outcome)
+    assert result["status"] == expected
+    assert result["active_loans"] is not None
+
+
+def test_kyc_outcomes_and_call_log_masking():
+    adapter.verify_pan({"pan": "ABCDE1234F", "name": "Dharani Kumar", "idempotency_key": "case-pan"})
+    result = adapter.verify_aadhaar({"aadhaar_last_four": "1234", "idempotency_key": "case-aad"})
+    assert result["aadhaar_last_four"] == "1234"
+    calls = adapter._memory_call_log[-2:]
+    assert calls[0]["request_masked"]["pan"] == "AXXXXXX34F"
+    assert calls[0]["request_masked"]["name"] == "D***"
+    assert calls[1]["request_masked"]["aadhaar_last_four"] == "XXXX-XXXX-1234"
+    assert "123456789012" not in str(calls)
+
+
+def test_provider_circuit_opens_after_configured_failure(monkeypatch):
+    adapter.reset_circuit_breakers()
+    monkeypatch.setenv("INTEGRATION_CREDIT_BUREAU_CIRCUIT_THRESHOLD", "1")
+    monkeypatch.setenv("INTEGRATION_CREDIT_BUREAU_CIRCUIT_COOLDOWN_SECONDS", "30")
+    assert adapter.pull_credit_bureau({"idempotency_key": "case-fail"}, outcome="failure")["status"] == "FAILED"
+    with pytest.raises(RuntimeError, match="circuit is open"):
+        adapter.pull_credit_bureau({"idempotency_key": "case-blocked"}, outcome="pass")
+    adapter.reset_circuit_breakers()

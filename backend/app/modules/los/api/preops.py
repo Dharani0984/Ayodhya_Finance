@@ -1,0 +1,410 @@
+"""Pre-Ops workspaces and readiness endpoints for the LOS case page."""
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+import uuid
+
+from cryptography.fernet import Fernet
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from app.modules.audit.public import make_event, publish_event
+from app.modules.integration_adapter.public import (
+    check_cersai, check_negative_list, pull_credit_bureau, selected_mock_outcome,
+    verify_aadhaar, verify_bank_account, verify_pan,
+)
+from app.modules.masters.public import get_reason_code, list_reason_codes
+from app.modules.product_policy.public import get_application_product
+from app.shared.db import database, table
+from app.shared.rule_registry import evaluate_preops_readiness
+
+
+def create_preops_router(actor_dependency, identify, branch_access, case_loader, move_case, workflow_substage):
+    router = APIRouter(prefix="/api/branches/{branch}/cases/{number}/preops", tags=["Pre-Ops"])
+
+    def now():
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    def ops_user(user, branch):
+        return branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
+
+    def read_user(user, branch):
+        return branch_access(user, branch)
+
+    def roles(user, branch):
+        return {item["code"] for item in identify(user, branch)}
+
+    def get_state(application_id):
+        states = table("los", "preops_case_state")
+        with database("los").connect() as connection:
+            row = connection.execute(select(states).where(states.c.application_id == application_id)).mappings().one_or_none()
+        return dict(row) if row else {"application_id": application_id, "kyc_consent": {}, "kyc_results": {},
+                                      "screening": {}, "completed_steps": []}
+
+    def save_state(record, user, *, consent=None, kyc=None, screening=None, completed=None):
+        states = table("los", "preops_case_state")
+        current = get_state(record["id"])
+        values = {"kyc_consent": consent if consent is not None else current.get("kyc_consent") or {},
+                  "kyc_results": kyc if kyc is not None else current.get("kyc_results") or {},
+                  "screening": screening if screening is not None else current.get("screening") or {},
+                  "completed_steps": completed if completed is not None else current.get("completed_steps") or [],
+                  "updated_by": user, "updated_at": now()}
+        with database("los").begin() as connection:
+            exists = connection.execute(select(states.c.application_id).where(states.c.application_id == record["id"])).first()
+            if exists:
+                connection.execute(states.update().where(states.c.application_id == record["id"]).values(**values))
+            else:
+                connection.execute(states.insert().values(application_id=record["id"], **values))
+        return values
+
+    def load_context(record, state):
+        docs = table("los", "application_documents")
+        queries = table("los", "application_queries")
+        with database("los").connect() as connection:
+            document_rows = connection.execute(select(docs.c.category, docs.c.review_status).where(
+                docs.c.application_id == record["id"])).mappings().all()
+            open_queries = connection.scalar(select(func.count()).select_from(queries).where(
+                queries.c.application_id == record["id"], queries.c.status.in_(["OPEN", "RESPONDED", "REOPENED"]))) or 0
+        config = record.get("configuration") or {}
+        checklist = record.get("document_checklist") or config.get("document_checklist") or []
+        required = set(config.get("required_documents") or [])
+        required.update(item.get("document_code") or item.get("code") for item in checklist if item.get("mandatory"))
+        required.discard(None)
+        accepted = {row["category"] for row in document_rows if row["review_status"] == "VERIFIED"}
+        screening = state.get("screening") or {}
+        screening = dict(screening) | {"cersai_enabled": bool(config.get("cersai_enabled", False))}
+        return {"required_documents": sorted(required), "accepted_documents": sorted(accepted),
+                "consent_recorded": bool((state.get("kyc_consent") or {}).get("consented_at")),
+                "kyc_results": state.get("kyc_results") or {}, "screening": screening,
+                "open_query_count": open_queries}
+
+    def readiness_for(record, step):
+        state = get_state(record["id"])
+        return evaluate_preops_readiness(step, load_context(record, state))
+
+    def audit(user, record, action, old_value=None, new_value=None, reason=None):
+        role = ",".join(sorted(roles(user, record["branch_id"]))) or "UNKNOWN"
+        publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user, actor_name=f"Employee {user}",
+            actor_role=role, occurred_at=now().isoformat(), module="los", entity="application",
+            entity_id=str(record["id"]), action=action, branch_id=record["branch_id"],
+            old_value=old_value or {}, new_value=new_value or {}, reason=reason))
+
+    def require_consent(record):
+        consent = get_state(record["id"]).get("kyc_consent") or {}
+        if not consent.get("consented_at") or consent.get("source") != "CUSTOMER":
+            raise HTTPException(409, "KYC Verification tab · Capture customer consent before provider calls")
+
+    def save_kyc_result(record, user, key, result):
+        state = get_state(record["id"])
+        values = dict(state.get("kyc_results") or {})
+        values[key] = result
+        save_state(record, user, kyc=values)
+        audit(user, record, "PREOPS_KYC_RESULT", new_value={"check": key, "status": result.get("status"), "reference": result.get("reference")})
+        return result
+
+    class ConsentInput(BaseModel):
+        consented: bool
+        purpose: str = Field(min_length=3, max_length=160)
+        source: str = Field(default="CUSTOMER", pattern="^CUSTOMER$")
+        consent_mode: str = Field(default="IN_PERSON", pattern="^(IN_PERSON|OTP|DIGITAL)$")
+
+    class PanInput(BaseModel):
+        pan: str = Field(pattern="^[A-Za-z]{5}[0-9]{4}[A-Za-z]$")
+        name: str = Field(min_length=2, max_length=200)
+        date_of_birth: str = Field(min_length=8, max_length=10)
+        outcome: str | None = None
+
+    class AadhaarInput(BaseModel):
+        aadhaar_last_four: str = Field(pattern="^[0-9]{4}$")
+        method: str = Field(default="OTP", pattern="^(OTP|OFFLINE)$")
+        offline_document_id: int | None = None
+        outcome: str | None = None
+
+    class AddressInput(BaseModel):
+        document_address: str = Field(min_length=5, max_length=500)
+
+    class BankInput(BaseModel):
+        beneficiary_name: str = Field(min_length=2, max_length=200)
+        bank_name: str = Field(min_length=2, max_length=160)
+        account_last_four: str = Field(pattern="^[0-9]{4}$")
+        outcome: str | None = None
+
+    class OverrideInput(BaseModel):
+        check: str = Field(pattern="^(pan|aadhaar|address|bank_account)$")
+        reason_code: str = Field(min_length=2, max_length=64)
+        reason: str = Field(min_length=5, max_length=500)
+
+    class ScreeningInput(BaseModel):
+        duplicate_override_reason_code: str | None = None
+        duplicate_override_reason: str | None = None
+        outcome: str | None = None
+
+    class CompleteInput(BaseModel):
+        remarks: str = Field(min_length=2, max_length=500)
+
+    @router.get("/state")
+    def state(branch: int, number: str, user: int = Depends(actor_dependency)):
+        read_user(user, branch)
+        record = case_loader(branch, number, user)
+        value = get_state(record["id"])
+        return {"kyc_consent": value.get("kyc_consent") or {}, "kyc_results": value.get("kyc_results") or {},
+                "screening": value.get("screening") or {}, "completed_steps": value.get("completed_steps") or []}
+
+    @router.get("/readiness")
+    def readiness(branch: int, number: str, step: str, user: int = Depends(actor_dependency)):
+        read_user(user, branch)
+        record = case_loader(branch, number, user)
+        return readiness_for(record, step)
+
+    @router.get("/reason-codes/{reason_type}")
+    def preops_reason_codes(branch: int, number: str, reason_type: str, user: int = Depends(actor_dependency)):
+        ops_user(user, branch)
+        case_loader(branch, number, user)
+        if reason_type not in {"DOCUMENT_REJECTION", "KYC_OVERRIDE", "DUPLICATE_OVERRIDE"}:
+            raise HTTPException(404, "Unsupported Pre-Ops reason type")
+        return list_reason_codes(reason_type, "Pre-Ops")
+
+    @router.post("/kyc/consent")
+    def record_consent(branch: int, number: str, data: ConsentInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch)
+        record = case_loader(branch, number, user)
+        if not data.consented:
+            raise HTTPException(422, "Customer consent must be confirmed before starting KYC")
+        previous = get_state(record["id"]).get("kyc_consent") or {}
+        consent = {"source": data.source, "consented_by_user_id": user, "consented_at": now().isoformat(),
+                   "purpose": data.purpose.strip(), "mode": data.consent_mode}
+        save_state(record, user, consent=consent)
+        audit(user, record, "PREOPS_KYC_CONSENT_RECORDED", old_value={"recorded": bool(previous)}, new_value={"recorded": True, "purpose": consent["purpose"], "mode": consent["mode"]})
+        return consent
+
+    @router.post("/kyc/pan")
+    def pan_check(branch: int, number: str, data: PanInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        outcome = data.outcome or selected_mock_outcome("pan", "success")
+        result = verify_pan({"pan": data.pan.upper(), "name": data.name, "date_of_birth": data.date_of_birth,
+                             "idempotency_key": f"{record['id']}:pan"}, outcome=outcome)
+        sections = table("los", "application_sections")
+        with database("los").connect() as connection:
+            borrower = connection.execute(select(sections.c.payload).where(
+                sections.c.application_id == record["id"], sections.c.section_code == "borrower")).scalar_one_or_none() or {}
+        expected_name = str(borrower.get("full_name") or record.get("customer_name") or "").strip().casefold()
+        expected_dob = str(borrower.get("date_of_birth") or borrower.get("dob") or "").strip()
+        name_matches = bool(expected_name) and " ".join(data.name.split()).casefold() == " ".join(expected_name.split())
+        dob_matches = bool(expected_dob) and data.date_of_birth.strip() == expected_dob
+        result["name_match_score"] = 100 if name_matches and outcome == "success" else 62 if outcome == "mismatch" else 0
+        result["dob_match"] = dob_matches and outcome == "success"
+        if outcome == "success" and not (name_matches and dob_matches):
+            result["status"] = "MISMATCH"
+        result.pop("dob_match", None)
+        result["dob_match"] = dob_matches and outcome == "success"
+        return save_kyc_result(record, user, "pan", result)
+
+    @router.post("/kyc/aadhaar")
+    def aadhaar_check(branch: int, number: str, data: AadhaarInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        if data.method == "OFFLINE":
+            if data.offline_document_id is None:
+                raise HTTPException(422, "KYC Verification tab · Select a verified Aadhaar document for offline KYC")
+            documents = table("los", "application_documents")
+            with database("los").connect() as connection:
+                proof = connection.execute(select(documents.c.id).where(
+                    documents.c.id == data.offline_document_id,
+                    documents.c.application_id == record["id"],
+                    func.lower(documents.c.category).in_(["aadhaar", "aadhar", "aadhaar_card", "aadhar_card"]),
+                    documents.c.review_status == "VERIFIED")).first()
+            if not proof:
+                raise HTTPException(422, "KYC Verification tab · Offline KYC requires a verified Aadhaar document uploaded to this case")
+        outcome = data.outcome or selected_mock_outcome("aadhaar", "success")
+        result = verify_aadhaar({"aadhaar_last_four": data.aadhaar_last_four,
+                                 "idempotency_key": f"{record['id']}:aadhaar:{data.method}"}, outcome=outcome, method=data.method)
+        result["aadhaar_last_four"] = "XXXX" + result["aadhaar_last_four"][-4:]
+        return save_kyc_result(record, user, "aadhaar", result)
+
+    @router.post("/kyc/address")
+    def address_check(branch: int, number: str, data: AddressInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        sections = table("los", "application_sections")
+        with database("los").connect() as connection:
+            borrower = connection.execute(select(sections.c.payload).where(
+                sections.c.application_id == record["id"], sections.c.section_code == "borrower")).scalar_one_or_none() or {}
+        recorded = str(borrower.get("current_address") or borrower.get("address") or "").strip().casefold()
+        provided = data.document_address.strip().casefold()
+        result = {"status": "VERIFIED" if recorded and recorded == provided else "MISMATCH",
+                  "match_score": 100 if recorded and recorded == provided else 0,
+                  "reference": "ADDR-" + hashlib.sha256(f"{record['id']}:{provided}".encode()).hexdigest()[:16].upper()}
+        return save_kyc_result(record, user, "address", result)
+
+    @router.post("/kyc/bank-account")
+    def bank_check(branch: int, number: str, data: BankInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        outcome = data.outcome or selected_mock_outcome("bank_account", "success")
+        result = verify_bank_account({"beneficiary_name": data.beneficiary_name,
+            "mock_account_name": "Mock Mismatch" if outcome == "mismatch" else data.beneficiary_name,
+            "account_reference": f"{record['id']}:{data.account_last_four}", "bank_name": data.bank_name}, outcome=outcome)
+        result.pop("account_name", None)
+        return save_kyc_result(record, user, "bank_account", result)
+
+    @router.post("/kyc/override")
+    def override_kyc(branch: int, number: str, data: OverrideInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        if not get_reason_code(data.reason_code.strip().upper(), "KYC_OVERRIDE", "Pre-Ops"):
+            raise HTTPException(422, "Choose an active KYC override reason code from Masters")
+        state_value = get_state(record["id"])
+        values = dict(state_value.get("kyc_results") or {})
+        values[data.check] = {"status": "OVERRIDDEN", "reason_code": data.reason_code.strip().upper(),
+                              "reason": data.reason.strip(), "overridden_by": user, "overridden_at": now().isoformat()}
+        save_state(record, user, kyc=values)
+        audit(user, record, "PREOPS_KYC_MANUAL_OVERRIDE", new_value={"check": data.check, "reason_code": data.reason_code.strip().upper()}, reason=data.reason.strip())
+        return values[data.check]
+
+    @router.get("/screening/dedupe")
+    def dedupe(branch: int, number: str, user: int = Depends(actor_dependency)):
+        read_user(user, branch); record = case_loader(branch, number, user)
+        requirements, cases, summary = (table("los", name) for name in ("loan_requirement", "application_details", "los_summary"))
+        customers = table("customer", "customers")
+        products = table("los", "product_versions")
+        customer_ids = []
+        customer_mobile = record.get("customer_mobile")
+        with database("customer").connect() as connection:
+            if customer_mobile:
+                customer_ids = connection.execute(select(customers.c.id).where(customers.c.mobile == customer_mobile)).scalars().all()
+        customer_join = cases.join(requirements, cases.c.id == requirements.c.application_id).join(products, requirements.c.product_version_id == products.c.id).join(summary, cases.c.id == summary.c.application_id)
+        with database("los").connect() as connection:
+            rows = connection.execute(select(cases.c.id, cases.c.application_number,
+                cases.c.customer_id, summary.c.stage, summary.c.status, products.c.product_code).select_from(customer_join).where(
+                cases.c.id != record["id"], cases.c.customer_id.in_(customer_ids),
+                products.c.product_code == record.get("product_code")).limit(50)).mappings().all()
+        with database("customer").connect() as connection:
+            customer_rows = connection.execute(select(customers.c.id, customers.c.full_name, customers.c.mobile).where(
+                customers.c.id.in_([row["customer_id"] for row in rows]))).mappings().all() if rows else []
+        customer_map = {row["id"]: row for row in customer_rows}
+        return {"checked": True, "matches": [{"id": row["id"], "application_number": row["application_number"],
+            "borrower_name": customer_map.get(row["customer_id"], {}).get("full_name"),
+            "mobile_masked": "***" + str(customer_map.get(row["customer_id"], {}).get("mobile", ""))[-4:],
+            "stage": row["stage"], "status": row["status"]} for row in rows]}
+
+    @router.post("/screening/run")
+    def run_screening(branch: int, number: str, data: ScreeningInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        state_value = get_state(record["id"]); current = dict(state_value.get("screening") or {})
+        if current.get("bureau", {}).get("pulled_at"):
+            raise HTTPException(409, "Bureau tab · A bureau report already exists within the current case reuse window")
+        duplicate_data = dedupe(branch, number, user)
+        if duplicate_data["matches"] and not (data.duplicate_override_reason_code and data.duplicate_override_reason):
+            raise HTTPException(409, "Screening · Dedupe matches need an approved override reason before continuing")
+        if duplicate_data["matches"] and not get_reason_code(data.duplicate_override_reason_code.upper(), "DUPLICATE_OVERRIDE", "Pre-Ops"):
+            raise HTTPException(422, "Screening · Choose an active duplicate-override reason code from Masters")
+        product_fields = record.get("product_fields") or {}
+        sections = table("los", "application_sections")
+        with database("los").connect() as connection:
+            borrower = connection.execute(select(sections.c.payload).where(
+                sections.c.application_id == record["id"], sections.c.section_code == "borrower")).scalar_one_or_none() or {}
+        negative = check_negative_list({"pan": product_fields.get("pan_number") or borrower.get("pan_number") or borrower.get("pan"),
+            "mobile": record.get("customer_mobile")})
+        outcome = data.outcome or selected_mock_outcome("credit_bureau", "pass")
+        bureau = pull_credit_bureau({"application_id": record["id"], "idempotency_key": f"{record['id']}:bureau"}, outcome=outcome)
+        policy_product = get_application_product(record["product_code"], record.get("sub_product_code") or "STANDARD")
+        bureau_min_rule = (policy_product.get("policies") or {}).get("bureau_min_score") or {}
+        minimum_value = bureau_min_rule.get("value")
+        bureau_policy = "FAIL" if bureau.get("status") in {"FAILED", "TIMEOUT", "FAIL"} \
+            or (minimum_value is not None and bureau.get("score") is not None and Decimal(str(bureau["score"])) < Decimal(str(minimum_value))) \
+            else "REFER" if bureau.get("status") in {"REFER", "MISMATCH", "RETRY"} or minimum_value is None else "PASS"
+        cersai_enabled = bool((record.get("configuration") or {}).get("cersai_enabled", False))
+        cersai = check_cersai({"application_id": record["id"], "idempotency_key": f"{record['id']}:cersai"},
+                               outcome=selected_mock_outcome("cersai", "success")) if cersai_enabled else {"status": "DISABLED"}
+        screening = {"dedupe_checked": True, "dedupe_matches": duplicate_data["matches"],
+            "dedupe_override_reason_code": data.duplicate_override_reason_code,
+            "dedupe_override_reason": data.duplicate_override_reason, "negative_list_checked": True,
+            "negative_list_match": negative["matched"], "negative_list_matches": negative["matches"],
+            "bureau": {key: value for key, value in bureau.items() if key != "raw_response"} | {
+                "policy_decision": "FAIL" if negative["matched"] else bureau_policy,
+                "rule_codes": ["NEGATIVE_LIST_HIT"] if negative["matched"] else [f"BUREAU_{bureau_policy}"],
+            "policy_version": (policy_product.get("policy_versions") or {}).get("bureau_min_score"),
+                "pulled_at": now().isoformat()}, "cersai_enabled": cersai_enabled,
+            "cersai_status": cersai["status"]}
+        raw = json.dumps(bureau.get("raw_response") or {}, sort_keys=True).encode()
+        key = os.getenv("INTEGRATION_ADAPTER_ENCRYPTION_KEY") or os.getenv("MASTER_ENCRYPTION_KEY")
+        if not key:
+            raise HTTPException(503, "Integration adapter encryption key is not configured")
+        try:
+            encrypted = Fernet(key.encode()).encrypt(raw).decode()
+        except Exception as exc:
+            raise HTTPException(503, "Integration adapter encryption key is invalid") from exc
+        screening["bureau"]["raw_response_encrypted"] = encrypted
+        screening["bureau"].pop("raw_response", None)
+        save_state(record, user, screening=screening)
+        audit(user, record, "PREOPS_SCREENING_COMPLETED", new_value={"decision": screening["bureau"]["policy_decision"],
+            "rule_codes": screening["bureau"]["rule_codes"], "negative_list_match": negative["matched"]})
+        return screening
+
+    @router.get("/screening/bureau-raw")
+    def bureau_raw(branch: int, number: str, user: int = Depends(actor_dependency)):
+        read_user(user, branch); record = case_loader(branch, number, user)
+        if not roles(user, branch).intersection({"PREOPS", "ADMIN", "SUPER_ADMIN", "CREDIT"}):
+            raise HTTPException(403, "Pre-Ops, Credit, or Admin access is required")
+        state_value = get_state(record["id"])
+        encrypted = ((state_value.get("screening") or {}).get("bureau") or {}).get("raw_response_encrypted")
+        if not encrypted:
+            raise HTTPException(404, "No bureau raw response is stored")
+        key = os.getenv("INTEGRATION_ADAPTER_ENCRYPTION_KEY") or os.getenv("MASTER_ENCRYPTION_KEY")
+        return json.loads(Fernet(key.encode()).decrypt(encrypted.encode()))
+
+    @router.post("/{step}/complete")
+    def complete_step(branch: int, number: str, step: str, data: CompleteInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch); record = case_loader(branch, number, user)
+        expected = {"document-scrutiny": "Document Scrutiny", "kyc-verification": "KYC Verification",
+                    "screening-dedupe-bureau-cersai": "Screening (dedupe, bureau, CERSAI)", "query-clearance": "Query Clearance"}.get(step)
+        if not expected or record["stage"] != "Pre-Ops" or record["sub_stage"] != expected:
+            raise HTTPException(409, "This Pre-Ops step is not the current case step")
+        check = readiness_for(record, expected)
+        if check.get("error") or not check.get("ready"):
+            raise HTTPException(409, {"message": f"{expected} is incomplete", "readiness": check})
+        state_value = get_state(record["id"])
+        done = list(state_value.get("completed_steps") or [])
+        done.append(expected)
+        workflow = table("los", "workflow_master")
+        with database("los").connect() as connection:
+            workflow_config = connection.execute(select(workflow.c.configuration).where(workflow.c.id == 1)).scalar_one_or_none() or {}
+        product_flow = (workflow_config.get("products") or {}).get(record["product_code"], {})
+        stage = next((item for item in product_flow.get("stages", workflow_config.get("stages", [])) if item.get("label") == "Pre-Ops"), None)
+        steps = [item.get("label") for item in (stage or {}).get("steps", []) if item.get("label")]
+        if not steps:
+            raise HTTPException(503, "Workflow master has no configured Pre-Ops steps")
+        index = steps.index(expected)
+        if index + 1 < len(steps):
+            summary = table("los", "los_summary"); histories = table("los", "stage_history")
+            queries = table("los", "application_queries")
+            stamp = now()
+            with database("los").begin() as connection:
+                paused_seconds = connection.scalar(select(func.coalesce(func.sum(queries.c.tat_pause_seconds), 0)).where(
+                    queries.c.application_id == record["id"], queries.c.created_at >= record["stage_entered_at"])) or 0
+                elapsed_seconds = max(0, int((stamp - record["stage_entered_at"]).total_seconds()) - int(paused_seconds))
+                result = connection.execute(summary.update().where(summary.c.application_id == record["id"],
+                    summary.c.stage == "Pre-Ops", summary.c.sub_stage == expected).values(
+                    sub_stage=steps[index + 1], status="Submitted", stage_entered_at=stamp))
+                if result.rowcount != 1:
+                    raise HTTPException(409, "Case step changed; reload and retry")
+                connection.execute(histories.insert().values(application_id=record["id"], actor_id=user,
+                    from_stage="Pre-Ops", to_stage="Pre-Ops", from_sub_stage=expected, to_sub_stage=steps[index + 1],
+                    from_status=record["status"], to_status="Submitted", remarks=data.remarks.strip(), elapsed_seconds=elapsed_seconds, created_at=stamp))
+            save_state(record, user, completed=done)
+            audit(user, record, "PREOPS_STEP_COMPLETED", old_value={"step": expected}, new_value={"step": steps[index + 1]})
+            return {"stage": "Pre-Ops", "step": steps[index + 1], "status": "Submitted"}
+        save_state(record, user, completed=done)
+        screening = state_value.get("screening") or {}
+        policy_decision = ((screening.get("bureau") or {}).get("policy_decision"))
+        target_step = workflow_substage("Credit")
+        if policy_decision in {"REFER", "FAIL"}:
+            credit = next((item for item in product_flow.get("stages", workflow_config.get("stages", []))
+                           if item.get("label") == "Credit"), None)
+            deviation = next((item.get("label") for item in (credit or {}).get("steps", [])
+                              if item.get("label") == "Deviation Review"), None)
+            if not deviation:
+                raise HTTPException(503, "Workflow master has no configured Credit deviation review step")
+            target_step = deviation
+        move_case(record, user, "Pre-Ops", record["status"], "Credit", target_step, "Pending Review", data.remarks.strip())
+        return {"stage": "Credit", "step": target_step, "status": "Pending Review"}
+
+    return router

@@ -40,10 +40,10 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await expect(page.getByLabel('Application summary')).toContainText('Branch 1');
   await expect(page.getByLabel('Application summary')).toContainText('₹ 3,00,000');
-  await expect(page.getByRole('navigation',{name:'Application Entry tabs'})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Case tabs'})).toBeVisible();
   await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
-  await expect(page.locator('.application-detail-menu')).toHaveCSS('width','44px');
+  await expect(page.locator('.application-detail-menu.case-stage-navigation')).toHaveCSS('width','44px');
   const narrowContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
   expect(narrowContentWidth).toBeGreaterThanOrEqual(1260);
   await page.getByRole('button',{name:'Expand stage panel'}).click();
@@ -85,7 +85,7 @@ test('application case opens with compact ribbon, summary and configured workflo
   await page.setViewportSize({width:1920,height:1080});
   await page.reload();
   await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
-  await expect(page.locator('.application-detail-menu')).toHaveCSS('width','232px');
+  await expect(page.locator('.application-detail-menu.case-stage-navigation')).toHaveCSS('width','232px');
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   const wideContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
   expect(wideContentWidth).toBeGreaterThan(1500);

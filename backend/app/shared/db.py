@@ -30,6 +30,7 @@ MODULE_TABLES = {
         "stamp_certificates", "signing_sessions", "signers", "fallback_reviews"),
     "insurance": ("insurers", "plans", "premium_rates", "form_mappings", "elections",
         "submissions", "certificates", "remittances"),
+    "integration_adapter": ("api_call_log", "mock_controls", "negative_list"),
 }
 PREFIXED_TABLES = {
     (module, name): f"{module}_{name}"

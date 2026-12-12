@@ -10,12 +10,14 @@ import MasterAdmin from './admin/MasterAdmin';
 import ApplicationStage from './ApplicationStage';
 import CreditWorkspace from './CreditWorkspace';
 import PostSanctionWorkspace from './PostSanctionWorkspace';
+import PreOpsWorkspace from './PreOpsWorkspace.jsx';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
 import {applicationReadinessState} from './applicationReadiness';
 import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
+import {resolveCaseScreen} from './caseScreenRegistry.js';
 import './style.css';
 import './shell.css';
 
@@ -730,7 +732,7 @@ function App() {
   const activeCustomSubmenu=visibleCustomSubmenus.find(item=>item.code===customSubTab)||visibleCustomSubmenus[0]||null;
   const selectedMenuSubmenu=selectedDetailMenu&&getConfiguredMenuSubmenus(selectedDetailMenu).find(item=>
     selectedDetailMenu.screen_key==='PSR'?item.code===psrSubTab:selectedDetailMenu.screen_key==='Custom'?item.code===customSubTab:false);
-  const caseSectionActiveId=selectedDetailMenu
+  const caseSectionActiveId=detailTab==='Query'&&!visibleStageMenus.some(menu=>menu.screen_key==='Query')?'case-query':selectedDetailMenu
     ? selectedMenuSubmenu?`case-menu-${selectedDetailMenu.code}-${selectedMenuSubmenu.code}`:`case-menu-${selectedDetailMenu.code}`
     : 'applications';
   const caseSectionChildren=visibleStageMenus.flatMap(menu=>{
@@ -740,7 +742,9 @@ function App() {
       'Bank summary':'banks',Financial:'fees',Documents:'documents',Agreement:'documents',
       Disbursal:'charges',QC:'checklist',TAT:'calendar',Stage:'workflow',Custom:'register'})[screen]||'register';
     const selectMenu=submenu=>()=>{
-      setDetailTab(screen);
+      const registeredScreen=resolveCaseScreen(screen);
+      if(!registeredScreen){setError(`Workflow tab “${menu.label}” has no registered case screen.`);return;}
+      setDetailTab(registeredScreen);
       setSelectedCustomMenu(screen==='Custom'?menu.code:'');
       if(screen==='PSR'&&submenu)setPsrSubTab(submenu.code);
       if(screen==='Custom'&&submenu)setCustomSubTab(submenu.code);
@@ -753,6 +757,9 @@ function App() {
     }));
     return [{id:`case-menu-${menu.code}`,label:menu.label,icon,onSelect:selectMenu(null)}];
   });
+  if(!visibleStageMenus.some(menu=>menu.screen_key==='Query')){
+    caseSectionChildren.push({id:'case-query',label:'Query',icon:'query',onSelect:()=>setDetailTab(resolveCaseScreen('Query'))});
+  }
   useEffect(()=>{
     if(!number||!detail||!visibleStageMenus.length)return;
     const configured=visibleStageMenus.find(item=>item.screen_key==='Custom'
@@ -922,15 +929,14 @@ function App() {
     return {id:`stage-${stageItem.code}`,label:stageItem.label||stageItem.code,icon:'stage',number:stageItem.sort_order||index+1,
       status:completed?'completed':current?'current':'locked',
       onToggle:()=>openWorkflowStage(stageItem.code),
-      children:[...stepRows.map((step,stepIndex)=>{
+      children:stepRows.map((step,stepIndex)=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
           (step.label===currentCaseSubstage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===currentCaseSubstage)?'Completed':'Pending');
         const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
-      }),{id:`query-${stageItem.code}`,label:'Query',icon:'query',active:detailTab==='Evidence'&&viewedStage===stageItem.code,
-        onSelect:()=>{setViewedSubstage('Query');inspectStage(stageItem.code);setDetailTab('Evidence');setDocumentStage(stageItem.code);setDocumentSubstage('Query');}}]};
+      })};
   });
   caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',active:detailTab==='History',onSelect:()=>setDetailTab('History')});
   const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?(ribbonContext?.activeSectionId||'leads'):number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
@@ -1003,8 +1009,15 @@ function App() {
 
   async function reviewEvidence(id, review_status) {
     setBusy(true); setError('');
+    let reason_code, remarks;
+    if(review_status==='REJECTED'){
+      reason_code=window.prompt('Enter active document rejection reason code from Masters');
+      if(!reason_code)return;
+      remarks=window.prompt('Explain why this document needs re-upload');
+      if(!remarks)return;
+    }
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/documents/' + id,
-      {review_status, remarks: review_status === 'VERIFIED' ? 'Verified in LOS' : 'Please upload a readable document.'}, 'PATCH'); await load();}
+      {review_status, reason_code, remarks: remarks || 'Verified in LOS'}, 'PATCH'); await load();}
     catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
 
@@ -1132,8 +1145,8 @@ function App() {
             <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'}/>
           </aside>
           <div className="application-detail-content">
-          {viewedStage==='Application'&&caseSectionChildren.some(item=>!/^case-menu-(stage|query|tat)$/.test(item.id))&&<nav className="case-entry-tabs" aria-label="Application Entry tabs">
-            <span className="case-entry-tabs-title">Application Entry</span>
+          {caseSectionChildren.some(item=>!/^case-menu-(stage|query|tat)$/.test(item.id))&&<nav className="case-entry-tabs" aria-label="Case tabs">
+            <span className="case-entry-tabs-title">Case tabs</span>
             <div className="case-entry-tabs-scroll">{caseSectionChildren.filter(item=>!/^case-menu-(stage|query|tat)$/.test(item.id)).map(item=><button type="button" key={item.id} className={caseSectionActiveId===item.id?'selected':''} aria-current={caseSectionActiveId===item.id?'page':undefined} onClick={item.onSelect}>{item.label}</button>)}</div>
           </nav>}
           <div className="application-content">
@@ -1152,6 +1165,8 @@ function App() {
         {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
           ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
               step={activeSubstage} session={session} onUpdated={load} />
+          : viewedStage==='Pre-Ops'
+            ? <PreOpsWorkspace request={request} base={base} number={number} branch={branch} detail={detail} step={activeSubstage} session={session} onUpdated={load}/>
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
             ? <PostSanctionWorkspace request={request} applicationId={detail.id} stage={viewedStage}
                 step={activeSubstage} session={session} onUpdated={load} />
@@ -1169,20 +1184,6 @@ function App() {
             <button className="accent" onClick={submitCase} disabled={busy||!canSubmitFromReadiness}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>
           </>}
         </section>
-        {isCurrentSubstage && detail.stage === 'Pre-Ops' && session?.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
-          event.preventDefault();
-          setBusy(true);
-          setError('');
-          try {
-            await request(base + '/cases/' + encodeURIComponent(number) + '/preops-complete',
-              Object.fromEntries(new FormData(event.currentTarget)));
-            await load();
-          } catch (failure) {setError(failure.message);}
-          finally {setBusy(false);}
-        }}>
-          <label>Pre-Ops review remarks<input name="remarks" required maxLength={500} /></label>
-          <button className="accent" disabled={busy}>Complete review and send to Credit</button>
-        </form>}
         {isCurrentSubstage && detail.stage === 'Sanction' && detail.status === 'Awaiting Decision' && session?.review_roles?.some(([id,role]) => id === branch && role === 'SANCTION') &&
           <form className="panel entry" onSubmit={async event => {
             event.preventDefault();
@@ -1288,9 +1289,9 @@ function App() {
           </>;
         })()}
         {detailTab === 'Query' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">APPLICATION CLARIFICATIONS</span><h2>Internal queries</h2></div></div>
-          <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=event.currentTarget;const payload=Object.fromEntries(new FormData(form));setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);form.reset();await load();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
-            <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role"><option>PREOPS</option><option>CREDIT</option><option>PRESANCTION</option><option>SANCTION</option><option>POSTOPS</option><option>DISBURSEMENT</option><option>QC</option><option>SM</option><option>BM</option></select></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label><button className="accent" disabled={busy}>Raise query</button>
-          </form><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Query</th><th>Assigned role</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td>{item.subject}</td><td>{item.query_text}</td><td>{item.assigned_role}</td><td>{item.status}</td><td>{item.response_text||'—'}</td><td>{item.status==='OPEN'&&<button type="button" onClick={async()=>{const response_text=window.prompt('Enter query response');if(!response_text)return;try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text,close_query:true});await load();}catch(failure){setError(failure.message);}}}>Respond</button>}</td></tr>)}</tbody></table></div>
+          <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=event.currentTarget;const raw=Object.fromEntries(new FormData(form));const payload={...raw,linked_document_id:raw.linked_document_id?Number(raw.linked_document_id):null,due_at:raw.due_at?new Date(raw.due_at).toISOString():null,linked_field:raw.linked_field||null};setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);form.reset();await load();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
+            <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role"><option>SM</option><option>BM</option><option>PREOPS</option><option>CREDIT</option><option>PRESANCTION</option><option>SANCTION</option><option>POSTOPS</option><option>DISBURSEMENT</option><option>QC</option></select></label><label>Linked field<input name="linked_field" placeholder="field-employer_name" /></label><label>Linked document<select name="linked_document_id"><option value="">None</option>{documents.map(file=><option key={file.id} value={file.id}>{file.category} · {file.file_name}</option>)}</select></label><label>Due date<input name="due_at" type="datetime-local" required /></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label><button className="accent" disabled={busy}>Raise query</button>
+          </form><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Linked item</th><th>Assigned role</th><th>Due</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td>{item.subject}</td><td>{item.linked_field||item.linked_document_id||'—'}</td><td>{item.assigned_role}</td><td>{formatDate(item.due_at)}</td><td>{item.status}</td><td>{item.response_text||'—'}</td><td>{['OPEN','REOPENED'].includes(item.status)&&session?.entry_branches?.includes(branch)&&<button type="button" onClick={async()=>{const response_text=window.prompt('Enter query response');if(!response_text)return;try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text});await load();}catch(failure){setError(failure.message);}}}>Respond</button>}{item.status==='RESPONDED'&&session?.preops_branches?.includes(branch)&&<button type="button" onClick={async()=>{try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/clear',{});await load();}catch(failure){setError(failure.message);}}}>Clear</button>}{['RESPONDED','CLEARED'].includes(item.status)&&session?.preops_branches?.includes(branch)&&<button type="button" onClick={async()=>{try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/reopen',{});await load();}catch(failure){setError(failure.message);}}}>Reopen</button>}</td></tr>)}</tbody></table></div>
         </section>}
         {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{formatDate(file.reviewed_at)}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
         {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
@@ -1318,7 +1319,6 @@ function App() {
           </div>}
           {detailTab!=='Documents'&&<div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>}
         </section>}
-          {!detailTabSection&&!['Stage','PSR','Query','Evidence','History','Rejected Docs','TAT','Documents'].includes(detailTab)&&<section className="panel workflow-tab-placeholder"><span className="eyebrow">{detail.product_code} · CASE DETAILS</span><h2>{detailTab}</h2><p className="muted-copy">This product tab is configured in Workflow master. Its dedicated data screen will appear here when that section is implemented.</p></section>}
           </div>
         </div>
         </div>

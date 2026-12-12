@@ -239,7 +239,62 @@ def check_registered_rule(rule_code, value=None, **context):
         return context.get("maker") is not None and context.get("checker") is not None and str(context["maker"]) != str(context["checker"])
     if kind == "idempotent_once":
         return context.get("effect_count") == 1 and context.get("event_count") == 1
+    if kind == "documents_accepted":
+        required = set(context.get("required_documents") or [])
+        accepted = set(context.get("accepted_documents") or [])
+        return bool(required) and required.issubset(accepted)
+    if kind == "consent_recorded":
+        return bool(context.get("consent_recorded"))
+    if kind == "kyc_verified":
+        results = context.get("kyc_results") or {}
+        return all(results.get(key, {}).get("status") in {"VERIFIED", "OVERRIDDEN"}
+                   for key in ("pan", "aadhaar", "address", "bank_account"))
+    if kind == "screening_complete":
+        screening = context.get("screening") or {}
+        bureau = screening.get("bureau") or {}
+        return bool(screening.get("dedupe_checked")) and bool(screening.get("negative_list_checked")) \
+            and bureau.get("policy_decision") in {"PASS", "REFER", "FAIL"} \
+            and (not screening.get("cersai_enabled") or screening.get("cersai_status") == "CLEAR")
+    if kind == "no_open_query":
+        return int(context.get("open_query_count", 0)) == 0
     raise KeyError(f"Unimplemented registry check function: {kind}")
+
+
+PREOPS_STEP_RULES = {
+    "Document Scrutiny": ("PREOPS_REQUIRED_DOCUMENTS",),
+    "KYC Verification": ("PREOPS_KYC_CONSENT", "PREOPS_KYC_RESULTS"),
+    "Screening (dedupe, bureau, CERSAI)": ("PREOPS_SCREENING_DECISION",),
+    "Query Clearance": ("PREOPS_QUERY_CLEARANCE",),
+}
+
+
+def evaluate_preops_readiness(step, context=None):
+    """Build and evaluate the visible checklist for a Pre-Ops step."""
+    context = context or {}
+    rule_codes = PREOPS_STEP_RULES.get(step)
+    if not rule_codes:
+        return {"items": [], "required": 0, "complete": 0, "ready": False,
+                "error": f"No registered readiness rules exist for Pre-Ops step {step}"}
+    values = {
+        "PREOPS_REQUIRED_DOCUMENTS": ("documents_accepted", None),
+        "PREOPS_KYC_CONSENT": ("consent_recorded", "CONSENTED" if context.get("consent_recorded") else None),
+        "PREOPS_KYC_RESULTS": ("kyc_verified", "VERIFIED" if check_registered_rule(
+            "PREOPS_KYC_RESULTS", None, kyc_results=context.get("kyc_results")) else None),
+        "PREOPS_SCREENING_DECISION": ("screening_complete", "COMPLETE" if check_registered_rule(
+            "PREOPS_SCREENING_DECISION", None, screening=context.get("screening")) else None),
+        "PREOPS_QUERY_CLEARANCE": ("no_open_query", "CLEAR" if int(context.get("open_query_count", 0)) == 0 else None),
+    }
+    items = []
+    for code in rule_codes:
+        rule = STATIC_RULES[code]
+        kind, value = values[code]
+        done = check_registered_rule(code, value, **context)
+        item = {**rule, "done": done, "status": "Done" if done else "Missing"}
+        if not done:
+            item["error"] = f"{rule['tab']} · {rule['label']}"
+        items.append(item)
+    return {"items": items, "required": len(items), "complete": sum(item["done"] for item in items),
+            "ready": bool(items) and all(item["done"] for item in items), "error": None}
 
 
 validate_registry()

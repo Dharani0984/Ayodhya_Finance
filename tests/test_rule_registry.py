@@ -5,7 +5,7 @@ import pytest
 
 from app.modules.los.services.rule_registry import (
     FIELD_METADATA, REGISTRY, build_application_rules, check_registered_rule,
-    evaluate_application_rules, registry_rules, validate_registry,
+    evaluate_application_rules, evaluate_preops_readiness, registry_rules, validate_registry,
 )
 
 
@@ -16,6 +16,7 @@ def test_registry_static_rules_are_exercised(rule):
         "allowed_value", "minimum_value", "maximum_value", "numeric_range",
         "apr_not_below_nominal", "fee_lock_or_kfs_reissue", "configured_target",
         "decimal_equal", "reason_code", "different_employee", "idempotent_once",
+        "documents_accepted", "consent_recorded", "kyc_verified", "screening_complete", "no_open_query",
     }
     check = rule["check_function"]
     context = {
@@ -24,6 +25,12 @@ def test_registry_static_rules_are_exercised(rule):
         "configured_targets": ["eSign"], "expected": "100.00", "actual": "100.00",
         "active_reason_codes": ["CUSTOMER_REQUEST"], "maker": 1, "checker": 2,
         "effect_count": 1, "event_count": 1,
+        "required_documents": ["aadhaar"], "accepted_documents": ["aadhaar"],
+        "consent_recorded": True,
+        "kyc_results": {key: {"status": "VERIFIED"} for key in ("pan", "aadhaar", "address", "bank_account")},
+        "screening": {"dedupe_checked": True, "negative_list_checked": True,
+                       "bureau": {"policy_decision": "PASS"}, "cersai_enabled": False},
+        "open_query_count": 0,
     }
     invalid = {
         "mobile_format": "123", "pan_format": "", "amount_range": None,
@@ -31,7 +38,8 @@ def test_registry_static_rules_are_exercised(rule):
         "minimum_value": None, "maximum_value": None, "numeric_range": None,
         "apr_not_below_nominal": None, "fee_lock_or_kfs_reissue": None,
         "configured_target": "UNKNOWN", "decimal_equal": None, "reason_code": "",
-        "different_employee": None, "idempotent_once": None,
+        "different_employee": None, "idempotent_once": None, "documents_accepted": None,
+        "consent_recorded": None, "kyc_verified": None, "screening_complete": None, "no_open_query": None,
     }[check]
     invalid_context = dict(context)
     if check == "apr_not_below_nominal": invalid_context.update(apr=23, nominal=24)
@@ -39,6 +47,11 @@ def test_registry_static_rules_are_exercised(rule):
     if check == "decimal_equal": invalid_context.update(expected="100", actual="99")
     if check == "different_employee": invalid_context.update(maker=1, checker=1)
     if check == "idempotent_once": invalid_context.update(effect_count=2, event_count=2)
+    if check == "documents_accepted": invalid_context.update(accepted_documents=[])
+    if check == "consent_recorded": invalid_context.update(consent_recorded=False)
+    if check == "kyc_verified": invalid_context.update(kyc_results={})
+    if check == "screening_complete": invalid_context.update(screening={})
+    if check == "no_open_query": invalid_context.update(open_query_count=1)
     assert not check_registered_rule(rule["rule_code"], invalid, **invalid_context), rule["rule_code"]
     valid = {
         "mobile_format": "9876543210", "pan_format": "ABCDE1234F", "amount_range": 100,
@@ -47,7 +60,8 @@ def test_registry_static_rules_are_exercised(rule):
         "apr_not_below_nominal": None, "fee_lock_or_kfs_reissue": None,
         "configured_target": "eSign", "decimal_equal": None,
         "reason_code": "CUSTOMER_REQUEST", "different_employee": None,
-        "idempotent_once": None,
+        "idempotent_once": None, "documents_accepted": None, "consent_recorded": None,
+        "kyc_verified": None, "screening_complete": None, "no_open_query": None,
     }[check]
     assert check_registered_rule(rule["rule_code"], valid, **context), rule["rule_code"]
     if check in {"amount_range", "tenure_range", "age_range", "numeric_range"}:
@@ -117,3 +131,25 @@ def test_registry_required_rule_missing_valid_boundary(template_name):
         sections = {"borrower": {"completion_status": "COMPLETE", "payload": {"full_name": "Test Borrower"}}}
         assert evaluate_application_rules(config, sections=sections)["ready"] is True
         assert evaluate_application_rules(config, sections=sections, queries=[{"status": "OPEN"}])["ready"] is False
+
+
+def test_preops_readiness_registry_drives_step_checklists_and_fails_closed():
+    docs = evaluate_preops_readiness("Document Scrutiny", {"required_documents": ["pan"], "accepted_documents": []})
+    assert docs["items"][0]["rule_code"] == "PREOPS_REQUIRED_DOCUMENTS"
+    assert docs["ready"] is False
+    accepted = evaluate_preops_readiness("Document Scrutiny", {"required_documents": ["pan"], "accepted_documents": ["pan"]})
+    assert accepted["ready"] is True
+    kyc = evaluate_preops_readiness("KYC Verification", {"consent_recorded": False, "kyc_results": {}})
+    assert [item["rule_code"] for item in kyc["items"]] == ["PREOPS_KYC_CONSENT", "PREOPS_KYC_RESULTS"]
+    screening = evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)", {"screening": {}})
+    assert screening["ready"] is False
+    failed_decision = evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)", {
+        "dedupe_checked": True, "negative_list_checked": True,
+        "screening": {"dedupe_checked": True, "negative_list_checked": True,
+                      "bureau": {"policy_decision": "FAIL"}, "cersai_enabled": False},
+    })
+    assert failed_decision["ready"] is True
+    query = evaluate_preops_readiness("Query Clearance", {"open_query_count": 1})
+    assert query["items"][0]["field"] == "query-subject"
+    assert query["ready"] is False
+    assert evaluate_preops_readiness("Unknown step")["ready"] is False

@@ -208,6 +208,56 @@
       "severity": "BLOCKER",
       "step": "Disbursement",
       "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PREOPS_REQUIRED_DOCUMENTS",
+      "label": "All mandatory documents are accepted",
+      "check_function": "documents_accepted",
+      "tab": "Documents",
+      "field": "preops-documents-ready",
+      "severity": "BLOCKER",
+      "step": "Document Scrutiny",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PREOPS_KYC_CONSENT",
+      "label": "Customer KYC consent is recorded",
+      "check_function": "consent_recorded",
+      "tab": "KYC Verification",
+      "field": "preops-kyc-consent",
+      "severity": "BLOCKER",
+      "step": "KYC Verification",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PREOPS_KYC_RESULTS",
+      "label": "PAN, Aadhaar, address and bank checks are verified or overridden",
+      "check_function": "kyc_verified",
+      "tab": "KYC Verification",
+      "field": "preops-kyc-run",
+      "severity": "BLOCKER",
+      "step": "KYC Verification",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PREOPS_SCREENING_DECISION",
+      "label": "Dedupe, negative list and bureau screening are complete",
+      "check_function": "screening_complete",
+      "tab": "Screening",
+      "field": "preops-screening-run",
+      "severity": "BLOCKER",
+      "step": "Screening (dedupe, bureau, CERSAI)",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PREOPS_QUERY_CLEARANCE",
+      "label": "No open or responded queries remain",
+      "check_function": "no_open_query",
+      "tab": "Query",
+      "field": "query-subject",
+      "severity": "BLOCKER",
+      "step": "Query Clearance",
+      "test_id": "test_registry_static_rules_are_exercised"
     }
   ],
   "section_required_fields": {
