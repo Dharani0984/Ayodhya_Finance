@@ -47,6 +47,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [activeCase,setActiveCase]=useState(null);
   const [detail,setDetail]=useState(null);
   const [tab,setTab]=useState('Summary');
+  const [selectedWorkflowStage,setSelectedWorkflowStage]=useState('');
+  const [selectedWorkflowStep,setSelectedWorkflowStep]=useState('');
   const [psrSubTab,setPsrSubTab]=useState('business');
   const [customSubTab,setCustomSubTab]=useState('');
   const [draft,setDraft]=useState({});
@@ -83,7 +85,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     catch(e){setError(e.message);}
   }
   async function loadCase(id) {
-    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);if(result.branch_id){const staff=await request('/los/application/branches/'+result.branch_id+'/sourcing-employees');setEmployees(staff.items||[]);}}
+    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);setSelectedWorkflowStage(result.stage||'Application');setSelectedWorkflowStep(result.step||'Lead Registration');if(result.branch_id){const staff=await request('/los/application/branches/'+result.branch_id+'/sourcing-employees');setEmployees(staff.items||[]);}}
     catch(e){setError(e.message);}
   }
   useEffect(()=>{loadOptions(selectedBranch);},[]);
@@ -126,7 +128,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   async function convert() {
     if(!activeCase)return;
     setBusy(true);setError('');
-    try {const result=await request('/los/application/leads/'+activeCase+'/convert',{},'POST');setNotice('Application '+result.application_number+' created.');await loadCase(activeCase);await loadLeads();}
+    try {const result=await request('/los/application/leads/'+activeCase+'/convert',{},'POST');setNotice('Application '+result.application_number+' created.');setSelectedWorkflowStep('Application Entry');setTab('Borrower');await loadCase(activeCase);await loadLeads();}
     catch(e){setError(e.message);}finally{setBusy(false);}
   }
   async function saveSection(event,code) {
@@ -203,10 +205,13 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     const state=index<currentStageIndex?'completed':index===currentStageIndex?'current':'locked';
     const steps=(stage.steps||[]).slice().sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
     return {id:`stage-${stage.code||stage.label}`,label:stage.label||stage.code,number:stage.sort_order||index+1,status:state,icon:'stage',
+      onToggle:()=>{setSelectedWorkflowStage(stage.code||stage.label);const firstAvailable=steps.find(step=>detail.application_number||detail.legacy_application_id||step.label==='Lead Registration');if(firstAvailable){setSelectedWorkflowStep(firstAvailable.label);setTab(({'Lead Registration':'Summary','Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Login Fee':'Fees','Sales Submission':'Summary'})[firstAvailable.label]||'Summary');}},
       children:steps.map((step,stepIndex)=>{
         const status=state==='completed'?'Completed':state==='locked'?'Pending':detail?.step_state?.[step.label]||(detail?.step===step.label?'In Progress':stepIndex<steps.findIndex(item=>item.label===detail?.step)?'Completed':'Pending');
         const tabName=({'Lead Registration':'Summary','Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Login Fee':'Fees','Sales Submission':'Summary'})[step.label]||'Summary';
-        return {id:`step-${stage.code||stage.label}-${step.code||stepIndex}`,label:step.label,status,locked:state==='locked',active:state==='current'&&detail?.step===step.label,onSelect:()=>{if(state!=='locked')setTab(tabName);}};
+        const leadNotConverted=!detail?.application_number&&!detail?.legacy_application_id;
+        const unavailable=state==='locked'||(leadNotConverted&&step.label!=='Lead Registration');
+        return {id:`step-${stage.code||stage.label}-${step.code||stepIndex}`,label:step.label,status,locked:unavailable,disabled:unavailable,active:selectedWorkflowStage===(stage.code||stage.label)&&selectedWorkflowStep===step.label,onSelect:()=>{if(unavailable)return;setSelectedWorkflowStage(stage.code||stage.label);setSelectedWorkflowStep(step.label);setTab(tabName);}};
       })};
   });
   useEffect(()=>{
@@ -263,7 +268,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     </section>
       <div className="application-detail-layout"><aside className="application-detail-menu">
       {((session?.role_codes||[]).some(code=>['BM','ADMIN','SUPER_ADMIN'].includes(code))&&!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot)&&<details className="application-sourcing-change"><summary>Change sourcing officer</summary><form className="form-grid" onSubmit={saveSourcingChange}><label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={e=>setSourcingChange({...sourcingChange,employee_id:e.target.value})}><option value="">Choose officer</option>{employees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label><label>Reason<input required minLength="3" value={sourcingChange.reason} onChange={e=>setSourcingChange({...sourcingChange,reason:e.target.value})}/></label><button className="accent" disabled={busy}>Save assignment</button></form></details>}
-      <AccordionSidebar items={stageMenuItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${currentStage?.code||currentStage?.label}`} activeId={`step-${currentStage?.code||currentStage?.label}-${currentStage?.steps?.find(step=>step.label===detail.step)?.code||''}`} className="case-workflow-accordion"/>
+      <AccordionSidebar items={stageMenuItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${currentStage?.code||currentStage?.label}`} activeId={`step-${selectedWorkflowStage||currentStage?.code||currentStage?.label}-${workflowStages.find(stage=>(stage.code||stage.label)===(selectedWorkflowStage||currentStage?.code||currentStage?.label))?.steps?.find(step=>step.label===selectedWorkflowStep)?.code||''}`} className="case-workflow-accordion"/>
       </aside><main className="application-detail-content">
       {!detail.application_number&&!detail.legacy_application_id&&tab==='Summary'&&<section className="panel application-lead-preview"><h2>Lead details</h2><dl><div><dt>Customer</dt><dd>{detail.customer_name||'—'}</dd></div><div><dt>Mobile</dt><dd>{maskMobile(detail.mobile)}</dd></div><div><dt>PAN</dt><dd>{detail.pan||'Not provided'}</dd></div><div><dt>Email</dt><dd>{detail.email||'—'}</dd></div><div><dt>Purpose</dt><dd>{detail.loan_purpose||'—'}</dd></div><div><dt>Source</dt><dd>{detail.source||'—'}</dd></div></dl></section>}
       {!detail.application_number&&!detail.legacy_application_id&&<section className="panel application-conversion-prompt"><div><h2>This record is still a lead</h2><p>Its number starts with LD and its status is Lead. Convert it to create an application number and unlock application entry.</p></div><button className="accent" onClick={convert} disabled={busy}>{busy?'Converting…':'Convert to Application'}</button></section>}
