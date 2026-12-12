@@ -13,6 +13,9 @@ test('application case opens with compact ribbon, summary and configured workflo
   ];
   const session={employee_id:9,employee_code:'ADMIN09',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true};
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
+  let documentReview='PENDING';
+  const document={id:44,file_name:'PAN.pdf',stage:'Application',sub_stage:'Documents Upload',category:'pan',
+    size_bytes:2048,mime_type:'application/pdf',review_status:documentReview,uploaded_at:'2026-12-11T10:00:00Z'};
   const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',
     sourcing_employee_name_snapshot:'Sample BM',sourcing_employee_role_snapshot:'BM',product_code:'PERSONAL_LOAN',
     product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,
@@ -24,7 +27,11 @@ test('application case opens with compact ribbon, summary and configured workflo
     if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_LOAN:{stages,tabs:['Summary','Borrower','Documents','Timeline']}}},revision:1};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[{...document,review_status:documentReview}];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/documents/44'&&route.request().method()==='PATCH'){
+      documentReview=route.request().postDataJSON().review_status;body={review_status:documentReview};
+    }
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
@@ -52,6 +59,15 @@ test('application case opens with compact ribbon, summary and configured workflo
   await appNav.getByRole('button',{name:'Financial'}).click();
   await expect(page.getByRole('heading',{name:'Employment & Income'})).toBeVisible();
   await expect(page.getByLabel('Employer name')).toBeVisible();
+  await page.getByRole('button',{name:'Documents Upload'}).click();
+  await expect(page.getByRole('heading',{name:'Application documents'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Borrower'})).toHaveCount(0);
+  await expect(page.locator('.pack-management')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Verify'})).toBeVisible();
+  await page.getByRole('button',{name:'Verify'}).click();
+  await expect(page.getByText('VERIFIED')).toBeVisible();
+  await page.getByRole('button',{name:'Sanction',exact:true}).click();
+  await expect(page.locator('.pack-management')).toBeVisible();
   await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
   await expect(page.getByText('No activity recorded for this sub-stage yet.')).toBeVisible();
   expect(pageErrors).toEqual([]);
