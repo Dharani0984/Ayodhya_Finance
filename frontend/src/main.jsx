@@ -455,9 +455,10 @@ function App() {
           request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
           request(path + '/queries').catch(()=>[]),
           request('/los/application/case-header?branch_id='+branch+'&application_number='+encodeURIComponent(number)).catch(()=>null),
-          canManageSourcing ? request('/org/employees?branch_id='+branch).catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
+          canManageSourcing ? request('/los/application/branches/'+branch+'/sourcing-employees').catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
         ]);
-        const employeeItems=staff.items||[];
+        const employeeItems=(staff.items||[]).map(item=>({...item,name:item.name||item.full_name,
+          emp_code:item.emp_code||item.employee_code,role:item.role||item.role_code}));
         const creatorId=stageHeader?.created_by??record.user_id;
         const createdByEmployee=employeeItems.find(item=>Number(item.id)===Number(creatorId));
         const sourcedById=stageHeader?.sourcing_employee_id??record.sourced_by_user_id;
@@ -475,8 +476,8 @@ function App() {
           sourcing_employee_role_snapshot:stageHeader?.sourcing_employee_role_snapshot||sourcedByEmployee?.role||record.sourcing_employee_role_snapshot||null};
         setDetail(enrichedRecord);
         if(canManageSourcing){
-          const activeStaff=employeeItems.filter(item=>Number(item.branch_id)===Number(record.branch_id)
-            &&String(item.status||'').toLowerCase()==='active'&&['SM','BM'].includes(String(item.role||'').toUpperCase()));
+          const activeStaff=employeeItems.filter(item=>Number(item.branch_id)===Number(branch)
+            &&['SM','BM'].includes(String(item.role||'').toUpperCase()));
           setSourcingEmployees(activeStaff);
           setSourcingLoadError(staff.error||'');
         } else {setSourcingEmployees([]);setSourcingLoadError('');}

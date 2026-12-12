@@ -184,6 +184,9 @@ def create_application_stage_router(actor_dependency):
     def ensure_canonical_case(connection, row, application_number, user_id, customer_id, stamp):
         """Create the standard LOS records without cross-module SQL or joins."""
         if row.get("legacy_application_id"):
+            connection.execute(stages.update().where(stages.c.id == row["id"]).values(
+                application_number=application_number, updated_at=stamp
+            ))
             return row["legacy_application_id"]
         canonical_cases = table("los", "application_details")
         canonical_requirements = table("los", "loan_requirement")
@@ -194,7 +197,7 @@ def create_application_stage_router(actor_dependency):
         )).scalar_one_or_none()
         if existing:
             connection.execute(stages.update().where(stages.c.id == row["id"]).values(
-                legacy_application_id=existing, updated_at=stamp
+                legacy_application_id=existing, application_number=application_number, updated_at=stamp
             ))
             return existing
 
@@ -239,7 +242,7 @@ def create_application_stage_router(actor_dependency):
             elapsed_seconds=0, created_at=stamp,
         ))
         connection.execute(stages.update().where(stages.c.id == row["id"]).values(
-            legacy_application_id=application_id, updated_at=stamp
+            legacy_application_id=application_id, application_number=application_number, updated_at=stamp
         ))
         return application_id
 
@@ -266,12 +269,17 @@ def create_application_stage_router(actor_dependency):
     @router.get("/case-header")
     def case_header(branch_id: int, application_number: str, user: int = Depends(actor_dependency)):
         ensure_branch(user, branch_id)
+        canonical_cases = table("los", "application_details")
         with database("los").connect() as connection:
+            canonical_id = connection.execute(select(canonical_cases.c.id).where(
+                canonical_cases.c.application_number == application_number
+            )).scalar_one_or_none()
+            case_link = stages.c.application_number == application_number
+            if canonical_id is not None:
+                case_link = or_(case_link, stages.c.legacy_application_id == canonical_id)
             row = connection.execute(select(stages).where(
-                stages.c.branch_id == branch_id,
-                stages.c.application_number == application_number,
-                stages.c.deleted_at.is_(None)
-            )).mappings().one_or_none()
+                stages.c.branch_id == branch_id, case_link, stages.c.deleted_at.is_(None)
+            ).order_by(stages.c.updated_at.desc(), stages.c.id.desc()).limit(1)).mappings().first()
         if row is None:
             raise HTTPException(404, "Application-stage case link not found")
         creator = employee_brief(user, branch_id, row["created_by"]) if row.get("created_by") else None

@@ -138,4 +138,16 @@
 .credit-deviation-drafts{margin:12px 0;padding:10px;border:1px solid #e4eaf1;border-radius:9px;background:#f8faff}.credit-deviation-drafts .section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}.credit-deviation-drafts .section-title h4{margin:0}.credit-deviation-drafts .form-grid{padding:8px 0;border-top:1px solid #e4eaf1}
 @media(prefers-color-scheme:dark){.credit-tat,.credit-kpis span,.credit-template-option{background:#1c2635;border-color:#344154;color:#d6dfed}.credit-kpis b{color:#e3e9f3}.credit-deviation,.credit-condition-row{border-color:#303b4b}}
 @media(max-width:680px){.credit-workspace-heading{align-items:flex-start;flex-direction:column}.credit-tat{width:100%}.credit-deviation{align-items:flex-start;flex-direction:column}}
+
+/* Keep the case workflow aligned with the content and remove spare rail space. */
+.application-detail-layout{align-items:start!important}
+.application-detail-menu{top:64px}
+.case-stage-navigation{align-self:start}
+.case-stage-navigation.is-tracker{min-height:0;max-height:max-content;padding-top:28px;padding-bottom:5px}
+.case-stage-tracker{gap:6px;padding:0}
+.case-stage-tracker-line{top:10px;bottom:10px}
+.case-stage-navigation .accordion-sidebar-scroll{padding-top:29px!important;padding-bottom:4px!important}
+.case-stage-navigation .accordion-item{margin-bottom:1px!important}
+.case-stage-navigation .accordion-child{min-height:26px!important;margin-top:0!important;margin-bottom:0!important;padding-top:3px!important;padding-bottom:3px!important}
+@media(max-width:1024px){.application-detail-menu{top:auto}.case-stage-navigation.is-tracker{max-height:none;padding-top:0;padding-bottom:0}.case-stage-tracker{gap:4px;padding:11px 4px}.case-stage-tracker-line{top:50%;bottom:auto}}
 .pack-management{display:grid;gap:10px;padding:12px;margin:0 0 12px;border:1px solid #e3e8ef;border-radius:8px;background:var(--surface,#fff)}.pack-management .section-title{margin:0}.pack-management h3{margin:2px 0;font-size:16px}.pack-list{display:grid;gap:6px}.pack-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:8px 10px;border:1px solid #e3e8ef;border-radius:6px}.pack-row div{display:grid;gap:3px}.pack-row small,.pack-status-grid small{color:#667085;font-size:12px}.pack-status-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pack-status-grid>div{display:grid;gap:4px;padding:8px 10px;border-radius:6px;background:#f7f9fc}.pack-management .empty{margin:0}
