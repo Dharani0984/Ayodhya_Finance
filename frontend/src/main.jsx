@@ -444,12 +444,22 @@ function App() {
           canManageSourcing ? request('/org/employees?branch_id='+record.branch_id).catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
         ]);
         const employeeItems=staff.items||[];
-        const createdByEmployee=employeeItems.find(item=>Number(item.id)===Number(stageHeader?.created_by));
+        const creatorId=stageHeader?.created_by??record.user_id;
+        const createdByEmployee=employeeItems.find(item=>Number(item.id)===Number(creatorId));
+        const sourcedById=stageHeader?.sourcing_employee_id??record.sourced_by_user_id;
+        const sourcedByEmployee=employeeItems.find(item=>Number(item.id)===Number(sourcedById));
         const enrichedRecord={...record,...(stageHeader||{}),
-          created_by_name:stageHeader?.created_by_name||createdByEmployee?.name||record.created_by_name,
-          source:stageHeader?.source_name_code||stageHeader?.source||record.source};
+          application_stage_case_id:stageHeader?.application_stage_case_id||null,
+          created_by:creatorId,
+          created_by_name:stageHeader?.created_by_name||createdByEmployee?.name||record.created_by_name||(creatorId?'Employee '+creatorId:null),
+          created_at:stageHeader?.created_at||record.created_at,
+          source:stageHeader?.source_name_code||stageHeader?.source||record.source||record.product_fields?.source||'Not recorded',
+          sourcing_employee_id:sourcedById||null,
+          sourcing_employee_name_snapshot:stageHeader?.sourcing_employee_name_snapshot||sourcedByEmployee?.name||record.sourcing_employee_name_snapshot||null,
+          sourcing_employee_code_snapshot:stageHeader?.sourcing_employee_code_snapshot||sourcedByEmployee?.emp_code||record.sourcing_employee_code_snapshot||null,
+          sourcing_employee_role_snapshot:stageHeader?.sourcing_employee_role_snapshot||sourcedByEmployee?.role||record.sourcing_employee_role_snapshot||null};
         setDetail(enrichedRecord);
-        if(canManageSourcing&&stageHeader?.application_stage_case_id&&!stageHeader?.sourcing_employee_id){
+        if(canManageSourcing){
           const activeStaff=employeeItems.filter(item=>Number(item.branch_id)===Number(record.branch_id)
             &&String(item.status||'').toLowerCase()==='active'&&['SM','BM'].includes(String(item.role||'').toUpperCase()));
           setSourcingEmployees(activeStaff);
@@ -533,8 +543,7 @@ function App() {
   async function saveSourcingChange(event) {
     event.preventDefault();setBusy(true);setError('');setSourcingNotice('');
     try {
-      if(!detail.application_stage_case_id) throw new Error('This application is not linked to an Application-stage case, so sourcing assignment is unavailable.');
-      await request('/los/application/cases/'+detail.application_stage_case_id+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
+      await request(base+'/cases/'+encodeURIComponent(number)+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
       setSourcingChange({employee_id:'',reason:''});setSourcingNotice('Sourcing officer assigned.');await load();
     } catch(failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -944,8 +953,9 @@ function App() {
           <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
           <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
           <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source_name_code||detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
-            {detail.application_stage_case_id&&!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot&&canManageSourcing&&<section className="application-sourcing-change">
-              <strong>Assign sourcing officer · SM / BM</strong>
+            {canManageSourcing&&<section className="application-sourcing-change">
+              <strong>{detail.sourcing_employee_name_snapshot?'Change sourcing officer · SM / BM':'Assign sourcing officer · SM / BM'}</strong>
+              {detail.sourcing_employee_name_snapshot&&<small>Current officer: {detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot||'SM/BM'}</small>}
               <form className="form-grid" onSubmit={saveSourcingChange}>
                 <label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={event=>setSourcingChange({...sourcingChange,employee_id:event.target.value})}><option value="">Choose officer</option>{sourcingEmployees.map(item=><option key={item.id} value={item.id}>{item.name} · {item.emp_code} · {item.role}</option>)}</select></label>
                 {sourcingLoadError?<small className="sourcing-load-error" role="alert">{sourcingLoadError}</small>:!sourcingEmployees.length&&<div className="sourcing-empty-state"><small>No active SM / BM is assigned to this branch. Add one in Employee Access first.</small><button type="button" className="secondary" onClick={()=>selectAdminPage('access')}>Open Employee Access</button></div>}
@@ -1063,6 +1073,7 @@ function App() {
                 const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
                 return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} /> : type==='select' ? <select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input name={key} type={type} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>;
               })}
+              {detailTab==='Borrower'&&(()=>{const employmentFields=(detail.configuration?.fields||[]).filter(field=>/(employer|employment|salary|occupation)/i.test(String(field.key||'')+' '+String(field.label||'')));if(!employmentFields.length)return null;return <><h3 className="field-wide employment-fields-title">Employment details</h3>{employmentFields.map(field=>{const value=sectionDraft[field.key]??detail.product_fields?.[field.key]??'';const type=['number','date','email','tel'].includes(field.type)?field.type:'text';return <label key={field.key}>{field.label||field.key}{field.type==='select'?<select name={field.key} required={Boolean(field.required)} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}><option value="">Choose</option>{(field.options||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:field.type==='textarea'?<textarea name={field.key} required={Boolean(field.required)} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>:<input name={field.key} type={type} required={Boolean(field.required)} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>}</label>;})}</>;})()}
               <button className="accent" disabled={busy}>Save {detailTabSection}</button>
             </form>
           </section>;
