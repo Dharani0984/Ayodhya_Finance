@@ -29,8 +29,9 @@ def validate_product_fields(configuration, submitted, require_required=False, ta
                 raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} is below the allowed minimum")
             if definition.get("max") is not None and number > Decimal(str(definition["max"])):
                 raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} exceeds the allowed maximum")
-        elif kind == "select" and value not in definition.get("options", []):
-            raise HTTPException(422, f"{tab_label} tab · Choose a valid option for {definition.get('label', key)}")
+        elif kind == "select":
+            if value not in definition.get("options", []):
+                raise HTTPException(422, f"{tab_label} tab · Choose a valid option for {definition.get('label', key)}")
         elif kind not in {"text", "textarea", "date", "tel", "email"}:
             raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} has an unsupported field type")
         if kind in {"text", "textarea", "date", "tel", "email"} and definition.get("max_length") is not None:

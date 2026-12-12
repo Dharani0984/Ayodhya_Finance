@@ -34,6 +34,8 @@ class EmploymentFieldValidationTests(unittest.TestCase):
 
     def test_invalid_employment_type_and_salary_are_rejected(self):
         base = {"employer_name": "Example", "employee_id": "EMP001", "gross_monthly_salary": "25000"}
+        validate_product_fields(self.configuration, base | {"employment_type": "Salaried"},
+                                tab_label="Financial")
         with self.assertRaises(HTTPException):
             validate_product_fields(self.configuration, base | {"employment_type": "Contract"},
                                     tab_label="Financial")
