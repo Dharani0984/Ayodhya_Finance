@@ -881,7 +881,6 @@ function App() {
         </section>
         <div className="application-detail-layout">
           <aside className="application-detail-menu">
-            {((session?.role_codes||[]).some(code=>['BM','ADMIN','SUPER_ADMIN'].includes(code))&&!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot)&&<details className="application-sourcing-change"><summary>Change sourcing officer</summary><form className="form-grid" onSubmit={saveSourcingChange}><label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={e=>setSourcingChange({...sourcingChange,employee_id:e.target.value})}><option value="">Choose officer</option>{employees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label><label>Reason<input required minLength="3" value={sourcingChange.reason} onChange={e=>setSourcingChange({...sourcingChange,reason:e.target.value})}/></label><button className="accent" disabled={busy}>Save assignment</button></form></details>}
             <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${detail.stage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
           </aside>
           <div className="application-detail-content">
