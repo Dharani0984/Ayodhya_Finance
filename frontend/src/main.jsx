@@ -424,6 +424,7 @@ function App() {
   const [sourcingEmployees,setSourcingEmployees]=useState([]);
   const [sourcingChange,setSourcingChange]=useState({employee_id:'',reason:''});
   const [sourcingNotice,setSourcingNotice]=useState('');
+  const [sourcingLoadError,setSourcingLoadError]=useState('');
   const number = new URLSearchParams(location.search).get('case');
   const base = '/branches/' + branch;
   const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
@@ -439,9 +440,11 @@ function App() {
         ]);
         setDetail(record);
         if(canManageSourcing&&!record.sourcing_employee_id){
-          const staff=await request('/los/application/branches/'+record.branch_id+'/sourcing-employees').catch(()=>({items:[]}));
-          setSourcingEmployees(staff.items||[]);
-        } else setSourcingEmployees([]);
+          try {
+            const staff=await request('/los/application/branches/'+record.branch_id+'/sourcing-employees');
+            setSourcingEmployees(staff.items||[]);setSourcingLoadError('');
+          } catch(failure) {setSourcingEmployees([]);setSourcingLoadError(failure.message);}
+        } else {setSourcingEmployees([]);setSourcingLoadError('');}
         setHistory(movements);
         setSections(Object.fromEntries(savedSections.map(item => [item.section_code, item])));
         setDocuments(files);
@@ -926,20 +929,21 @@ function App() {
           <div className="case-summary-item"><span>Amount</span><strong>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
           <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
           <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
-          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div><span>Source <strong>{detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span></div></details>
-        </section>
-        <div className="application-detail-layout">
-          <aside className="application-detail-menu">
-            {!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot&&canManageSourcing&&<details className="application-sourcing-change" open>
-              <summary>Assign sourcing officer · SM / BM</summary>
+          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
+            {!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot&&canManageSourcing&&<section className="application-sourcing-change">
+              <strong>Assign sourcing officer · SM / BM</strong>
               <form className="form-grid" onSubmit={saveSourcingChange}>
                 <label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={event=>setSourcingChange({...sourcingChange,employee_id:event.target.value})}><option value="">Choose officer</option>{sourcingEmployees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label>
-                {!sourcingEmployees.length&&<small>No active SM / BM is assigned to this branch. Add one in Settings → Employee access first.</small>}
+                {sourcingLoadError?<small className="sourcing-load-error" role="alert">{sourcingLoadError}</small>:!sourcingEmployees.length&&<div className="sourcing-empty-state"><small>No active SM / BM is assigned to this branch. Add one in Employee Access first.</small><button type="button" className="secondary" onClick={()=>selectAdminPage('access')}>Open Employee Access</button></div>}
                 <label>Reason<input required minLength="3" maxLength="500" value={sourcingChange.reason} onChange={event=>setSourcingChange({...sourcingChange,reason:event.target.value})}/></label>
                 <button className="accent" disabled={busy||!sourcingEmployees.length}>Save assignment</button>
                 {sourcingNotice&&<small role="status">{sourcingNotice}</small>}
               </form>
-            </details>}
+            </section>}
+          </div></details>
+        </section>
+        <div className="application-detail-layout">
+          <aside className="application-detail-menu">
             <AccordionSidebar items={caseWorkflowItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${effectiveCaseStage}`} activeId={`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} className="case-workflow-accordion"/>
           </aside>
           <div className="application-detail-content">
