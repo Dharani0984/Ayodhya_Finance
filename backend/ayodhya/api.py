@@ -874,7 +874,7 @@ def require_section_role(user, branch, section_code):
     allowed = SECTION_ROLES.get(section_code)
     if allowed is None:
         raise HTTPException(404, "Unknown application section")
-    return branch_access(user, branch, allowed)
+    return branch_access(user, branch, allowed | {"SUPER_ADMIN"})
 
 
 def deviation_decision(application_id):
