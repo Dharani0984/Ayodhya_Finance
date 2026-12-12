@@ -7,6 +7,7 @@ import math
 from sqlalchemy import and_, or_, select
 
 from app.shared.db import database, table
+from app.shared.rule_registry import check_registered_rule
 
 CENT = Decimal("0.01")
 
@@ -83,8 +84,8 @@ def evaluate_eligibility(application, test_mode=False):
         age = _age_on(dob, today)
         min_age = values.get("age_min_at_application_years")
         max_age = values.get("age_max_at_application_years")
-        if min_age is not None: check("AGE_MIN", age, min_age, age >= int(min_age), ">=")
-        if max_age is not None: check("AGE_MAX_AT_APPLICATION", age, max_age, age <= int(max_age), "<=")
+        if min_age is not None: check("AGE_MIN", age, min_age, check_registered_rule("APP_AGE_LIMIT", age, minimum=min_age), ">=")
+        if max_age is not None: check("AGE_MAX_AT_APPLICATION", age, max_age, check_registered_rule("APP_AGE_LIMIT", age, maximum=max_age), "<=")
         maturity = application.get("maturity_date")
         if maturity is None and application.get("tenure_months") is not None:
             month_index = today.year * 12 + today.month - 1 + int(application["tenure_months"])
@@ -97,16 +98,16 @@ def evaluate_eligibility(application, test_mode=False):
             maturity_age = _age_on(dob, maturity)
             max_maturity = values.get("age_max_at_maturity_years")
             if max_maturity is not None:
-                check("AGE_MAX_AT_MATURITY", maturity_age, max_maturity, maturity_age <= int(max_maturity), "<=")
+                check("AGE_MAX_AT_MATURITY", maturity_age, max_maturity, check_registered_rule("APP_AGE_LIMIT", maturity_age, maximum=max_maturity), "<=")
     elif any(values.get(key) is not None for key in ("age_min_at_application_years", "age_max_at_application_years", "age_max_at_maturity_years")):
         check("DATE_OF_BIRTH_REQUIRED", None, "date_of_birth", False, "required")
     amount = Decimal(str(application.get("requested_amount", 0)))
-    if product.get("amount_min") is not None: check("AMOUNT_MIN", str(amount), str(product["amount_min"]), amount >= Decimal(str(product["amount_min"])), ">=")
-    if product.get("amount_max") is not None: check("AMOUNT_MAX", str(amount), str(product["amount_max"]), amount <= Decimal(str(product["amount_max"])), "<=")
+    if product.get("amount_min") is not None: check("AMOUNT_MIN", str(amount), str(product["amount_min"]), check_registered_rule("APP_AMOUNT_LIMIT", amount, minimum=product["amount_min"]), ">=")
+    if product.get("amount_max") is not None: check("AMOUNT_MAX", str(amount), str(product["amount_max"]), check_registered_rule("APP_AMOUNT_LIMIT", amount, maximum=product["amount_max"]), "<=")
     tenure = application.get("tenure_months")
     if tenure is not None:
-        if product.get("tenure_min") is not None: check("TENURE_MIN", tenure, product["tenure_min"], int(tenure) >= product["tenure_min"], ">=")
-        if product.get("tenure_max") is not None: check("TENURE_MAX", tenure, product["tenure_max"], int(tenure) <= product["tenure_max"], "<=")
+        if product.get("tenure_min") is not None: check("TENURE_MIN", tenure, product["tenure_min"], check_registered_rule("APP_TENURE_LIMIT", tenure, minimum=product["tenure_min"]), ">=")
+        if product.get("tenure_max") is not None: check("TENURE_MAX", tenure, product["tenure_max"], check_registered_rule("APP_TENURE_LIMIT", tenure, maximum=product["tenure_max"]), "<=")
     for key, actual, code in (("foir_max_pct", application.get("foir_pct"), "FOIR_MAX"),
                               ("bureau_min_score", application.get("bureau_score"), "BUREAU_MIN_SCORE"),
                               ("ltv_max_pct", application.get("ltv_pct"), "LTV_MAX")):
@@ -115,18 +116,27 @@ def evaluate_eligibility(application, test_mode=False):
         threshold = values.get(key)
         if threshold is not None:
             if actual is None:
-                check(code, None, threshold, False, "<=" if key != "bureau_min_score" else ">=")
+                if key == "foir_max_pct": passed = check_registered_rule("CREDIT_FOIR_LIMIT", None, maximum=threshold)
+                elif key == "bureau_min_score": passed = check_registered_rule("CREDIT_BUREAU_SCORE", None, minimum=threshold)
+                else: passed = False
+                check(code, None, threshold, passed, "<=" if key != "bureau_min_score" else ">=")
             else:
                 numeric = Decimal(str(actual)); bound = Decimal(str(threshold))
-                check(code, str(numeric), str(bound), numeric <= bound if key != "bureau_min_score" else numeric >= bound,
+                if key == "foir_max_pct": passed = check_registered_rule("CREDIT_FOIR_LIMIT", numeric, maximum=bound)
+                elif key == "bureau_min_score": passed = check_registered_rule("CREDIT_BUREAU_SCORE", numeric, minimum=bound)
+                else: passed = numeric <= bound
+                check(code, str(numeric), str(bound), passed,
                       "<=" if key != "bureau_min_score" else ">=")
     employer_rule = values.get("employer_min_months")
     if employer_rule is not None:
         months = application.get("months_with_current_employer")
-        salaried = application.get("employment_type") == "SALARIED"
-        check("EMPLOYMENT_TYPE", application.get("employment_type"), "SALARIED", salaried, "==")
+        employment_type = str(application.get("employment_type") or "").strip().upper().replace(" ", "_")
+        configured_field = next((field for field in config.get("fields", []) if field.get("key") == "employment_type"), {})
+        allowed_employment_types = [str(value).strip().upper().replace(" ", "_") for value in (configured_field.get("options") or config.get("employment_types") or ["SALARIED"])]
+        check("EMPLOYMENT_TYPE", application.get("employment_type"), allowed_employment_types,
+              check_registered_rule("APP_EMPLOYMENT_TYPE", employment_type, allowed_values=allowed_employment_types), "in")
         check("EMPLOYER_TENURE_MIN", months, employer_rule,
-              months is not None and int(months) >= int(employer_rule), ">=")
+              months is not None and check_registered_rule("APP_MIN_JOB_TENURE", months, minimum=employer_rule), ">=")
     return {"eligible": all(row["passed"] for row in rules), "rules": rules,
             "policy_versions": {"product": product["version"], **{key: row["version"] for key, row in policies.items()}},
             "is_draft": product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())}

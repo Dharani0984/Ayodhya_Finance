@@ -622,16 +622,65 @@ tests plus the production frontend build from Windows PowerShell:
 .\scripts\test.ps1
 ```
 
+For a fresh local MySQL 8 setup, migrations, deterministic seed and SUPER01
+login check, run:
+
+```powershell
+.\scripts\setup.ps1
+```
+
+The script starts MySQL 8 and Redis with Docker Compose. Set
+`DEMO_EMPLOYEE_PASSWORD` and `MYSQL_ROOT_PASSWORD` first if you need values
+other than the local development defaults. `scripts/migrate.ps1` upgrades all
+nine Alembic roots in dependency order. It can target an existing database
+prefix with `-DatabasePrefix`; use a copy of the existing databases when
+checking a preserved-row upgrade.
+
 Run the Playwright UI suite separately:
 
 ```powershell
 .\scripts\e2e.ps1
 ```
 
-Playwright starts Vite through `frontend/playwright.config.js`. The current UI
-specifications use deterministic API route fixtures; they do not exercise a
-live backend or complete a Lead-to-Payout journey. Install the Playwright
-Chromium browser or set `PLAYWRIGHT_CHROMIUM_PATH` before running them.
+Playwright starts an isolated, uniquely named MySQL test schema, applies all
+migrations, seeds deterministic data, and starts the API and Vite servers via
+`frontend/playwright.config.js`. Some UI specs use deterministic API fixtures;
+the suite does not yet implement the complete Lead-to-Payout journey or one
+negative UI flow for every stage. Install Chromium with
+`npx playwright install chromium` or set `PLAYWRIGHT_CHROMIUM_PATH` before
+running it.
+
+### Completion rule registry and field map
+
+`backend/app/shared/rules/rule_registry.json` is the machine-readable
+source for rule labels, check functions, stage, severity, and UI tab/field
+bindings. The API readiness endpoint and Sales Submission gate use its
+evaluator; section completion validators use its required-field semantics.
+The frontend does not calculate a second checklist. A missing, empty, or failed
+readiness response shows an unavailable error and keeps submission disabled.
+The frontend production build runs `scripts/check-rule-registry.mjs` and fails
+when a rule has no field mapping or referenced test.
+
+| Rule / requirement | Screen | Field or action |
+|---|---|---|
+| Borrower identity and contact | Application → Borrower | Full name, mobile, email, DOB, PAN, Aadhaar last four |
+| Employment and income completion | Application → Financial | Employer name/type, designation, employed since, employee ID, employment type, gross/net salary, bank and salary-account availability |
+| Loan details completion | Application → Financial | Purpose, requested amount, tenure |
+| Required documents | Application → Documents Upload | Document category and uploaded evidence; verification status is shown per row |
+| Open application query | Application → Query | Query subject / respond and close |
+| Amount and tenure limits | Lead Registration | Requested amount and tenure fields; approved product policy thresholds |
+| Mobile and PAN format | Lead Registration / Borrower | Mobile number and PAN |
+| FOIR, bureau score, and age limits | Credit Appraisal / Bureau / Lead Registration | Declared financials, score, DOB; policy thresholds from approved policy master |
+| Rate corridor, APR, and fee lock | Sanction / Fees | Annual interest rate and locked fee breakup; approval/reissue is required for a changed accepted breakup |
+| QC rework destination | QC Checklist | Failed Post-Ops step |
+| Payout amount and retry idempotency | Disbursal / Payout | Locked net payout amount and payout reference |
+| Maker-checker separation | Approval workspace | Approval action and maker/checker identities |
+| Exit reason code | Workflow action / reason control | Configured active reason code; available lifecycle coverage remains incomplete |
+
+The current execution report, per-stage manual and automated cases,
+traceability matrix, open coverage gaps and UAT sign-off checklist are in
+`reports/uat/personal-employee-loan/`. A `NOT RUN` or `UNVERIFIED` result is
+not a pass; stage sheets distinguish unit/API evidence from human UAT execution.
 
 The current execution report, per-stage manual and automated cases,
 traceability matrix, open coverage gaps and UAT sign-off checklist are in

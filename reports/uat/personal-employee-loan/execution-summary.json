@@ -1,37 +1,79 @@
 {
   "runDate": "2026-12-12",
+  "branch": "development",
   "backend": {
     "result": "PASS",
-    "passed": 70,
+    "passed": 93,
     "failed": 0,
     "subtests": 6,
     "warnings": 6
   },
   "frontend": {
     "result": "PASS",
-    "passed": 23,
-    "files": 6
+    "passed": 28,
+    "files": 7
   },
   "build": {
-    "result": "PASS"
+    "result": "PASS",
+    "registryCheck": "PASS"
   },
   "playwright": {
     "result": "UNVERIFIED",
     "discovered": 11,
     "executed": 0,
-    "reason": "Chromium executable unavailable"
+    "reason": "Docker command unavailable; MySQL-backed webServer could not start"
   },
   "migrations": {
-    "result": "PASS",
-    "headsResolved": 9,
-    "isolatedUpgradeRoots": 10
+    "result": "UNVERIFIED",
+    "previousSQLiteHeadsResolved": 9,
+    "previousSQLiteUpgradeRoots": 10,
+    "mysqlFresh": "UNVERIFIED",
+    "mysqlExistingRows": "UNVERIFIED"
   },
   "seedLogin": {
     "result": "UNVERIFIED",
-    "reason": "No database URLs configured"
+    "reason": "Docker/MySQL unavailable; scripts/setup.ps1 now performs seed and SUPER01 login check"
   },
-  "testCases": 87,
+  "testCases": 108,
   "manualNotRun": 50,
-  "traceRows": 114,
-  "gaps": 79
+  "traceRows": 136,
+  "gapsBefore": 79,
+  "gaps": 79,
+  "passedRegistryRules": 21,
+  "failed": 0,
+  "unverifiedE2E": 11,
+  "comparison": {
+    "gaps": {
+      "before": 79,
+      "after": 79
+    },
+    "automatedPassed": {
+      "before": 93,
+      "after": 121
+    },
+    "automatedFailed": {
+      "before": 0,
+      "after": 0
+    },
+    "e2e": {
+      "before": "11 discovered / 0 executed / unverified",
+      "after": "11 discovered / 0 executed / unverified"
+    },
+    "manualNotRun": {
+      "before": 50,
+      "after": 50
+    }
+  },
+  "evidence": {
+    "backendCommand": "PYTHONPATH=backend python -m pytest -q",
+    "backendOutput": "93 passed, 6 warnings, 6 subtests passed in 21.87s (final run after branch alignment)",
+    "frontendCommand": "npm test",
+    "frontendOutput": "7 test files passed, 28 tests passed",
+    "buildCommand": "npm run build",
+    "buildOutput": "Vite production build passed; registry prebuild check passed",
+    "playwrightCommand": "npm run test:e2e",
+    "playwrightOutput": "11 specs discovered, 0 test bodies; webServer failed because docker command was not found",
+    "mysql": "UNVERIFIED: Docker/MySQL unavailable",
+    "powershell": "UNVERIFIED: PowerShell unavailable in this runner"
+  }
 }

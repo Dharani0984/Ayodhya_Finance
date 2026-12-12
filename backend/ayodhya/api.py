@@ -22,6 +22,8 @@ from sqlalchemy.exc import IntegrityError
 from app.shared.db import database, table
 from app.shared.security import password_hash, session_secret as secret
 from ayodhya.product_field_validation import validate_product_fields
+from app.modules.los.services.rule_registry import (evaluate_application_rules,
+    missing_required_fields, section_validation_rule)
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
@@ -798,13 +800,42 @@ def case_detail(branch: int, number: str, user: Actor):
             fee_breakup = None
     return record | {
         "branch_name": branch_record.get("name") if branch_record else None,
-        "product_name": product_record.get("product_name"),
+        "product_name": product_record.get("product_name") or record.get("product_name") or record.get("product_code"),
+        "requested_amount": record.get("requested_amount") if record.get("requested_amount") is not None else product_fields.get("requested_amount"),
+        "tenure_months": record.get("tenure_months") if record.get("tenure_months") is not None else product_fields.get("tenure_months"),
         "product_configuration": product_record.get("configuration") or {},
         "configuration": product_record.get("configuration") or {},
         "document_checklist": product_record.get("document_checklist") or [],
         "fee_breakup": fee_breakup,
         "fee_breakup_locked": bool(locked_breakup),
     }
+
+
+def evaluate_case_readiness(record):
+    """Use the canonical registry for both the panel and Sales Submission."""
+    sections_table = table("los", "application_sections")
+    documents_table = table("los", "application_documents")
+    queries_table = table("los", "application_queries")
+    with database("los").connect() as connection:
+        saved_sections = connection.execute(select(sections_table).where(
+            sections_table.c.application_id == record["id"]
+        )).mappings().all()
+        saved_documents = connection.execute(select(documents_table).where(
+            documents_table.c.application_id == record["id"]
+        )).mappings().all()
+        open_queries = connection.execute(select(queries_table.c.status).where(
+            queries_table.c.application_id == record["id"], queries_table.c.status == "OPEN"
+        )).mappings().all()
+    section_map = {item["section_code"]: dict(item) for item in saved_sections}
+    configuration = record.get("product_configuration") or record.get("configuration") or {}
+    return evaluate_application_rules(configuration, record.get("product_fields") or {},
+        section_map, [dict(item) for item in saved_documents], [dict(item) for item in open_queries])
+
+
+@app.get("/api/branches/{branch}/cases/{number}/readiness")
+def case_readiness(branch: int, number: str, user: Actor):
+    record = case_detail(branch, number, user)
+    return evaluate_case_readiness(record)
 
 
 @app.put("/api/branches/{branch}/cases/{number}/sourcing")
@@ -1090,9 +1121,9 @@ def save_application_section(branch: int, number: str, section_code: str,
         raise HTTPException(413, "Application section data exceeds 200 KB")
     payload = dict(data.payload)
     if data.completion_status == "COMPLETE":
-        required = ([field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]
-                    if custom_field else SECTION_REQUIRED_FIELDS.get(section_code, ()))
-        missing = [key for key in required if payload.get(key) is None or not str(payload[key]).strip()]
+        required_rule = ({"mandatory_fields": [field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]}
+                         if custom_field else section_validation_rule(record.get("configuration") or {}, section_code))
+        missing = missing_required_fields(required_rule, payload)
         if missing:
             tab_label = "Financial" if section_code == "employment_income" else section_code.replace("_", " ").title()
             readable = {"employer_name": "Employer name", "employer_type": "Employer type",
@@ -1434,12 +1465,12 @@ def submit_case(branch: int, number: str, user: Actor):
         branch_roles.intersection({"BM", "ADMIN"}) or is_global_super_admin
     ):
         raise HTTPException(403, "Case belongs to another officer")
-    validate_product_fields(record.get("configuration") or {}, record.get("product_fields") or {},
-                            require_required=True, tab_label="Financial")
     require_approved_product_policy(record)
-    require_complete_sections(record["id"], (record.get("configuration") or {}).get("required_sections", []))
-    require_application_documents(record["id"], (record.get("configuration") or {}).get("required_documents", []))
-    require_no_open_queries(record["id"], "Sales submission")
+    readiness = evaluate_case_readiness(record)
+    if readiness.get("error") or not readiness.get("ready"):
+        missing = [item["error"] for item in readiness.get("items", []) if not item.get("done")]
+        raise HTTPException(409, {"message": readiness.get("error") or "Application readiness is incomplete",
+                                  "missing_fields": missing, "readiness": readiness})
     move_case(record, user, "Application", "Draft", "Pre-Ops", workflow_substage("Pre-Ops"), "Submitted", "")
     return {"stage": "Pre-Ops"}
 

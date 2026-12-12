@@ -1,0 +1,27 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const registryPath=path.join(root,'backend/app/shared/rules/rule_registry.json');
+const registry=JSON.parse(fs.readFileSync(registryPath,'utf8'));
+const tests=fs.readFileSync(path.join(root,'tests/test_rule_registry.py'),'utf8');
+const sourceDir=path.join(root,'frontend/src');
+const source=fs.readdirSync(sourceDir).filter(name=>/\.(jsx|js)$/.test(name))
+  .map(name=>fs.readFileSync(path.join(sourceDir,name),'utf8')).join('\n');
+const failures=[];
+for(const rule of registry.rules||[]) {
+  for(const key of ['rule_code','label','check_function','tab','field','severity','step','test_id'])
+    if(!rule[key])failures.push(`${rule.rule_code||'<unnamed>'}: missing ${key}`);
+  if(rule.test_id&&!tests.includes(rule.test_id))failures.push(`${rule.rule_code}: no test ${rule.test_id}`);
+  const key=String(rule.field||'').replace(/^field-/,'').replaceAll('-','_');
+  if(rule.field&&!source.includes(rule.field)&&!source.includes(key))failures.push(`${rule.rule_code}: no UI control or generated input for ${rule.field}`);
+}
+for(const [code,rule] of Object.entries(registry.templates||{})) {
+  for(const key of ['label','check_function','tab','field','severity','step','test_id'])
+    if(!rule[key])failures.push(`template ${code}: missing ${key}`);
+  if(rule.test_id&&!tests.includes(rule.test_id))failures.push(`template ${code}: no test ${rule.test_id}`);
+  if(rule.field&&!source.includes(rule.field)&&!source.includes('field-'))failures.push(`template ${code}: no UI field mapping ${rule.field}`);
+}
+if(failures.length){console.error('Rule registry validation failed:\n- '+failures.join('\n- '));process.exit(1);}
+console.log(`Rule registry valid: ${(registry.rules||[]).length} static rules, ${Object.keys(registry.templates||{}).length} templates; UI and tests mapped.`);

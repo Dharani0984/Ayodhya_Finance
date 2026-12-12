@@ -1,140 +1,121 @@
-# Personal / Employee Loan UAT execution report
+# Personal / Employee Loan execution report
 
 **Branch:** `development`  
 **Execution date:** 2026-12-12  
-**Decision:** **UAT sign-off is not ready.** Automated backend, component, build, and isolated SQLite migration checks passed. The full UI journey, manual paths, fresh seeded login, and target MySQL migration remain unverified.
+**Decision:** UAT sign-off is **not ready**. The readiness/registry fix and local automated suites passed. Full MySQL setup, login, browser flows, and manual UAT remain unverified.
 
-## What was run
+## Current execution
 
-| Suite | Result | Evidence |
-|---|---:|---|
-| Backend/API pytest | PASS — 70 passed, 0 failed, 6 subtests passed, 6 warnings | `python -m pytest -q` |
-| Frontend component tests | PASS — 23 passed in 6 files | `npm test` |
-| Production frontend build | PASS | `npm run build`; Vite reported existing chunk-size and upstream `use client` warnings |
-| Alembic head resolution | PASS — 9 configs | Individual Alembic configuration head checks |
-| Fresh isolated SQLite migration smoke | PASS — 10 roots | identity, customer, LOS, identity_org, audit, masters, notification, documents, insurance, product_policy |
-| Playwright UI suite | BLOCKED / UNVERIFIED — 11 launch failures, 0 test bodies executed | Every spec failed before its body because Playwright Chromium was missing at `/home/agent/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell`; the alternate system Chromium wrapper also points to a missing binary. These are runner launch failures, not product-test results. |
-| Fresh seed and login | UNVERIFIED | No database URL variables were configured in this runner |
-| Full live Lead-to-Payout UAT | UNVERIFIED | No live UAT credentials/database or complete browser flow was available here |
-
-Automated runs total **93 passing backend/component checks** (70 + 23), plus the passing production build and migration checks. This does not mean all 87 planned UAT cases passed: **50 manual cases were not run**, and UI cases are not counted as passes.
-
-### Results by stage
-
-Counts below are workbook test cases grouped by their last execution result. “NOT RUN” cases are planned manual execution rows.
-
-| Stage | Cases | PASS | UNVERIFIED | NOT RUN |
-|---|---:|---:|---:|---:|
-| Lead | 9 | 5 | 1 | 3 |
-| Application | 10 | 3 | 1 | 6 |
-| Pre-Ops | 9 | 2 | 0 | 7 |
-| Credit | 10 | 4 | 1 | 5 |
-| Pre-Sanction | 5 | 2 | 0 | 3 |
-| Sanction | 14 | 6 | 1 | 7 |
-| Post-Ops | 13 | 6 | 0 | 7 |
-| QC | 5 | 1 | 0 | 4 |
-| Disbursal | 12 | 3 | 1 | 8 |
-| **Total** | **87** | **32** | **5** | **50** |
-
-The stage PASS labels reflect evidence from mapped tests where present, not completion of every scenario in that stage. A stage containing NOT RUN cases is not stage-certified.
-
-### Results by module
-
-| Module / check group | Result |
-|---|---|
-| LOS / application, credit and post-sanction backend tests | 70 passed, 0 failed |
-| Frontend component suite | 23 passed, 0 failed |
-| Frontend production build | Passed |
-| Database migration roots | 10 isolated SQLite roots passed; 9 configured Alembic heads resolved |
-| Playwright/browser | 11 specs discovered; 11 failed to launch, 0 executed; unverified |
-| Fresh seed/login | Unverified |
-| Live end-to-end LOS / provider callbacks | Unverified |
-
-## Stale test corrections
-
-Two failing assertions were stale relative to current migration and validation behavior. The implementation rules were left intact.
-
-| Test | Evidence | Correction |
+| Check | Result | Evidence |
 |---|---|---|
-| `tests/test_phase1_migrations.py` | Migration `0028_disbursal_fee_model.py` archives the legacy `login_fee` row; the resulting `SUPERSEDED` total is 7 and exactly one archived row has code `login_fee`. | Updated the expected count and added an explicit archived-login-fee assertion. |
-| `tests/test_product_masters_api.py` | `ChargeInput` accepts `DISBURSAL_DEDUCTION`, `EVENT`, and `CLOSURE`; migration `0028` maps legacy `DISBURSAL` to `DISBURSAL_DEDUCTION`. | Updated fixture to use the supported `DISBURSAL_DEDUCTION` value. No validator was relaxed. |
+| Backend/API pytest | **PASS** — 93 passed, 0 failed, 6 subtests passed, 6 warnings | `PYTHONPATH=backend python -m pytest -q` (executed in this workspace) |
+| Frontend component tests | **PASS** — 28 passed across 7 files | `npm test` (executed in `frontend`) |
+| Production frontend build | **PASS** | `npm run build`; registry prebuild check reported 17 static rules and 4 templates. Existing chunk-size and upstream `use client` warnings remain. |
+| Registry-to-UI/test build check | **PASS** | Build fails if a declared registry rule lacks a mapped frontend field or test ID. |
+| Playwright E2E | **UNVERIFIED** — 11 tests discovered, 0 bodies executed | `npm run test:e2e` stopped before browser launch: `scripts/e2e-backend.sh: line 13: docker: command not found`; MySQL/backend webServer could not start. |
+| Alembic head and isolated SQLite migration checks | **PASS (prior run)** — 9 heads resolved, 10 roots migrated | These are isolated SQLite checks only; they do not establish MySQL compatibility. |
+| Fresh MySQL migrations / existing-row preservation | **UNVERIFIED** | Docker/MySQL is unavailable in this runner. |
+| Deterministic seed and `SUPER01` login | **UNVERIFIED** | `scripts/setup.ps1` now runs migrations, seed, and login verification, but requires Windows PowerShell and Docker/MySQL; it was not run here. |
+| Human Lead-to-Payout UAT | **NOT RUN** | The 50 manual workbook rows remain open. |
 
-## Traceability and coverage gaps
+### Before and after counts
 
-The workbook has **114 trace rows** covering completion configuration, application and employment fields, product/policy limits, fee and APR checks, workflow transitions, maker-checker/authority controls, document pack, insurance, security, and migration rules. Repository search did not find a dedicated machine-readable rule registry; rules are distributed among service rule modules, policy engine, workflow/migration configuration, and API guards. The matrix records those source locations and mapped test IDs.
+“Passed” and “failed” below refer to executed automated assertions. “Unverified” includes browser checks whose test bodies never ran.
 
-There are **79 rows marked Gap or Partial**. The complete before/after matrix is in the workbook’s **Traceability** and **Open gaps** sheets. A “Gap” means the required automated or UAT evidence is absent; a mapped planned case ID alone does not make it tested. A “Partial” means only a narrower unit, migration, or mock path has evidence.
+| Measure | Before this work | After this work |
+|---|---:|---:|
+| Traceability rows marked Gap or Partial | 79 | **79** |
+| Backend + frontend automated assertions passed | 93 (70 + 23) | **121 (93 + 28)** |
+| Automated assertion failures | 0 | **0** |
+| Playwright tests discovered / executed | 11 / 0 | **11 / 0** |
+| Playwright status | Unverified (browser launch blocked) | **Unverified (Docker missing; backend did not start)** |
+| Manual UAT cases not run | 50 | **50** |
 
-Highest impact untested or partially tested areas:
+The new registry tests cover 17 static rules and four rule templates. They do **not** close the remaining 79 traceability rows. The workbook carries the individual rule IDs, test mapping, evidence, status, and manual execution columns.
 
-- Complete role-driven UI flow from fresh lead through payout and one negative path per stage.
-- Active employee filtering by branch, sourcing officer snapshot/name/role, sourcing reassignment audit, and cross-branch case isolation.
-- Stage readiness “Go to” paths and field-level validation behavior through the actual UI.
-- Pre-Ops reject/query/response/clear loop, KYC override, negative list, consent, TAT pause, and bureau reuse window.
-- Credit reallocation, FOIR/score boundaries, approval matrix, maker != checker across all actions, authority limits, send-back, and final approval lock.
-- Sanction expiry and re-approval; fee lock and re-issued KFS after change; APR and approved rate corridor alignment across KFS, sanction, agreement, and payout.
-- Full document language/conditional-template/signature lifecycle, signed-pack immutability, customer-confirmed health declaration, and insurer callback/remittance.
-- QC rework routing, bank mismatch override, payout timeout/retry idempotency, no duplicate payout/events, and post-payout read-only behavior.
-- Hold/reject/cancel reason codes at every stage; concurrency and parallel application-number uniqueness.
-- Endpoint-by-endpoint RBAC allow/deny, Aadhaar/PII log masking, upload validation, and secrets scan.
-- Fresh seed/login, target MySQL fresh migration, and existing production-like database upgrade preserving all rows.
+## Changes completed
 
-## Defects and fixes
+- Added one machine-readable registry at `backend/app/shared/rules/rule_registry.json`, with executable check functions and label, field, tab, severity, workflow step, and test ID metadata. A compatibility import remains under LOS services.
+- Wired Application readiness, Sales Submission, section completion, and selected product-policy checks through the registry evaluator/check functions. Added dynamic registry expansion from configured mandatory sections, product fields, and required documents.
+- Added `/api/branches/{branch}/cases/{number}/readiness`. Submission uses the same evaluator and returns field-specific missing items. The UI uses this response; an empty, failed, or unavailable readiness response displays an error and disables submit instead of showing `0 / 0 complete`.
+- Added a regression test where employment data is absent: **Employer name** appears as `Missing` and maps to the Financial tab field. The Financial section already has an employer-name input; actual browser focus behavior remains unverified because E2E could not start.
+- Added summary fallbacks for requested amount, tenure, and product values when the case header fields are absent.
+- Added the document-category options fix for Aadhaar, PAN, Address Proof, Photograph, Salary Slips, and Employment ID. This was already implemented in the earlier fix and has a UI test assertion in `frontend/e2e/case-detail-shell.spec.js`; its browser execution remains unverified in this runner.
+- Added Windows PowerShell setup/migration and test/E2E entry points, deterministic E2E backend setup, and Playwright webServer configuration. The scripts have not been executed under PowerShell in this environment.
+- Updated README and the UAT workbook/report artifacts.
+- Corrected two stale test expectations without relaxing validation: legacy `login_fee` is archived as `SUPERSEDED`; the product fee fixture now uses supported `DISBURSAL_DEDUCTION`.
 
-### Fixed
+## Open gaps and defects
 
-- Updated the two stale test expectations above, with migration and current API schema evidence. The backend suite then ran green at 70 passed, 0 failed.
-- Added `scripts/test.ps1` and `scripts/e2e.ps1` to provide Windows PowerShell entry points. `scripts/test.ps1` runs pytest, frontend tests, and build; `scripts/e2e.ps1` runs the Playwright suite and supports an explicit Chromium path.
-- Added workbook and README guidance with stage sheets, manual execution fields, traceability, current limitations, and sign-off steps.
+There are no failed assertions in the suites that ran. The following evidence gaps remain; the “79” count is the workbook’s count of rows marked Gap or Partial, not 79 confirmed production bugs.
 
-### Open defects / release blockers
-
-| Severity | Defect / gap | Status |
+| Severity | Remaining gap | Current evidence / next action |
 |---|---|---|
-| Blocker | Full Lead-to-Payout browser happy path and stage-specific negative flows have not been executed. | Open; Playwright browser unavailable and current suite lacks complete flow coverage. |
-| Blocker | Fresh environment seed/login and target MySQL migration have not been verified. | Open; database environment not configured. Isolated SQLite migration smoke is not a substitute. |
-| Major | 79 rule rows remain Gap or Partial; key workflow, security, branch-isolation, payout, and provider callback evidence is incomplete. | Open; see workbook Traceability/Open gaps sheets. |
-| Major | Human happy path and negative paths for every stage are not signed off. | Open; 50 manual cases remain NOT RUN. |
-| Minor | Frontend build emits chunk-size and upstream `use client` warnings. | Open; build succeeds. |
-| Minor | Six backend test warnings remain. | Open; tests pass. |
+| **Blocker** | Complete Lead-to-Payout happy path and one negative browser flow for every stage | 11 specs are discoverable, but 0 test bodies ran. Add/finish real-user Playwright coverage and execute on a Windows runner with Docker/MySQL and Chromium. |
+| **Blocker** | Fresh MySQL 8 migrations, seed/login, and upgrade preserving rows in an existing DB copy | Current migration evidence is SQLite-only. Run the exact PowerShell setup and upgrade scripts against fresh and copied MySQL 8 databases; record row counts and login output. |
+| **Major** | Branch isolation, branch-filtered active SM/BM selector, sourcing snapshot and reassignment audit | Add API/UI tests for active staff of selected branch, immutable snapshot display, reasoned reassignment audit, and forbidden cross-branch reads/writes. |
+| **Major** | Pre-Ops reject → query → customer response → clear; KYC override, consent, TAT pause and bureau reuse | Add API and UI tests for each transition and negative condition; record audit events and verify server errors map to the exact screen. |
+| **Major** | Credit policy boundaries and workflow authority | Add FOIR/score just-below/at/above cases, allocation/reallocation, deviation/approval bands, maker-checker separation on each endpoint, send-back, rejection reason, and final approval lock. |
+| **Major** | Sanction expiry/re-approval, fee lock/KFS reissue, APR and rate corridor across generated artifacts | Add boundary tests for expiry and approved corridor; reconcile accepted fee breakup, KFS, sanction, agreement, schedule, and payout values. |
+| **Major** | Pack/e-stamp/e-sign full lifecycle, conditional guarantor/insurance, Telugu output and immutable signed pack | Existing mock unit tests cover selected paths. Add missing conditional/language/decline/expiry/retry/re-generation tests and run the UI workflows. |
+| **Major** | QC rework routing, bank verification override, payout timeout/retry/idempotency, no duplicate events, terminal read-only | Add API tests with concurrent/retry requests and event counts, plus user-visible rework routing evidence. |
+| **Major** | Hold/reject/cancel reason codes at every stage; concurrent creation and double submit | Current registry includes a reason-code check and payout idempotency check, but complete endpoint/runtime and concurrency coverage is open. |
+| **Major** | Endpoint-wise RBAC allow/deny, Aadhaar/PII log masking, upload validation, secrets scan | Build a route permission inventory and test both allowed and denied roles; verify redaction in captured logs and run a secrets scan. |
+| **Major** | Complete central registry migration | Registry now covers Application completion and selected scalar policy/workflow rules. Other policy/workflow/maker-checker/fee/adapter checks still need conversion or explicit registry references and generated tests. Build lint covers declared rules; it cannot yet prove every source rule has been migrated. |
+| **Minor** | Frontend build and dependency warnings | Build passes; chunk-size and upstream `use client` warnings remain. |
+| **Minor** | Six backend dependency/deprecation warnings | Tests pass; warning cleanup is separate from functional closure. |
 
-## Mock-only behavior and limitations
+## Test workbook and traceability
 
-- E-stamp, e-sign, insurer submission, and payout/provider interactions exercised in this repository are mock or adapter-level behavior unless a deployment has separately configured a real provider. No provider credentials or callbacks were exercised in this run.
-- The migration smoke used isolated SQLite databases. It does not establish MySQL compatibility or production data preservation.
-- No business validation or completion rule was removed or weakened to make tests pass.
-- Browser test failures to launch are reported as **UNVERIFIED**, not product passes or product failures.
+`personal-employee-loan-uat-pack.xlsx` contains one sheet per stage, an execution sheet, traceability, open gaps, and UAT sign-off. Stage rows include manual result, actual result, tester, date, and evidence columns. Registry-generated static/template tests and the updated run status are included. A mapped test ID is not counted as passed unless its assertion ran.
 
-## UAT sign-off checklist
+## Mock-only behavior
+
+E-stamp, e-sign, insurer submission, eNACH, bank verification/penny-drop, and payout/provider interactions are mocked or adapter-level in this run. No real provider credentials, callbacks, bank transfer, or insurer remittance were exercised.
+
+## Exact local commands
+
+Run these from the repository root in **Windows PowerShell** (Docker Desktop and MySQL 8 container support required):
+
+```powershell
+.\scripts\setup.ps1
+.\scripts\test.ps1
+.\scripts\e2e.ps1
+```
+
+To apply migrations to an already-created copied database set, use a unique prefix after setting `MYSQL_ROOT_PASSWORD` in the current PowerShell session:
+
+```powershell
+$env:MYSQL_ROOT_PASSWORD = '<local test database root password>'
+.\scripts\migrate.ps1 -DatabasePrefix 'ayodhya_existing_copy'
+```
+
+Use only a disposable local copy for the existing-database preservation check. Record pre/post row counts for the migration report. The scripts' execution is still **unverified** until run on the Windows/MySQL environment.
+
+## UAT sign-off
 
 ### Entry criteria
 
-- [ ] Promote the reviewed `development` commit to a UAT environment with approved configuration and masked test data.
-- [ ] Configure isolated UAT databases and provider adapters in mock mode; run every module database migration to head.
-- [ ] Seed deterministic branch, active SM/BM, roles, product/policy/fee masters, workflow, templates, and test users through supported seed/admin paths.
-- [ ] Confirm login, branch access, audit events, and safe test payout destination before execution.
-- [ ] Install a supported Playwright Chromium browser in CI/runner and run `scripts/test.ps1` and `scripts/e2e.ps1` from Windows PowerShell.
+- [ ] Review the `development` commit and use only synthetic or masked customer data.
+- [ ] Provision isolated MySQL 8 databases, secrets, mock-provider configuration, deterministic test users, branches, product/policy/fee masters, workflow, and templates.
+- [ ] Run all nine Alembic roots to head; capture migration output and existing-copy before/after row counts.
+- [ ] Confirm seed and login, branch isolation, roles, audit events, and a safe mock payout destination.
+- [ ] Install Playwright Chromium and run `scripts/test.ps1` and `scripts/e2e.ps1` from Windows PowerShell.
 
 ### Exit criteria
 
-- [ ] Zero Blocker defects and approved disposition for each Major/Minor defect.
-- [ ] All automated backend, component, build, architecture, migration, and Playwright tests green in the target UAT configuration.
-- [ ] Human tester completes the happy path and a negative path at each stage, recording result, actual behavior, tester, date, and evidence in each workbook stage sheet.
+- [ ] Zero Blocker defects; Major/Minor defects have approved disposition.
+- [ ] Backend, frontend, build/architecture, MySQL migration, and Playwright suites are green in the target configuration.
+- [ ] Human users execute the happy path and a negative path at every stage and record workbook evidence, tester, and date.
 - [ ] Fee breakup, net disbursal, APR, schedule, KFS, sanction, agreement, and payout reconcile for the same application.
-- [ ] RBAC, branch isolation, maker-checker, PII masking, idempotent retry, terminal read-only, audit/event uniqueness, and cancellation/exit checks are evidenced.
-- [ ] Product owner and operations approve the completed workbook and known limitations.
+- [ ] Branch isolation, maker-checker, RBAC, PII masking, upload validation, retry idempotency, read-only terminal state, audit/event uniqueness, and exit reason checks are evidenced.
+- [ ] Business, Credit, Operations, Finance, and Admin approve the workbook and known limitations.
 
-### Promote-to-UAT steps
+### Promote to UAT
 
-1. Review the `development` commit and the workbook/report; resolve conflicts and confirm the exact commit SHA.
-2. Deploy that SHA to the isolated UAT environment and apply module database migrations using the UAT database URLs.
-3. Run deterministic seed/setup using the supported application setup flow; verify user login and branch/role assignments.
-4. Run `scripts/test.ps1` and `scripts/e2e.ps1`; attach logs and the browser report to the workbook.
-5. Execute the remaining manual positive and negative cases; do not mark a case passed without observed evidence.
-6. Obtain business/operations sign-off after all exit criteria are met; then promote using the organization’s approved release process.
-
-## Artifacts
-
-- `personal-employee-loan-uat-pack.xlsx` — one sheet per stage, execution summary, rule-to-test traceability, open gaps, and sign-off checklist.
-- `execution-summary.json` — machine-readable test run totals and environment limitations.
-- `scripts/test.ps1`, `scripts/e2e.ps1` — Windows PowerShell entry points.
+1. Review the `development` commit SHA and confirm approved configuration.
+2. Deploy that SHA to isolated UAT and apply each module migration to head after an approved backup.
+3. Seed synthetic users/branches and have owners approve policy, fee, document, and workflow masters.
+4. Run the PowerShell suites and attach raw logs and Playwright artifacts.
+5. Execute all remaining manual positive/negative cases and record actual evidence in the workbook.
+6. Promote only after all exit criteria are satisfied and release approval is recorded.

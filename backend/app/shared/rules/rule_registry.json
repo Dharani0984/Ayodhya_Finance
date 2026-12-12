@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "templates": {
+    "required_field": {
+      "label": "{label} is required",
+      "check_function": "required_value",
+      "tab": "{tab}",
+      "field": "{field}",
+      "severity": "BLOCKER",
+      "step": "{step}",
+      "test_id": "test_registry_required_rule_missing_valid_boundary"
+    },
+    "required_section": {
+      "label": "Complete {label}",
+      "check_function": "section_complete",
+      "tab": "{tab}",
+      "field": "{field}",
+      "severity": "BLOCKER",
+      "step": "{step}",
+      "test_id": "test_registry_required_rule_missing_valid_boundary"
+    },
+    "required_document": {
+      "label": "{label} document",
+      "check_function": "document_present",
+      "tab": "Documents",
+      "field": "document-category",
+      "severity": "BLOCKER",
+      "step": "Documents Upload",
+      "test_id": "test_registry_required_rule_missing_valid_boundary"
+    },
+    "no_open_query": {
+      "label": "Resolve open application queries",
+      "check_function": "no_open_query",
+      "tab": "Query",
+      "field": "query-subject",
+      "severity": "BLOCKER",
+      "step": "Query Clearance",
+      "test_id": "test_registry_required_rule_missing_valid_boundary"
+    }
+  },
+  "rules": [
+    {
+      "rule_code": "APP_MOBILE_FORMAT",
+      "label": "Mobile number format",
+      "check_function": "mobile_format",
+      "tab": "Borrower",
+      "field": "field-mobile",
+      "severity": "BLOCKER",
+      "step": "Lead Registration",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "APP_PAN_FORMAT",
+      "label": "PAN format",
+      "check_function": "pan_format",
+      "tab": "Borrower",
+      "field": "field-pan_number",
+      "severity": "BLOCKER",
+      "step": "Application Entry",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "APP_AMOUNT_LIMIT",
+      "label": "Requested amount within approved product range",
+      "check_function": "amount_range",
+      "tab": "Financial",
+      "field": "field-requested_amount",
+      "severity": "BLOCKER",
+      "step": "Lead Registration",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "APP_TENURE_LIMIT",
+      "label": "Tenure within approved product range",
+      "check_function": "tenure_range",
+      "tab": "Financial",
+      "field": "field-tenure_months",
+      "severity": "BLOCKER",
+      "step": "Lead Registration",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "APP_AGE_LIMIT",
+      "label": "Age within approved policy range",
+      "check_function": "age_range",
+      "tab": "Borrower",
+      "field": "field-date_of_birth",
+      "severity": "BLOCKER",
+      "step": "Lead Registration",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "APP_EMPLOYMENT_TYPE",
+      "label": "Employment type is permitted",
+      "check_function": "allowed_value",
+      "tab": "Financial",
+      "field": "field-employment_type",
+      "severity": "BLOCKER",
+      "step": "Application Entry",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "APP_MIN_JOB_TENURE",
+      "label": "Minimum current employment duration",
+      "check_function": "minimum_value",
+      "tab": "Financial",
+      "field": "field-employment_since",
+      "severity": "BLOCKER",
+      "step": "Application Entry",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "CREDIT_FOIR_LIMIT",
+      "label": "FOIR within approved policy maximum",
+      "check_function": "maximum_value",
+      "tab": "Financial",
+      "field": "field-monthly_obligations",
+      "severity": "BLOCKER",
+      "step": "Credit Appraisal",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "CREDIT_BUREAU_SCORE",
+      "label": "Bureau score meets approved minimum",
+      "check_function": "minimum_value",
+      "tab": "Bureau",
+      "field": "field-score",
+      "severity": "BLOCKER",
+      "step": "Credit Appraisal",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "SANCTION_RATE_CORRIDOR",
+      "label": "Sanction rate within approved product corridor",
+      "check_function": "numeric_range",
+      "tab": "Sanction",
+      "field": "annual-interest-rate",
+      "severity": "BLOCKER",
+      "step": "Sanction Decision",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "SANCTION_APR_MINIMUM",
+      "label": "APR is not below nominal rate",
+      "check_function": "apr_not_below_nominal",
+      "tab": "Sanction",
+      "field": "annual-interest-rate",
+      "severity": "BLOCKER",
+      "step": "Sanction Decision",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "SANCTION_FEE_LOCK",
+      "label": "Accepted fee breakup remains locked or KFS is re-issued",
+      "check_function": "fee_lock_or_kfs_reissue",
+      "tab": "Fees",
+      "field": "sanction-fee-breakup",
+      "severity": "BLOCKER",
+      "step": "Sanction Decision",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "QC_REWORK_TARGET",
+      "label": "QC rework points to a configured Post-Ops step",
+      "check_function": "configured_target",
+      "tab": "QC",
+      "field": "qc-failed-step",
+      "severity": "BLOCKER",
+      "step": "Quality Check",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PAYOUT_NET_AMOUNT",
+      "label": "Payout equals approved net disbursal",
+      "check_function": "decimal_equal",
+      "tab": "Disbursal",
+      "field": "payout-amount",
+      "severity": "BLOCKER",
+      "step": "Disbursement",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "EXIT_REASON_REQUIRED",
+      "label": "Hold, reject and cancel require an active reason code",
+      "check_function": "reason_code",
+      "tab": "Application history",
+      "field": "exit-reason-code",
+      "severity": "BLOCKER",
+      "step": "Workflow Action",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "MAKER_CHECKER_DISTINCT",
+      "label": "Maker and checker must be different employees",
+      "check_function": "different_employee",
+      "tab": "Approvals",
+      "field": "approval-decision",
+      "severity": "BLOCKER",
+      "step": "Maker Checker",
+      "test_id": "test_registry_static_rules_are_exercised"
+    },
+    {
+      "rule_code": "PAYOUT_IDEMPOTENCY",
+      "label": "Retry does not create a duplicate payout or event",
+      "check_function": "idempotent_once",
+      "tab": "Disbursal",
+      "field": "payout-reference",
+      "severity": "BLOCKER",
+      "step": "Disbursement",
+      "test_id": "test_registry_static_rules_are_exercised"
+    }
+  ],
+  "section_required_fields": {
+    "borrower": [
+      "full_name"
+    ],
+    "loan_details": [
+      "requested_amount",
+      "tenure_months"
+    ],
+    "employment_income": [
+      "employer_name",
+      "employer_type",
+      "designation",
+      "employment_since",
+      "employee_id",
+      "employment_type",
+      "gross_salary",
+      "net_salary",
+      "salary_bank_name",
+      "salary_account"
+    ],
+    "guarantor": [
+      "full_name",
+      "mobile"
+    ],
+    "psr_business": [
+      "business_name",
+      "business_address"
+    ],
+    "psr_residence": [
+      "residence_address"
+    ],
+    "psr_address": [
+      "address",
+      "city",
+      "pincode"
+    ],
+    "deviation": [
+      "deviation_type",
+      "justification",
+      "policy_reference",
+      "reason_code",
+      "decision"
+    ],
+    "agreement": [
+      "sanction_terms_verified",
+      "kfs_verified",
+      "consent_recorded",
+      "esign_reference"
+    ],
+    "disbursement": [
+      "beneficiary_name",
+      "bank_account_last_four",
+      "ifsc",
+      "payment_mode"
+    ],
+    "qc": [
+      "identity_verified",
+      "loan_documents_verified",
+      "disbursement_verified",
+      "review_remarks"
+    ]
+  }
+}

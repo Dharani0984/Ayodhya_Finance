@@ -26,6 +26,7 @@ from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.schemas.application_stage import LeadInput
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
+from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
 
 
 
@@ -631,14 +632,8 @@ def create_application_stage_router(actor_dependency):
         if completion_status not in {"DRAFT", "COMPLETE"}:
             raise HTTPException(422, "Completion status must be DRAFT or COMPLETE")
         if completion_status == "COMPLETE":
-            missing = [key for key in rule.get("mandatory_fields", [])
-                       if payload.get(key) is None or str(payload.get(key)).strip() == ""]
-            for key in rule.get("must_be_true_fields", []):
-                value = payload.get(key)
-                if value not in (True, 1, "1") and str(value).lower() != "true":
-                    missing.append(key)
-            if not rule.get("mandatory_fields"):
-                raise HTTPException(409, "Mandatory fields are not configured for this product section")
+            rule = section_validation_rule(product_master.get("configuration") or {}, code, rule)
+            missing = missing_required_fields(rule, payload)
             if missing:
                 raise HTTPException(422, {"message": "Complete the mandatory fields before saving this tab",
                                           "missing_fields": missing})

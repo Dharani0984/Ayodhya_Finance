@@ -1,0 +1,88 @@
+param(
+    [string]$DatabasePrefix = "ayodhya",
+    [string]$DatabaseHost = "127.0.0.1",
+    [int]$DatabasePort = 3306,
+    [string]$DatabaseUser = "root",
+    [string]$DatabasePassword = $env:MYSQL_ROOT_PASSWORD,
+    [string]$DemoPassword = $env:DEMO_EMPLOYEE_PASSWORD,
+    [switch]$SkipDocker,
+    [switch]$SkipLoginCheck
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$pythonPath = Join-Path $repoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $pythonPath)) { $pythonPath = "python" }
+if ($DatabasePrefix -notmatch "^[a-z][a-z0-9_]{1,40}$") { throw "DatabasePrefix must be a safe lowercase database prefix." }
+if (-not $DatabasePassword) { $DatabasePassword = "local_dev_root_change_me" }
+if (-not $DemoPassword) { $DemoPassword = "LocalDevPassword123!" }
+if ($DemoPassword.Length -lt 12) { throw "DemoPassword must contain at least 12 characters." }
+$env:MYSQL_ROOT_PASSWORD = $DatabasePassword
+$env:DEMO_EMPLOYEE_PASSWORD = $DemoPassword
+$env:RESET_DEMO_PASSWORDS = "1"
+$env:SESSION_SECRET = if ($env:SESSION_SECRET -and $env:SESSION_SECRET.Length -ge 32) { $env:SESSION_SECRET } else { "local-dev-session-secret-change-this-value-2026" }
+$env:SESSION_COOKIE_SECURE = "0"
+
+$composeFile = Join-Path $repoRoot "infra\compose\docker-compose.yml"
+if (-not $SkipDocker) {
+    Write-Host "Starting MySQL 8 and Redis for local LOS setup..."
+    docker compose -f $composeFile up -d mysql redis
+    if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed (exit code $LASTEXITCODE)." }
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        docker compose -f $composeFile exec -T mysql mysqladmin ping -h 127.0.0.1 -uroot "-p$DatabasePassword" *> $null
+        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $ready) { throw "MySQL did not become ready within 120 seconds." }
+}
+
+$databases = @("identity", "customer", "los", "audit", "product_policy", "documents", "insurance")
+foreach ($module in $databases) {
+    $schema = "${DatabasePrefix}_${module}"
+    if (-not $SkipDocker) {
+        docker compose -f $composeFile exec -T mysql mysql -uroot "-p$DatabasePassword" -e "CREATE DATABASE IF NOT EXISTS ``$schema`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+        if ($LASTEXITCODE -ne 0) { throw "Could not create database $schema." }
+    }
+}
+
+Write-Host "Applying module migrations..."
+& (Join-Path $PSScriptRoot "migrate.ps1") -DatabaseHost $DatabaseHost -DatabasePort $DatabasePort -DatabaseUser $DatabaseUser -DatabasePassword $DatabasePassword -DatabasePrefix $DatabasePrefix
+if ($LASTEXITCODE -ne 0) { throw "Module migrations failed." }
+
+$encodedPassword = [Uri]::EscapeDataString($DatabasePassword)
+$dbMap = @{ IDENTITY="identity"; CUSTOMER="customer"; LOS="los"; AUDIT="audit"; PRODUCT_POLICY="product_policy"; DOCUMENTS="documents"; INSURANCE="insurance" }
+foreach ($entry in $dbMap.GetEnumerator()) {
+    $envName = "$($entry.Key)_DATABASE_URL"
+    $envValue = "mysql+pymysql://${DatabaseUser}:$encodedPassword@${DatabaseHost}:${DatabasePort}/${DatabasePrefix}_$($entry.Value)"
+    [Environment]::SetEnvironmentVariable($envName, $envValue, "Process")
+}
+$env:MASTERS_DATABASE_URL = $env:LOS_DATABASE_URL
+$env:NOTIFICATION_DATABASE_URL = $env:LOS_DATABASE_URL
+$env:PYTHONPATH = (Join-Path $repoRoot "backend") + [IO.Path]::PathSeparator + $env:PYTHONPATH
+
+Write-Host "Seeding deterministic development employees, roles, branches, products and workflow..."
+Push-Location $repoRoot
+try {
+    & $pythonPath -m ayodhya.seed
+    if ($LASTEXITCODE -ne 0) { throw "Seed failed (exit code $LASTEXITCODE)." }
+} finally { Pop-Location }
+
+if (-not $SkipLoginCheck) {
+    $port = 8017
+    $logPath = Join-Path $env:TEMP "ayodhya-setup-uvicorn.log"
+    $server = Start-Process -FilePath $pythonPath -ArgumentList @("-m", "uvicorn", "ayodhya.api:app", "--host", "127.0.0.1", "--port", "$port") -WorkingDirectory (Join-Path $repoRoot "backend") -PassThru -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $logPath
+    try {
+        $apiReady = $false
+        for ($attempt = 0; $attempt -lt 45; $attempt++) {
+            try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/openapi.json" -TimeoutSec 2 | Out-Null; $apiReady = $true; break } catch { Start-Sleep -Seconds 2 }
+        }
+        if (-not $apiReady) { throw "API did not start. Review $logPath" }
+        $login = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/api/login" -ContentType "application/json" -Body (@{identifier="SUPER01";password=$DemoPassword}|ConvertTo-Json)
+        if (-not $login.employee_code) { throw "SUPER01 login response did not include employee_code." }
+        Write-Host "Seed and login verified: $($login.employee_code) · $($login.full_name)"
+    } finally {
+        if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+    }
+}
+Write-Host "Setup completed for database prefix '$DatabasePrefix'."

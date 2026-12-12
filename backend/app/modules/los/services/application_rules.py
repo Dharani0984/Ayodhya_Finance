@@ -1,17 +1,15 @@
 """Pure validation helpers used by Application-stage lead intake."""
 from datetime import date
 from decimal import Decimal
+from app.modules.los.services.rule_registry import check_registered_rule
 
 
 def valid_mobile(value):
-    return isinstance(value, str) and len(value) == 10 and value.isdigit() and value[0] in "6789"
+    return check_registered_rule("APP_MOBILE_FORMAT", value)
 
 
 def valid_pan(value):
-    if value is None:
-        return True
-    value = str(value).upper()
-    return len(value) == 10 and value[:5].isalpha() and value[5:9].isdigit() and value[9].isalpha()
+    return check_registered_rule("APP_PAN_FORMAT", value)
 
 
 def age_in_years(birth_date, on_date):
@@ -21,13 +19,13 @@ def age_in_years(birth_date, on_date):
 def product_limit_failures(product, amount, tenure_months):
     failures = []
     amount = Decimal(str(amount))
-    if product.get("amount_min") is not None and amount < Decimal(str(product["amount_min"])):
+    if not check_registered_rule("APP_AMOUNT_LIMIT", amount, minimum=product.get("amount_min"), maximum=product.get("amount_max")) and product.get("amount_min") is not None and amount < Decimal(str(product["amount_min"])):
         failures.append({"rule_code": "AMOUNT_MIN", "actual": str(amount), "threshold": str(product["amount_min"])})
-    if product.get("amount_max") is not None and amount > Decimal(str(product["amount_max"])):
+    if not check_registered_rule("APP_AMOUNT_LIMIT", amount, minimum=product.get("amount_min"), maximum=product.get("amount_max")) and product.get("amount_max") is not None and amount > Decimal(str(product["amount_max"])):
         failures.append({"rule_code": "AMOUNT_MAX", "actual": str(amount), "threshold": str(product["amount_max"])})
-    if product.get("tenure_min") is not None and tenure_months < int(product["tenure_min"]):
+    if not check_registered_rule("APP_TENURE_LIMIT", tenure_months, minimum=product.get("tenure_min"), maximum=product.get("tenure_max")) and product.get("tenure_min") is not None and tenure_months < int(product["tenure_min"]):
         failures.append({"rule_code": "TENURE_MIN", "actual": tenure_months, "threshold": product["tenure_min"]})
-    if product.get("tenure_max") is not None and tenure_months > int(product["tenure_max"]):
+    if not check_registered_rule("APP_TENURE_LIMIT", tenure_months, minimum=product.get("tenure_min"), maximum=product.get("tenure_max")) and product.get("tenure_max") is not None and tenure_months > int(product["tenure_max"]):
         failures.append({"rule_code": "TENURE_MAX", "actual": tenure_months, "threshold": product["tenure_max"]})
     return failures
 

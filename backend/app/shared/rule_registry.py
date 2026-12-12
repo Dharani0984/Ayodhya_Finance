@@ -1,0 +1,245 @@
+"""Canonical LOS completion/business rule registry and evaluator.
+
+Product and workflow masters supply policy values and enabled fields; this
+module owns the executable rule shape, field mapping, labels and failure format.
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+
+REGISTRY_PATH = Path(__file__).resolve().parent.joinpath("rules", "rule_registry.json")
+with REGISTRY_PATH.open(encoding="utf-8") as registry_file:
+    REGISTRY = json.load(registry_file)
+
+STATIC_RULES = {item["rule_code"]: item for item in REGISTRY["rules"]}
+TEMPLATES = REGISTRY["templates"]
+SECTION_REQUIRED_FIELDS = REGISTRY.get("section_required_fields", {})
+
+FIELD_METADATA = {
+    "full_name": ("Borrower", "field-full_name"), "mobile": ("Borrower", "field-mobile"),
+    "email": ("Borrower", "field-email"), "date_of_birth": ("Borrower", "field-date_of_birth"),
+    "pan_number": ("Borrower", "field-pan_number"), "aadhaar_last_four": ("Borrower", "field-aadhaar_last_four"),
+    "occupation": ("Borrower", "field-occupation"), "current_address": ("Borrower", "field-current_address"),
+    "current_pincode": ("Borrower", "field-current_pincode"), "permanent_address": ("Borrower", "field-permanent_address"),
+    "permanent_pincode": ("Borrower", "field-permanent_pincode"), "residence_type": ("Borrower", "field-residence_type"),
+    "years_at_residence": ("Borrower", "field-years_at_residence"), "marital_status": ("Borrower", "field-marital_status"),
+    "dependants": ("Borrower", "field-dependants"),
+    "employer_name": ("Financial", "field-employer_name"), "employer_type": ("Financial", "field-employer_type"),
+    "designation": ("Financial", "field-designation"), "employment_since": ("Financial", "field-employment_since"),
+    "employee_id": ("Financial", "field-employee_id"), "employment_type": ("Financial", "field-employment_type"),
+    "gross_salary": ("Financial", "field-gross_salary"), "net_salary": ("Financial", "field-net_salary"),
+    "salary_bank_name": ("Financial", "field-salary_bank_name"), "salary_account": ("Financial", "field-salary_account"),
+    "reference_1_name": ("References", "field-reference_1_name"), "reference_1_relation": ("References", "field-reference_1_relation"),
+    "reference_1_mobile": ("References", "field-reference_1_mobile"), "reference_2_name": ("References", "field-reference_2_name"),
+    "reference_2_relation": ("References", "field-reference_2_relation"), "reference_2_mobile": ("References", "field-reference_2_mobile"),
+    "communication_language": ("Communication", "field-communication_language"),
+    "requested_amount": ("Financial", "field-requested_amount"), "tenure_months": ("Financial", "field-tenure_months"),
+    "visit_date": ("PSR", "field-visit_date"), "officer": ("PSR", "field-officer"), "visit_notes": ("PSR", "field-visit_notes"),
+}
+FIELD_LABELS = {
+    "full_name": "Borrower full name", "mobile": "Mobile number", "email": "Email address",
+    "date_of_birth": "Date of birth / incorporation", "pan_number": "PAN",
+    "aadhaar_last_four": "Aadhaar last 4 digits", "occupation": "Occupation / business activity",
+    "employer_name": "Employer name", "employer_type": "Employer type", "designation": "Designation",
+    "employment_since": "Employed since", "employee_id": "Employee ID", "employment_type": "Employment type",
+    "gross_salary": "Gross monthly salary", "net_salary": "Net salary", "salary_bank_name": "Salary bank account bank name",
+    "salary_account": "Salary bank account available", "monthly_obligations": "Existing monthly obligations",
+    "requested_amount": "Requested amount", "tenure_months": "Tenure", "reference_1_name": "Reference 1 name",
+    "reference_1_relation": "Reference 1 relationship", "reference_1_mobile": "Reference 1 mobile number",
+    "reference_2_name": "Reference 2 name", "reference_2_relation": "Reference 2 relationship",
+    "reference_2_mobile": "Reference 2 mobile number", "communication_language": "Communication language",
+}
+
+
+def registry_rules():
+    """Return sorted executable rules; used by generated coverage tests/build lint."""
+    return list(STATIC_RULES.values())
+
+
+def validate_registry():
+    codes = [rule.get("rule_code") for rule in REGISTRY.get("rules", [])]
+    if len(codes) != len(set(codes)):
+        raise ValueError("Rule registry contains duplicate rule_code values")
+    for rule in REGISTRY.get("rules", []):
+        for key in ("rule_code", "label", "check_function", "tab", "field", "severity", "step", "test_id"):
+            if not rule.get(key):
+                raise ValueError(f"Registry rule {rule.get('rule_code')} is missing {key}")
+    for key in ("required_field", "required_section", "required_document", "no_open_query"):
+        template = TEMPLATES.get(key, {})
+        for name in ("label", "check_function", "tab", "field", "severity", "step", "test_id"):
+            if not template.get(name):
+                raise ValueError(f"Registry template {key} is missing {name}")
+    return True
+
+
+def _dynamic_rule(template_name, rule_code, label, tab, field, step, **values):
+    template = TEMPLATES[template_name]
+    return {"rule_code": rule_code, "label": label,
+            "check_function": template["check_function"], "tab": tab or template["tab"],
+            "field": field or template["field"], "severity": template["severity"],
+            "step": step or template["step"], "test_id": template["test_id"],
+            "validation_message": template["label"].format(label=label), **values}
+
+
+def build_application_rules(configuration):
+    """Expand effective product/workflow config into concrete UI mapped rules."""
+    rules = []
+    app_config = configuration.get("application_stage") or {}
+    sections = app_config.get("sections") or {}
+    mandatory_sections = app_config.get("mandatory_sections", configuration.get("required_sections", []))
+    configured_sections = dict(sections)
+    for section_code in mandatory_sections:
+        configured_sections.setdefault(section_code, {})
+    for section_code, section_rule in configured_sections.items():
+        if section_code == "co_applicants_guarantors":
+            continue
+        required_keys = section_rule.get("mandatory_fields")
+        if not required_keys:
+            required_keys = SECTION_REQUIRED_FIELDS.get(section_code, [])
+        for key in required_keys:
+            tab, field = FIELD_METADATA.get(key, ("Application", f"field-{key}"))
+            label = FIELD_LABELS.get(key, key.replace("_", " ").title())
+            rules.append(_dynamic_rule("required_field", f"APP_{section_code}_{key}".upper(), label,
+                tab, field, "Application Entry", section_code=section_code, field_key=key))
+        for key in section_rule.get("must_be_true_fields", []):
+            tab, field = FIELD_METADATA.get(key, ("Application", f"field-{key}"))
+            label = FIELD_LABELS.get(key, key.replace("_", " ").title())
+            rules.append(_dynamic_rule("required_field", f"APP_{section_code}_{key}_TRUE".upper(), label,
+                tab, field, "Application Entry", section_code=section_code, field_key=key, must_be_true=True))
+    for key, field_config in ((item.get("key"), item) for item in configuration.get("fields", [])):
+        if field_config.get("required") and key:
+            tab, field = FIELD_METADATA.get(key, ("Financial", f"field-{key}"))
+            rules.append(_dynamic_rule("required_field", f"APP_PRODUCT_{key}".upper(),
+                field_config.get("label") or key.replace("_", " ").title(), tab, field,
+                "Application Entry", product_field=key, options=field_config.get("options")))
+    for section_code in mandatory_sections:
+        tab = {"borrower": "Borrower", "employment_income": "Financial", "loan_details": "Financial",
+               "references": "References", "communication": "Communication"}.get(section_code, "Application")
+        rules.append(_dynamic_rule("required_section", f"APP_SECTION_{section_code}".upper(),
+            section_code.replace("_", " ").title(), tab, f"section-{section_code}", "Application Entry",
+            section_code=section_code))
+    for code in configuration.get("required_documents", []):
+        label = str(code).replace("_", " ").title()
+        rules.append(_dynamic_rule("required_document", f"APP_DOCUMENT_{code}".upper(), label,
+            "Documents", "document-category", "Documents Upload", document_code=str(code).lower()))
+    return rules
+
+
+def _present(value):
+    return value is not None and str(value).strip() != ""
+
+
+def evaluate_application_rules(configuration, product_fields=None, sections=None, documents=None, queries=None):
+    """Evaluate all required completion rules with one status/error contract."""
+    product_fields = product_fields or {}
+    sections = sections or {}
+    documents = documents or []
+    queries = queries or []
+    rules = build_application_rules(configuration or {})
+    for rule in rules:
+        kind = rule["check_function"]
+        code = rule["rule_code"]
+        done = False
+        if kind == "required_value":
+            if rule.get("product_field"):
+                value = product_fields.get(rule["product_field"])
+            else:
+                section = sections.get(rule.get("section_code"), {})
+                payload = section.get("payload", {})
+                key = rule.get("field_key")
+                value = payload.get(key, product_fields.get(key))
+            done = _present(value)
+            if done and rule.get("options"):
+                done = str(value) in {str(option) for option in rule["options"]}
+            if done and rule.get("must_be_true"):
+                done = value in (True, 1, "1") or str(value).lower() == "true"
+        elif kind == "section_complete":
+            done = sections.get(rule["section_code"], {}).get("completion_status") == "COMPLETE"
+        elif kind == "document_present":
+            done = any(str(document.get("category", "")).lower() == rule["document_code"]
+                       and document.get("review_status") != "REJECTED" for document in documents)
+        item = {**rule, "done": done, "status": "Done" if done else "Missing"}
+        if not done:
+            item["error"] = f"{rule['tab']} tab · {rule.get('validation_message') or rule['label']}"
+        rule["done"] = done
+        rule["status"] = item["status"]
+        if not done:
+            rule["error"] = item["error"]
+    if any(query.get("status") == "OPEN" for query in queries):
+        rule = _dynamic_rule("no_open_query", "APP_NO_OPEN_QUERY", "Resolve open application queries",
+            "Query", "query-subject", "Query Clearance")
+        rule.update(done=False, status="Missing", error="Query tab · Resolve open application queries")
+        rules.append(rule)
+    error = None if rules else "Application readiness rules are not configured for this product"
+    return {"items": rules, "required": len(rules), "complete": sum(bool(rule["done"]) for rule in rules),
+            "ready": bool(rules) and all(rule["done"] for rule in rules), "error": error}
+
+
+def missing_required_fields(rule, payload):
+    """Section save validator using the registry's required-value semantics."""
+    missing = [key for key in rule.get("mandatory_fields", []) if not _present(payload.get(key))]
+    missing.extend(key for key in rule.get("must_be_true_fields", [])
+                   if payload.get(key) not in (True, 1, "1") and str(payload.get(key)).lower() != "true")
+    return missing
+
+
+def section_validation_rule(configuration, section_code, configured_rule=None):
+    """Return section completion requirements from product config + registry defaults."""
+    configured_rule = configured_rule or ((configuration.get("application_stage") or {}).get("sections") or {}).get(section_code) or {}
+    required = configured_rule.get("mandatory_fields")
+    if not required:
+        required = SECTION_REQUIRED_FIELDS.get(section_code, [])
+    return {"mandatory_fields": list(required),
+            "must_be_true_fields": list(configured_rule.get("must_be_true_fields", []))}
+
+
+def check_registered_rule(rule_code, value=None, **context):
+    """Execute scalar/policy validators through registered check_function keys."""
+    rule = STATIC_RULES[rule_code]
+    kind = rule["check_function"]
+    try:
+        numeric = Decimal(str(value))
+        lower = Decimal(str(context.get("minimum"))) if context.get("minimum") is not None else None
+        upper = Decimal(str(context.get("maximum"))) if context.get("maximum") is not None else None
+    except (InvalidOperation, TypeError, ValueError):
+        numeric, lower, upper = None, None, None
+    if kind == "mobile_format":
+        return isinstance(value, str) and len(value) == 10 and value.isdigit() and value[0] in "6789"
+    if kind == "pan_format":
+        if value is None:
+            return True
+        text = str(value).upper()
+        return len(text) == 10 and text[:5].isalpha() and text[5:9].isdigit() and text[9].isalpha()
+    if kind in {"amount_range", "tenure_range", "numeric_range"}:
+        return numeric is not None and (lower is None or numeric >= lower) and (upper is None or numeric <= upper)
+    if kind == "age_range":
+        return numeric is not None and (lower is None or numeric >= lower) and (upper is None or numeric <= upper)
+    if kind == "allowed_value":
+        return value in context.get("allowed_values", [])
+    if kind == "minimum_value":
+        return numeric is not None and lower is not None and numeric >= lower
+    if kind == "maximum_value":
+        return numeric is not None and upper is not None and numeric <= upper
+    if kind == "apr_not_below_nominal":
+        apr, nominal = context.get("apr"), context.get("nominal")
+        return apr is not None and nominal is not None and Decimal(str(apr)) >= Decimal(str(nominal))
+    if kind == "fee_lock_or_kfs_reissue":
+        return context.get("accepted") == context.get("current") or bool(context.get("kfs_reissued"))
+    if kind == "configured_target":
+        return value in context.get("configured_targets", [])
+    if kind == "decimal_equal":
+        return context.get("expected") is not None and context.get("actual") is not None and Decimal(str(context["expected"])) == Decimal(str(context["actual"]))
+    if kind == "reason_code":
+        return value in context.get("active_reason_codes", [])
+    if kind == "different_employee":
+        return context.get("maker") is not None and context.get("checker") is not None and str(context["maker"]) != str(context["checker"])
+    if kind == "idempotent_once":
+        return context.get("effect_count") == 1 and context.get("event_count") == 1
+    raise KeyError(f"Unimplemented registry check function: {kind}")
+
+
+validate_registry()

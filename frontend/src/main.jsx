@@ -14,7 +14,7 @@ import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
-import {buildSalesSubmissionReadiness} from './applicationReadiness';
+import {applicationReadinessState} from './applicationReadiness';
 import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
 import './style.css';
 import './shell.css';
@@ -447,6 +447,8 @@ function App() {
   const [detail, setDetail] = useState(null);
   const [history, setHistory] = useState([]);
   const [sections, setSections] = useState({});
+  const [readinessResult,setReadinessResult]=useState(null);
+  const [readinessError,setReadinessError]=useState('');
   const [documents, setDocuments] = useState([]);
   const [documentPacks,setDocumentPacks]=useState([]);
   const [insuranceStatus,setInsuranceStatus]=useState([]);
@@ -495,12 +497,15 @@ function App() {
       if (number) {
         const path = base + '/cases/' + encodeURIComponent(number);
         const [record, movements] = await Promise.all([request(path), request(path + '/history')]);
-        const [savedSections, files, openQueries, stageHeader, staff] = await Promise.all([
+        const [savedSections, files, openQueries, stageHeader, staff, readiness] = await Promise.all([
           request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
           request(path + '/queries').catch(()=>[]),
           request('/los/application/case-header?branch_id='+branch+'&application_number='+encodeURIComponent(number)).catch(()=>null),
-          canManageSourcing ? request('/los/application/branches/'+branch+'/sourcing-employees').catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
+          canManageSourcing ? request('/los/application/branches/'+branch+'/sourcing-employees').catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]}),
+          request(path + '/readiness').then(response=>({response})).catch(failure=>({error:failure.message}))
         ]);
+        setReadinessResult(readiness.response||null);
+        setReadinessError(readiness.error||readiness.response?.error||'');
         const employeeItems=(staff.items||[]).map(item=>({...item,name:item.name||item.full_name,
           emp_code:item.emp_code||item.employee_code,role:item.role||item.role_code}));
         const creatorId=stageHeader?.created_by??record.user_id;
@@ -544,7 +549,7 @@ function App() {
     } catch (failure) {setError(failure.message);}
   }
   useEffect(() => {
-    setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');
+    setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');setReadinessResult(null);setReadinessError('');
     load();
   }, [session, branch, page]);
   useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
@@ -615,6 +620,7 @@ function App() {
   }
   async function submitCase() {
     setError('');
+    if(!canSubmitFromReadiness){setError('Application readiness is unavailable or incomplete. Complete the listed requirements before submission.');return;}
     const missing=salesReadiness.filter(item=>!item.done);
     if(missing.length){
       const item=missing[0];
@@ -637,6 +643,10 @@ function App() {
   }
   function goToReadinessItem(item) {
     setDetailTab(item.tab);
+    if(item.field?.startsWith('field-')){
+      const key=item.field.slice(6);
+      setFieldErrors(current=>({...current,[key]:item.error||`${item.label} is required`}));
+    }
     window.setTimeout(()=>{const target=item.field?document.getElementById(item.field):null;target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});},80);
   }
   async function saveSourcingChange(event) {
@@ -794,7 +804,12 @@ function App() {
     (session?.role_codes||[]).some(role=>['ADMIN','SUPER_ADMIN'].includes(role));
   const showSalesSubmissionAction = String(effectiveCaseStage||'').trim().toLowerCase()==='application' &&
     String(activeSubstage||'').trim().toLowerCase()==='sales submission' && canSubmitApplication;
-  const salesReadiness = buildSalesSubmissionReadiness({configuration:detail?.product_configuration||detail?.configuration||{},productFields:detail?.product_fields||{},sections,queries,documents});
+  const readinessState=applicationReadinessState(readinessResult,readinessError);
+  const salesReadiness = readinessState.items;
+  const canSubmitFromReadiness=readinessState.canSubmit;
+  const summaryProductName=detail?.product_name||detail?.product_code||detail?.product_configuration?.product_name||detail?.product_fields?.product_name||'Not recorded';
+  const summaryAmount=detail?.requested_amount??detail?.amount??detail?.product_fields?.requested_amount;
+  const summaryTenure=detail?.tenure_months??detail?.product_fields?.tenure_months;
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
@@ -1011,7 +1026,7 @@ function App() {
     Financial: ['employment_income', [
       ['employer_name','Employer name','text'],['employer_type','Employer type','text'],['designation','Designation','text'],
       ['employment_since','Employed since','date'],['employee_id','Employee ID','text'],
-      ['employment_type','Employment type','select',detail?.configuration?.fields?.find(field=>field.key==='employment_type')?.options||['Salaried']],
+      ['employment_type','Employment type','select',detail?.product_configuration?.fields?.find(field=>field.key==='employment_type')?.options||detail?.configuration?.fields?.find(field=>field.key==='employment_type')?.options||['Salaried']],
       ['gross_salary','Gross monthly salary (₹)','number'],['net_salary','Net salary (₹)','number'],['other_income','Other monthly income (₹)','number'],
       ['monthly_obligations','Existing monthly obligations (₹)','number'],['salary_bank_name','Salary bank account bank name','text'],
       ['salary_account','Salary bank account available','select',['Yes','No']]]],
@@ -1027,7 +1042,7 @@ function App() {
     Disbursement: ['disbursement', [['beneficiary_name','Beneficiary name','text'],['bank_account_last_four','Beneficiary account last 4 digits','text'],['ifsc','IFSC','text'],['payment_mode','Payment mode','select',['NEFT','RTGS','IMPS','Other']],['maker_remarks','Maker remarks','textarea']]],
     QC: ['qc', [['identity_verified','Identity documents checked','select',['Yes','No']],['loan_documents_verified','Loan documents checked','select',['Yes','No']],['disbursement_verified','Disbursement evidence checked','select',['Yes','No']],['review_remarks','QC review remarks','textarea']]],
   };
-  sectionDefinitions['Product details'] = ['product_details', (detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
+  sectionDefinitions['Product details'] = ['product_details', (detail?.product_configuration?.fields || detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
   const psrFormTab = ({business:'PSR Business',residence:'PSR Residence',address:'PSR Address'})[psrSubTab];
   const detailTabSection = detailTab === 'PSR' && psrFormTab ? psrFormTab :
     ({'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC'}[detailTab]
@@ -1094,9 +1109,9 @@ function App() {
           </button>
           <div className="case-summary-item"><span>Branch</span><strong title={detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
           <div className="case-summary-item"><span>SM / BM</span><strong title={detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
-          <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(detail.product_name||detail.product_code)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(detail.product_name||detail.product_code)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
-          <div className="case-summary-item"><span>Amount</span><strong title={formatIndianAmount(detail.requested_amount??detail.amount)}>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
-          <div className="case-summary-item"><span>Tenure</span><strong title={`${detail.tenure_months||'—'} months`}>{detail.tenure_months||'—'} months</strong></div>
+          <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(summaryProductName)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(summaryProductName)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
+          <div className="case-summary-item"><span>Amount</span><strong title={formatIndianAmount(summaryAmount)}>{formatIndianAmount(summaryAmount)}</strong></div>
+          <div className="case-summary-item"><span>Tenure</span><strong title={`${summaryTenure??'Not recorded'} months`}>{summaryTenure??'Not recorded'} months</strong></div>
           <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong title={`${stageLabels[effectiveCaseStage]||effectiveCaseStage} · ${detail.status}`}><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
           <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
             {canManageSourcing&&<section className="application-sourcing-change">
@@ -1145,12 +1160,13 @@ function App() {
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
           {showSalesSubmissionAction && <>
             <section className="sales-readiness" aria-labelledby="sales-readiness-title">
-              <div className="section-title"><div><span className="eyebrow">BEFORE SUBMISSION</span><h3 id="sales-readiness-title">Application readiness</h3></div><span className="status-pill">{salesReadiness.filter(item=>item.done).length} / {salesReadiness.length} complete</span></div>
-              <ul>{salesReadiness.map(item=><li key={item.id} className={item.done?'readiness-done':'readiness-missing'}>
+              <div className="section-title"><div><span className="eyebrow">BEFORE SUBMISSION</span><h3 id="sales-readiness-title">Application readiness</h3></div><span className="status-pill">{readinessState.error?'Unavailable':`${readinessState.completed} / ${readinessState.required} complete`}</span></div>
+              {readinessState.error&&<p className="field-error" role="alert">Readiness could not be confirmed. Submission is disabled. {readinessState.error}</p>}
+              <ul>{salesReadiness.map(item=><li key={item.rule_code} className={item.done?'readiness-done':'readiness-missing'}>
                 <span>{item.done?'Done':'Missing'} · {item.tab} · {item.label}</span>{!item.done&&<button type="button" className="text-button" onClick={()=>goToReadinessItem(item)}>Go to</button>}
               </li>)}</ul>
             </section>
-            <button className="accent" onClick={submitCase} disabled={busy||salesReadiness.some(item=>!item.done)}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>
+            <button className="accent" onClick={submitCase} disabled={busy||!canSubmitFromReadiness}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>
           </>}
         </section>
         {isCurrentSubstage && detail.stage === 'Pre-Ops' && session?.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
@@ -1177,7 +1193,7 @@ function App() {
             finally {setBusy(false);}
           }}>
             <h2>Sanction decision</h2>
-            <label>Decision<select name="decision"><option value="APPROVE">Approve</option><option value="DECLINE">Decline</option></select></label>
+            <label>Decision<select id="approval-decision" name="decision"><option value="APPROVE">Approve</option><option value="DECLINE">Decline</option></select></label>
             <div className="form-grid">
               <label>Sanctioned amount<input name="sanctioned_amount" type="number" min="1" step="0.01" /></label>
               <label>Annual interest rate (%)<input name="annual_interest_rate" type="number" min="0.0001" max="100" step="0.0001" /></label>
@@ -1207,7 +1223,7 @@ function App() {
           <button className="accent" disabled={busy}>Complete Post-Ops</button>
         </form>}
         {isCurrentSubstage && detail.stage === 'Disbursal' && detail.status === 'Ready for Disbursement' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'DISBURSEMENT') && <form className="panel entry" onSubmit={event=>{event.preventDefault();workflowAction('disburse',Object.fromEntries(new FormData(event.currentTarget)));}}>
-          <h2>Disbursement request and payout</h2><div className="form-grid"><label>Net payout amount (₹)<input name="amount" type="number" min="0.01" max={detail.fee_breakup?.net_disbursal} step="0.01" defaultValue={detail.fee_breakup?.net_disbursal||''} readOnly required /></label><label>Bank transaction reference<input name="reference" maxLength="100" required /></label></div>
+          <h2>Disbursement request and payout</h2><div className="form-grid"><label>Net payout amount (₹)<input id="payout-amount" name="amount" type="number" min="0.01" max={detail.fee_breakup?.net_disbursal} step="0.01" defaultValue={detail.fee_breakup?.net_disbursal||''} readOnly required /></label><label>Bank transaction reference<input id="payout-reference" name="reference" maxLength="100" required /></label></div>
           <label>Disbursement remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label><button className="accent" disabled={busy}>Submit payout for approval</button>
         </form>}
         {isCurrentSubstage && detail.stage === 'QC' && detail.status === 'Pending QC' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'QC') && <div className="panel entry"><h2>Quality check</h2><div className="form-grid"><label>QC remarks<textarea id="qc-remarks" minLength="2" maxLength="500" defaultValue="" /></label><label>Failed Post-Ops step<select id="qc-failed-step" defaultValue={(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[])[0]?.label||''}>{(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[]).map(step=><option key={step.code} value={step.label}>{step.label}</option>)}</select></label></div><div className="button-row"><button className="accent" disabled={busy} onClick={()=>workflowAction('qc_complete',{remarks:document.getElementById('qc-remarks')?.value||''})}>Pass QC · Continue to Disbursal</button><button className="secondary" disabled={busy} onClick={()=>workflowAction('qc_rework',{remarks:document.getElementById('qc-remarks')?.value||'',failed_postops_step:document.getElementById('qc-failed-step')?.value||''})}>Return failed Post-Ops step for rework</button></div></div>}
