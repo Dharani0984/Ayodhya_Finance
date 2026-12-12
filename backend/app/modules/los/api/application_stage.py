@@ -512,7 +512,7 @@ def create_application_stage_router(actor_dependency):
             if current["application_number"]:
                 number = current["application_number"]
             else:
-                connection.execute(text("INSERT INTO application_number_counters (branch_id, product_code, year, last_value) VALUES (:branch, :product, :year, 0) ON DUPLICATE KEY UPDATE last_value=last_value"),
+                connection.execute(text("INSERT INTO application_number_counters (branch_id, product_code, `year`, `last_value`) VALUES (:branch, :product, :year, 0) ON DUPLICATE KEY UPDATE `last_value`=`last_value`"),
                     {"branch": current["branch_id"], "product": current["product_code"], "year": year})
                 counter = connection.execute(select(counters).where(counters.c.branch_id == current["branch_id"],
                     counters.c.product_code == current["product_code"], counters.c.year == year).with_for_update()).mappings().one()
@@ -807,7 +807,7 @@ def create_application_stage_router(actor_dependency):
         receipt_counters = table("los", "application_stage_receipt_counters")
         receipt_year = payment_date.year
         with database("los").begin() as connection:
-            connection.execute(text("INSERT INTO application_stage_receipt_counters (branch_id, year, last_value) VALUES (:branch, :year, 0) ON DUPLICATE KEY UPDATE last_value=last_value"),
+            connection.execute(text("INSERT INTO application_stage_receipt_counters (branch_id, `year`, `last_value`) VALUES (:branch, :year, 0) ON DUPLICATE KEY UPDATE `last_value`=`last_value`"),
                 {"branch": row["branch_id"], "year": receipt_year})
             counter = connection.execute(select(receipt_counters).where(
                 receipt_counters.c.branch_id == row["branch_id"],
