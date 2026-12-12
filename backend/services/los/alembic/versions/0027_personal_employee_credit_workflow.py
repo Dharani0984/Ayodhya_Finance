@@ -58,7 +58,10 @@ def upgrade():
         sa.Column("priority", sa.String(24), nullable=False, server_default="NORMAL"),
         sa.Column("tat_started_at", sa.DateTime()), sa.Column("tat_due_at", sa.DateTime()),
         sa.Column("tat_paused_at", sa.DateTime()), sa.Column("tat_breached", sa.Boolean(), nullable=False, server_default=sa.false()),
-        sa.Column("step_state", sa.JSON(), nullable=False, server_default="{}"),
+        # MySQL rejects defaults on JSON columns on supported server versions.
+        # The service supplies {} on its first insert, so keep the column
+        # non-nullable without a database-level JSON default.
+        sa.Column("step_state", sa.JSON(), nullable=False),
         sa.Column("decision_locked_at", sa.DateTime()), sa.Column("updated_at", sa.DateTime(), nullable=False),
     )
     op.create_table(
