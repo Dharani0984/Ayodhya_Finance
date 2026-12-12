@@ -19,6 +19,8 @@ test('application case opens with compact ribbon, summary and configured workflo
   const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',
     sourcing_employee_name_snapshot:'Sample BM',sourcing_employee_role_snapshot:'BM',product_code:'PERSONAL_LOAN',
     product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,
+    product_configuration:{required_documents:['aadhaar','pan','address_proof','photograph','salary_slips','employment_id']},
+    document_checklist:[],
     stage:'Application',sub_stage:'Application Entry',status:'Draft',created_at:'2026-12-11T10:00:00Z',step_state:{'Lead Registration':'Completed','Application Entry':'In Progress'}};
   await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
   await page.route('**/api/**',async route=>{
@@ -63,6 +65,13 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('heading',{name:'Application documents'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Borrower'})).toHaveCount(0);
   await expect(page.locator('.pack-management')).toHaveCount(0);
+  const documentCategory=page.getByLabel('Document category');
+  for(const [code,label] of [['aadhaar','Aadhaar'],['pan','PAN'],['address_proof','Address Proof'],['photograph','Photograph'],['salary_slips','Salary Slips'],['employment_id','Employment ID']]){
+    await expect(documentCategory.locator(`option[value="${code}"]`)).toHaveText(label);
+  }
+  await expect(documentCategory).toHaveValue('aadhaar');
+  await documentCategory.selectOption('employment_id');
+  await expect(documentCategory).toHaveValue('employment_id');
   await expect(page.getByRole('button',{name:'Verify'})).toBeVisible();
   await page.getByRole('button',{name:'Verify'}).click();
   await expect(page.getByText('VERIFIED')).toBeVisible();
