@@ -46,6 +46,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [activeCase,setActiveCase]=useState(null);
   const [detail,setDetail]=useState(null);
   const [tab,setTab]=useState('Summary');
+  const [psrSubTab,setPsrSubTab]=useState('business');
+  const [customSubTab,setCustomSubTab]=useState('');
   const [draft,setDraft]=useState({});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
