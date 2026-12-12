@@ -47,7 +47,10 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
     ? await response.json().catch(() => null) : null;
   if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
   if (!response.ok || data === null) {
-    const message = data?.detail || (response.status >= 500
+    const detailMessage=Array.isArray(data?.detail)
+      ? data.detail.map(item=>item?.msg||item?.loc?.join('.')||'Invalid request').join('; ')
+      : data?.detail;
+    const message = detailMessage || (response.status >= 500
       ? `The API returned HTTP ${response.status}. Check the FastAPI terminal for the request traceback.`
       : data === null
         ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
@@ -434,16 +437,23 @@ function App() {
       if (number) {
         const path = base + '/cases/' + encodeURIComponent(number);
         const [record, movements] = await Promise.all([request(path), request(path + '/history')]);
-        const [savedSections, files, openQueries] = await Promise.all([
+        const [savedSections, files, openQueries, stageHeader, staff] = await Promise.all([
           request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
-          request(path + '/queries').catch(()=>[])
+          request(path + '/queries').catch(()=>[]),
+          request('/los/application/case-header?branch_id='+record.branch_id+'&application_number='+encodeURIComponent(number)).catch(()=>null),
+          canManageSourcing ? request('/org/employees?branch_id='+record.branch_id).catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]})
         ]);
-        setDetail(record);
-        if(canManageSourcing&&!record.sourcing_employee_id){
-          try {
-            const staff=await request('/los/application/branches/'+record.branch_id+'/sourcing-employees');
-            setSourcingEmployees(staff.items||[]);setSourcingLoadError('');
-          } catch(failure) {setSourcingEmployees([]);setSourcingLoadError(failure.message);}
+        const employeeItems=staff.items||[];
+        const createdByEmployee=employeeItems.find(item=>Number(item.id)===Number(stageHeader?.created_by));
+        const enrichedRecord={...record,...(stageHeader||{}),
+          created_by_name:stageHeader?.created_by_name||createdByEmployee?.name||record.created_by_name,
+          source:stageHeader?.source_name_code||stageHeader?.source||record.source};
+        setDetail(enrichedRecord);
+        if(canManageSourcing&&stageHeader?.application_stage_case_id&&!stageHeader?.sourcing_employee_id){
+          const activeStaff=employeeItems.filter(item=>Number(item.branch_id)===Number(record.branch_id)
+            &&String(item.status||'').toLowerCase()==='active'&&['SM','BM'].includes(String(item.role||'').toUpperCase()));
+          setSourcingEmployees(activeStaff);
+          setSourcingLoadError(staff.error||'');
         } else {setSourcingEmployees([]);setSourcingLoadError('');}
         setHistory(movements);
         setSections(Object.fromEntries(savedSections.map(item => [item.section_code, item])));
@@ -523,7 +533,8 @@ function App() {
   async function saveSourcingChange(event) {
     event.preventDefault();setBusy(true);setError('');setSourcingNotice('');
     try {
-      await request('/los/application/cases/'+detail.id+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
+      if(!detail.application_stage_case_id) throw new Error('This application is not linked to an Application-stage case, so sourcing assignment is unavailable.');
+      await request('/los/application/cases/'+detail.application_stage_case_id+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
       setSourcingChange({employee_id:'',reason:''});setSourcingNotice('Sourcing officer assigned.');await load();
     } catch(failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -932,11 +943,11 @@ function App() {
           <div className="case-summary-item"><span>Amount</span><strong>{formatIndianAmount(detail.requested_amount??detail.amount)}</strong></div>
           <div className="case-summary-item"><span>Tenure</span><strong>{detail.tenure_months||'—'} months</strong></div>
           <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
-          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
-            {!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot&&canManageSourcing&&<section className="application-sourcing-change">
+          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source_name_code||detail.source||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
+            {detail.application_stage_case_id&&!detail.sourcing_employee_id&&!detail.sourcing_employee_name_snapshot&&canManageSourcing&&<section className="application-sourcing-change">
               <strong>Assign sourcing officer · SM / BM</strong>
               <form className="form-grid" onSubmit={saveSourcingChange}>
-                <label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={event=>setSourcingChange({...sourcingChange,employee_id:event.target.value})}><option value="">Choose officer</option>{sourcingEmployees.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.employee_code} · {item.role_code}</option>)}</select></label>
+                <label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={event=>setSourcingChange({...sourcingChange,employee_id:event.target.value})}><option value="">Choose officer</option>{sourcingEmployees.map(item=><option key={item.id} value={item.id}>{item.name} · {item.emp_code} · {item.role}</option>)}</select></label>
                 {sourcingLoadError?<small className="sourcing-load-error" role="alert">{sourcingLoadError}</small>:!sourcingEmployees.length&&<div className="sourcing-empty-state"><small>No active SM / BM is assigned to this branch. Add one in Employee Access first.</small><button type="button" className="secondary" onClick={()=>selectAdminPage('access')}>Open Employee Access</button></div>}
                 <label>Reason<input required minLength="3" maxLength="500" value={sourcingChange.reason} onChange={event=>setSourcingChange({...sourcingChange,reason:event.target.value})}/></label>
                 <button className="accent" disabled={busy||!sourcingEmployees.length}>Save assignment</button>

@@ -13,7 +13,7 @@ from sqlalchemy import or_, select, text
 
 from app.modules.identity_org.public import (
     accessible_branches, branch_snapshot, branch_sourcing_employees,
-    employee_snapshot, has_role, branch_access, identify,
+    employee_snapshot, employee_brief, has_role, branch_access, identify,
 )
 from app.modules.product_policy.public import (
     calculate_fee_breakup, get_application_product,
@@ -240,6 +240,32 @@ def create_application_stage_router(actor_dependency):
             products.append(item)
         return {"branches": branches, "employees": employees, "products": products,
             "duplicate_override_reasons": list_reason_codes("DUPLICATE_OVERRIDE", "Application")}
+
+    @router.get("/case-header")
+    def case_header(branch_id: int, application_number: str, user: int = Depends(actor_dependency)):
+        ensure_branch(user, branch_id)
+        with database("los").connect() as connection:
+            row = connection.execute(select(stages).where(
+                stages.c.branch_id == branch_id,
+                stages.c.application_number == application_number,
+                stages.c.deleted_at.is_(None)
+            )).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, "Application-stage case link not found")
+        creator = employee_brief(user, branch_id, row["created_by"]) if row.get("created_by") else None
+        values = dict(row)
+        return {
+            "application_stage_case_id": values["id"],
+            "source": values.get("source"),
+            "source_name_code": values.get("source_name_code"),
+            "created_by": values.get("created_by"),
+            "created_by_name": creator.get("full_name") if creator else None,
+            "created_at": values.get("created_at"),
+            "sourcing_employee_id": values.get("sourcing_employee_id"),
+            "sourcing_employee_name_snapshot": values.get("sourcing_employee_name_snapshot"),
+            "sourcing_employee_code_snapshot": values.get("sourcing_employee_code_snapshot"),
+            "sourcing_employee_role_snapshot": values.get("sourcing_employee_role_snapshot"),
+        }
 
     @router.get("/branches/{branch_id}/sourcing-employees")
     def source_employees(branch_id: int, user: int = Depends(actor_dependency)):

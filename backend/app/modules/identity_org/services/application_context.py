@@ -109,3 +109,14 @@ def branch_snapshot(user_id: int, branch_id: int):
 def employee_snapshot(user_id: int, branch_id: int, employee_id: int):
     rows = branch_sourcing_employees(user_id, branch_id)
     return next((row for row in rows if row["id"] == employee_id), None)
+
+
+def employee_brief(user_id: int, branch_id: int, employee_id: int):
+    """Return the display identity for a case actor after branch access is checked."""
+    from app.modules.identity_org.services.identity_service import branch_access
+    branch_access(user_id, branch_id)
+    users = table("identity", "users")
+    with database("identity").connect() as connection:
+        row = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name)
+            .where(users.c.id == employee_id)).mappings().one_or_none()
+    return dict(row) if row else None
