@@ -16,6 +16,19 @@ import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavi
 import './style.css';
 import './shell.css';
 
+const retiredLoginFeeNames = new Set(['login fee', 'login_fee', 'login_fee_received']);
+function isRetiredLoginFeeStep(step) {
+  const values = typeof step === 'string' ? [step] : [step?.label, step?.code, step?.name];
+  return values.some(value => retiredLoginFeeNames.has(String(value || '').trim().toLowerCase()));
+}
+function withoutRetiredLoginFee(stage) {
+  return {
+    ...stage,
+    sub_stages: Array.isArray(stage.sub_stages) ? stage.sub_stages.filter(step => !isRetiredLoginFeeStep(step)) : stage.sub_stages,
+    steps: Array.isArray(stage.steps) ? stage.steps.filter(step => !isRetiredLoginFeeStep(step)) : stage.steps,
+  };
+}
+
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
   const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const headers={'X-Request-ID':requestId};
@@ -504,13 +517,13 @@ function App() {
     Disbursal:['Bank Verification (penny-drop)','Disbursement Request','Disbursement Approval','Payout (UTR)']
   };
   const configuredStages=workflowData.configuration?.stages||[];
-  const stageDefinitions=configuredStages.length?configuredStages.slice().sort((a,b)=>a.sort_order-b.sort_order):[];
+  const stageDefinitions=configuredStages.length?configuredStages.map(withoutRetiredLoginFee).slice().sort((a,b)=>a.sort_order-b.sort_order):[];
   const stages=stageDefinitions.length?stageDefinitions.filter(item=>item.active).map(item=>item.code):fallbackStages;
   const stageSubstages=stageDefinitions.length?Object.fromEntries(stageDefinitions.map(item=>[item.code,item.sub_stages])):fallbackSubstages;
   const stageLabels=Object.fromEntries(stageDefinitions.map(item=>[item.code,item.label]));
   const openWorkflowStage = stageName => {
     inspectStage(stageName);
-    setViewedSubstage(stageName === detail?.stage ? detail.sub_stage : stageDefinitions.find(item=>item.code===stageName)?.entry_substage || stageSubstages[stageName]?.[0] || '');
+    setViewedSubstage(stageName === effectiveCaseStage ? currentCaseSubstage : stageDefinitions.find(item=>item.code===stageName)?.entry_substage || stageSubstages[stageName]?.[0] || '');
     setDetailTab('Stage');
   };
   const review = {
@@ -531,13 +544,15 @@ function App() {
     if (choice === 'Today') return day === today;
     return day.slice(0, 7) === (choice === 'This month' ? today : businessDate.format(lastMonth)).slice(0, 7);
   }
-  const productWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
+  const rawProductWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
+  const productWorkflow={...rawProductWorkflow,stages:(rawProductWorkflow.stages||[]).map(withoutRetiredLoginFee)};
+  const currentCaseSubstage=isRetiredLoginFeeStep(detail?.sub_stage)?'Sales Submission':detail?.sub_stage;
   const caseWorkflowStages=(productWorkflow.stages?.length?productWorkflow.stages:stageDefinitions)
     .filter(item=>item.active!==false).slice().sort((a,b)=>a.sort_order-b.sort_order);
   const rawCaseStage=detail?.stage||detail?.current_stage||detail?.stage_code;
   const matchingCaseStage=caseWorkflowStages.find(item=>(item.steps||[]).some(step=>
-      step.label===detail?.sub_stage||step.code===detail?.sub_stage)
-    ||(item.sub_stages||[]).some(step=>(typeof step==='string'?step:step?.label)===detail?.sub_stage));
+      step.label===currentCaseSubstage||step.code===currentCaseSubstage)
+    ||(item.sub_stages||[]).some(step=>(typeof step==='string'?step:step?.label)===currentCaseSubstage));
   const effectiveCaseStage=caseWorkflowStages.some(item=>item.code===rawCaseStage)
     ? rawCaseStage
     : matchingCaseStage?.code||caseWorkflowStages.find(item=>item.code?.toLowerCase()==='application')?.code
@@ -621,10 +636,10 @@ function App() {
     ...documents.flatMap(item=>[{key:'upload-'+item.id,time:item.uploaded_at,actor:'Employee '+item.uploaded_by,action:'Uploaded · '+item.file_name,detail:item.stage+' / '+item.sub_stage},...(item.reviewed_at?[{key:'review-'+item.id,time:item.reviewed_at,actor:'Employee '+item.reviewed_by,action:'Document '+item.review_status.toLowerCase()+' · '+item.file_name,detail:item.review_remarks||item.category}]:[])]),
   ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
   const activeSubstage = viewedStage && detail
-    ? viewedSubstage || (viewedStage === effectiveCaseStage ? detail.sub_stage : stageSubstages[viewedStage]?.[0])
+    ? (isRetiredLoginFeeStep(viewedSubstage)?'Sales Submission':viewedSubstage) || (viewedStage === effectiveCaseStage ? currentCaseSubstage : stageSubstages[viewedStage]?.[0])
     : '';
   const isCurrentSubstage = Boolean(detail && viewedStage === effectiveCaseStage &&
-    activeSubstage?.toLowerCase() === detail.sub_stage?.toLowerCase());
+    activeSubstage?.toLowerCase() === currentCaseSubstage?.toLowerCase());
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
@@ -733,7 +748,7 @@ function App() {
       onToggle:()=>openWorkflowStage(stageItem.code),
       children:stepRows.map((step,stepIndex)=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
-          (step.label===detail?.sub_stage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===detail?.sub_stage)?'Completed':'Pending');
+          (step.label===currentCaseSubstage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===currentCaseSubstage)?'Completed':'Pending');
         const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
