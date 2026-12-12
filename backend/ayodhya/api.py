@@ -67,6 +67,11 @@ class CaseInput(BaseModel):
     longitude: Decimal | None = Field(default=None, ge=-180, le=180, decimal_places=6)
 
 
+class CaseSourcingChangeInput(BaseModel):
+    employee_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
 @app.get("/api/project-checklist")
 def project_checklist(user: Actor):
     items = table("los", "project_checklist")
@@ -812,6 +817,76 @@ def case_detail(branch: int, number: str, user: Actor):
     }
 
 
+@app.put("/api/branches/{branch}/cases/{number}/sourcing")
+def change_case_sourcing(branch: int, number: str, data: CaseSourcingChangeInput, user: Actor):
+    branch_access(user, branch, {"BM", "ADMIN", "SUPER_ADMIN"})
+    record = case_detail(branch, number, user)
+    if not data.reason.strip():
+        raise HTTPException(422, "Enter a reason to change the sourcing employee")
+
+    users = table("identity", "users")
+    assignments = table("identity", "user_branch_roles")
+    roles = table("identity", "roles")
+    with database("identity").connect() as connection:
+        employee = connection.execute(select(
+            users.c.id, users.c.full_name, users.c.employee_code, roles.c.code.label("role_code")
+        ).select_from(users.join(assignments, assignments.c.user_id == users.c.id)
+            .join(roles, roles.c.id == assignments.c.role_id)).where(
+                users.c.id == data.employee_id,
+                assignments.c.branch_id == branch,
+                func.lower(users.c.status) == "active",
+                roles.c.code.in_(("SM", "BM"))
+            )).mappings().first()
+    if employee is None:
+        raise HTTPException(422, "Choose an active SM or BM assigned to this branch")
+
+    cases = table("los", "application_details")
+    stage_cases = table("los", "application_stage_cases")
+    stage_history = table("los", "application_stage_history")
+    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+    old_id = record.get("sourced_by_user_id")
+    old_name = None
+    with database("los").begin() as connection:
+        current = connection.execute(select(cases).where(cases.c.id == record["id"]).with_for_update()).mappings().one()
+        old_id = current.get("sourced_by_user_id")
+        linked_stage = connection.execute(select(stage_cases).where(
+            stage_cases.c.legacy_application_id == record["id"]
+        ).with_for_update()).mappings().first()
+        connection.execute(cases.update().where(cases.c.id == record["id"]).values(
+            sourced_by_user_id=employee["id"]))
+        if linked_stage:
+            old_name = linked_stage.get("sourcing_employee_name_snapshot")
+            connection.execute(stage_cases.update().where(stage_cases.c.id == linked_stage["id"]).values(
+                sourcing_employee_id=employee["id"],
+                sourcing_employee_name_snapshot=employee["full_name"],
+                sourcing_employee_code_snapshot=employee["employee_code"],
+                sourcing_employee_role_snapshot=employee["role_code"],
+                updated_at=stamp,
+            ))
+            connection.execute(stage_history.insert().values(
+                case_id=linked_stage["id"], actor_id=user,
+                action="SOURCING_EMPLOYEE_CHANGED", from_step=linked_stage["step"],
+                to_step=linked_stage["step"], from_status=linked_stage["status"],
+                to_status=linked_stage["status"], reason=data.reason.strip(),
+                details={"old_employee_id": old_id, "old_employee_name": old_name,
+                         "new_employee_id": employee["id"], "new_employee_name": employee["full_name"]},
+                created_at=stamp,
+            ))
+    from app.modules.audit.public import make_event, publish_event
+    actor_roles = ",".join(sorted(item["code"] for item in identify(user))) or "UNKNOWN"
+    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user,
+        actor_name=f"Employee {user}", actor_role=actor_roles, occurred_at=stamp.isoformat(),
+        module="los", entity="application", entity_id=str(record["id"]),
+        action="SOURCING_EMPLOYEE_CHANGED", branch_id=branch,
+        old_value={"employee_id": old_id, "name": old_name},
+        new_value={"employee_id": employee["id"], "name": employee["full_name"],
+                   "employee_code": employee["employee_code"], "role": employee["role_code"]},
+        reason=data.reason.strip()))
+    return {"application_id": record["id"], "sourcing_employee": {
+        "id": employee["id"], "name": employee["full_name"],
+        "employee_code": employee["employee_code"], "role": employee["role_code"]}}
+
+
 @app.get("/api/branches/{branch}/entry-options")
 def entry_options(branch: int, user: Actor):
     branch_access(user, branch, {"SM", "BM"})
@@ -1037,6 +1112,7 @@ def save_application_section(branch: int, number: str, section_code: str,
         )):
             raise HTTPException(422, "All QC verification checks must be Yes")
     loan_update = None
+    product_field_values = {}
     if section_code == "borrower":
         name = str(payload.get("full_name", record["customer_name"])).strip()
         if len(name) < 2:
@@ -1051,6 +1127,11 @@ def save_application_section(branch: int, number: str, section_code: str,
             "email": str(payload.get("email", record.get("customer_email") or "")).strip().lower() or None,
             "customer_type": customer_type,
         }
+        product_keys = {field.get("key") for field in (record.get("configuration") or {}).get("fields", [])
+                        if isinstance(field, dict) and field.get("key")}
+        product_field_values = {key: payload[key] for key in product_keys if key in payload}
+        if product_field_values:
+            validate_product_fields(record.get("configuration") or {}, product_field_values)
     else:
         borrower_update = None
     if section_code == "deviation":
@@ -1101,14 +1182,15 @@ def save_application_section(branch: int, number: str, section_code: str,
             connection.execute(requirement_table.update().where(
                 requirement_table.c.application_id == record["id"]
             ).values(**values))
-        elif section_code == "product_details":
+        elif section_code == "product_details" or product_field_values:
             requirements = table("los", "loan_requirement")
             existing = connection.execute(select(requirements.c.product_fields).where(
                 requirements.c.application_id == record["id"]
             )).scalar_one() or {}
+            field_updates = payload if section_code == "product_details" else product_field_values
             connection.execute(requirements.update().where(
                 requirements.c.application_id == record["id"]
-            ).values(product_fields={**existing, **payload}))
+            ).values(product_fields={**existing, **field_updates}))
         current = connection.execute(select(sections).where(
             sections.c.application_id == record["id"], sections.c.section_code == section_code
         )).mappings().one_or_none()
