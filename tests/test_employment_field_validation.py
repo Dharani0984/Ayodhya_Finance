@@ -3,7 +3,7 @@ import unittest
 
 from fastapi import HTTPException
 
-from ayodhya.api import validate_product_fields
+from ayodhya.product_field_validation import validate_product_fields
 
 
 class EmploymentFieldValidationTests(unittest.TestCase):
