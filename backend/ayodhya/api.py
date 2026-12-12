@@ -590,7 +590,7 @@ def require_no_open_queries(application_id, stage_name):
             queries.c.application_id == application_id, queries.c.status == "OPEN"
         ))
     if count:
-        raise HTTPException(409, f"Resolve {count} open application quer{'y' if count == 1 else 'ies'} before {stage_name}")
+        raise HTTPException(409, f"Application · Query tab · Resolve {count} open application quer{'y' if count == 1 else 'ies'} before {stage_name}")
 
 
 def require_verified_documents(application_id, required_categories, message):
@@ -606,38 +606,38 @@ def require_verified_documents(application_id, required_categories, message):
         raise HTTPException(409, f"{message}: {', '.join(missing)}")
 
 
-def validate_product_fields(configuration, submitted, require_required=False):
+def validate_product_fields(configuration, submitted, require_required=False, tab_label="Financial"):
     definitions = {field["key"]: field for field in (configuration or {}).get("fields", [])
                    if isinstance(field, dict) and field.get("key")}
     unknown = set(submitted) - set(definitions)
     if unknown:
-        raise HTTPException(422, "Unknown product fields: " + ", ".join(sorted(unknown)))
+        raise HTTPException(422, f"{tab_label} tab · Unknown field(s): " + ", ".join(sorted(unknown)))
     for key, definition in definitions.items():
         value = submitted.get(key)
         empty = value is None or not str(value).strip()
         if empty:
             if require_required and definition.get("required"):
-                raise HTTPException(422, f"{definition.get('label', key)} is required")
+                raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} is required")
             continue
         kind = definition.get("type", "text")
         if kind == "number":
             try:
                 number = Decimal(str(value))
             except (InvalidOperation, TypeError, ValueError):
-                raise HTTPException(422, f"{definition.get('label', key)} must be a number")
+                raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} must be a number")
             if not number.is_finite():
-                raise HTTPException(422, f"{definition.get('label', key)} must be a finite number")
+                raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} must be a finite number")
             if definition.get("min") is not None and number < Decimal(str(definition["min"])):
-                raise HTTPException(422, f"{definition.get('label', key)} is below the allowed minimum")
+                raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} is below the allowed minimum")
             if definition.get("max") is not None and number > Decimal(str(definition["max"])):
-                raise HTTPException(422, f"{definition.get('label', key)} exceeds the allowed maximum")
+                raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} exceeds the allowed maximum")
         elif kind == "select" and value not in definition.get("options", []):
-            raise HTTPException(422, f"Choose a valid option for {definition.get('label', key)}")
+            raise HTTPException(422, f"{tab_label} tab · Choose a valid option for {definition.get('label', key)}")
         elif kind not in {"text", "textarea", "date", "tel", "email"}:
-            raise HTTPException(422, f"Product field {key} has an unsupported type")
+            raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} has an unsupported field type")
         if kind in {"text", "textarea", "date", "tel", "email"} and definition.get("max_length") is not None:
             if len(str(value)) > int(definition["max_length"]):
-                raise HTTPException(422, f"{definition.get('label', key)} is too long")
+                raise HTTPException(422, f"{tab_label} tab · {definition.get('label', key)} is too long")
 
 
 def require_complete_sections(application_id, required_codes):
@@ -652,7 +652,25 @@ def require_complete_sections(application_id, required_codes):
                 sections.c.completion_status == "COMPLETE")).mappings().all()}
     missing = [code for code in required_codes if code not in saved]
     if missing:
-        raise HTTPException(409, "Complete these product-required application sections first: " + ", ".join(missing))
+        labels = {"borrower": "Borrower tab", "loan_details": "Financial tab",
+                  "employment_income": "Financial tab", "references": "References tab",
+                  "communication": "Communication tab"}
+        readable = [f"{labels.get(code, code.replace('_', ' ').title() + ' tab')} · section" for code in missing]
+        raise HTTPException(409, "Complete required application sections: " + ", ".join(readable))
+
+
+def require_application_documents(application_id, required_codes):
+    if not required_codes:
+        return
+    documents = table("los", "application_documents")
+    with database("los").connect() as connection:
+        uploaded = set(connection.execute(select(documents.c.category).where(
+            documents.c.application_id == application_id,
+            documents.c.review_status != "REJECTED")).scalars().all())
+    missing = [code for code in required_codes if code not in uploaded]
+    if missing:
+        raise HTTPException(409, {"message": "Documents tab is incomplete",
+            "missing_fields": [f"Documents · {code.replace('_', ' ').title()}" for code in missing]})
 
 
 def require_approved_product_policy(record):
@@ -1003,6 +1021,7 @@ def create_case(branch: int, data: CaseInput, user: Actor):
 
 SECTION_ROLES = {
     "borrower": {"SM", "BM"}, "loan_details": {"SM", "BM"},
+    "employment_income": {"SM", "BM"},
     "product_details": {"SM", "BM", "CREDIT"}, "guarantor": {"SM", "BM", "PREOPS"},
     "psr_business": {"SM", "BM", "PREOPS"}, "psr_residence": {"SM", "BM", "PREOPS"},
     "psr_address": {"SM", "BM", "PREOPS"}, "bank_summary": {"CREDIT", "PRESANCTION"},
@@ -1012,6 +1031,8 @@ SECTION_ROLES = {
 
 SECTION_REQUIRED_FIELDS = {
     "borrower": ("full_name",), "loan_details": ("requested_amount", "tenure_months"),
+    "employment_income": ("employer_name", "employer_type", "designation", "employment_since",
+        "employee_id", "employment_type", "gross_salary", "net_salary", "salary_bank_name", "salary_account"),
     "guarantor": ("full_name", "mobile"),
     "psr_business": ("business_name", "business_address"),
     "psr_residence": ("residence_address",), "psr_address": ("address", "city", "pincode"),
@@ -1022,6 +1043,7 @@ SECTION_REQUIRED_FIELDS = {
 }
 SECTION_WORKFLOW_STATES = {
     "borrower": {("Application", "Draft")}, "loan_details": {("Application", "Draft")},
+    "employment_income": {("Application", "Draft")},
     "product_details": {("Application", "Draft"), ("Credit", "Pending Review")},
     "guarantor": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
     "psr_business": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
@@ -1102,7 +1124,12 @@ def save_application_section(branch: int, number: str, section_code: str,
                     if custom_field else SECTION_REQUIRED_FIELDS.get(section_code, ()))
         missing = [key for key in required if payload.get(key) is None or not str(payload[key]).strip()]
         if missing:
-            raise HTTPException(422, "Complete these required fields: " + ", ".join(missing))
+            tab_label = "Financial" if section_code == "employment_income" else section_code.replace("_", " ").title()
+            readable = {"employer_name": "Employer name", "employer_type": "Employer type",
+                "designation": "Designation", "employment_since": "Employed since", "employee_id": "Employee ID",
+                "employment_type": "Employment type", "gross_salary": "Gross monthly salary", "net_salary": "Net salary",
+                "salary_bank_name": "Salary bank account bank name", "salary_account": "Salary bank account available"}
+            raise HTTPException(422, f"{tab_label} tab · Complete required field(s): " + ", ".join(readable.get(key, key) for key in missing))
         if section_code == "deviation" and payload.get("decision") == "Declined" and not str(payload.get("decision_remarks", "")).strip():
             raise HTTPException(422, "Enter remarks when declining a deviation")
         if section_code == "agreement" and any(payload.get(key) != "Yes" for key in (
@@ -1136,6 +1163,32 @@ def save_application_section(branch: int, number: str, section_code: str,
             validate_product_fields(record.get("configuration") or {}, product_field_values)
     else:
         borrower_update = None
+    if section_code == "employment_income":
+        for key in ("gross_salary", "net_salary", "other_income", "monthly_obligations"):
+            value = payload.get(key)
+            if value in (None, ""):
+                continue
+            try:
+                amount = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError):
+                raise HTTPException(422, f"Financial tab · {key.replace('_', ' ').title()} must be a number")
+            if not amount.is_finite() or amount < 0:
+                raise HTTPException(422, f"Financial tab · {key.replace('_', ' ').title()} must be zero or greater")
+        if data.completion_status == "COMPLETE" and str(payload.get("salary_account", "")).lower() not in {"yes", "true", "1"}:
+            raise HTTPException(422, "Financial tab · Salary bank account is required")
+        product_keys = {field.get("key") for field in (record.get("configuration") or {}).get("fields", [])
+                        if isinstance(field, dict) and field.get("key")}
+        aliases = {
+            "employer_name": "employer_name", "employee_id": "employee_id",
+            "employment_since": "employment_start_date", "employment_type": "employment_type",
+            "gross_salary": "gross_monthly_salary", "net_salary": "net_monthly_salary",
+            "salary_bank_name": "salary_account_bank",
+        }
+        product_field_values = {target: payload[source] for source, target in aliases.items()
+                                if target in product_keys and payload.get(source) not in (None, "")}
+        if product_field_values:
+            validate_product_fields(record.get("configuration") or {}, product_field_values,
+                                     tab_label="Financial")
     if section_code == "deviation":
         if record["stage"] not in {"Credit", "Pre-Sanction"}:
             raise HTTPException(409, "Deviation changes are available only during Credit and Pre-Sanction")
@@ -1411,9 +1464,11 @@ def submit_case(branch: int, number: str, user: Actor):
         branch_roles.intersection({"BM", "ADMIN"}) or is_global_super_admin
     ):
         raise HTTPException(403, "Case belongs to another officer")
-    validate_product_fields(record.get("configuration") or {}, record.get("product_fields") or {}, require_required=True)
+    validate_product_fields(record.get("configuration") or {}, record.get("product_fields") or {},
+                            require_required=True, tab_label="Financial")
     require_approved_product_policy(record)
     require_complete_sections(record["id"], (record.get("configuration") or {}).get("required_sections", []))
+    require_application_documents(record["id"], (record.get("configuration") or {}).get("required_documents", []))
     require_no_open_queries(record["id"], "Sales submission")
     move_case(record, user, "Application", "Draft", "Pre-Ops", workflow_substage("Pre-Ops"), "Submitted", "")
     return {"stage": "Pre-Ops"}

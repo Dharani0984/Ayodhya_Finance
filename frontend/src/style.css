@@ -462,6 +462,13 @@ button,input,select{border-radius:6px}
 .workflow-step:disabled{cursor:not-allowed;opacity:.8}
 .workflow-tab-placeholder{min-height:100px;padding:18px}
 .workflow-tab-placeholder h2{margin:4px 0 6px}
+.sales-readiness{margin:14px 0;padding:12px 14px;border:1px solid #dce3f1;border-radius:12px;background:#f8faff}
+.sales-readiness .section-title{margin:0 0 8px;align-items:center}
+.sales-readiness h3{margin:3px 0;font-size:16px}
+.sales-readiness ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px 14px;margin:0;padding:0;list-style:none}
+.sales-readiness li{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.readiness-done{color:#187044}.readiness-missing{color:#9a3c27}
+.sales-readiness .text-button{border:0;background:transparent;color:#2859d9;font-weight:700;text-decoration:underline;cursor:pointer}
 .document-filter{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}
 .document-filter select{padding:5px 8px;font-size:11px}
 @media(max-width:760px){.workflow-step-row{padding:5px}.application-meta-bar{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:8px}.application-meta-bar>div:nth-child(2n){border:0}.application-meta-bar>div{padding:0 8px}}

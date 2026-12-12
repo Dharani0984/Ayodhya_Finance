@@ -436,7 +436,24 @@ Workflow tests: `python -m pytest -q tests/test_workflow_redesign.py`.
 
 The Application-stage dashboard is available from the LOS workspace as **New Lead**. It supports lead intake, branch and active SM/BM assignment snapshots, duplicate checking, conversion, application sections, checklist documents, PSR visit evidence, fee breakup estimates, timeline, tasks, and Sales Submission. The flow is product- and workflow-configured; only approved, effective product/policy/checklist data is accepted.
 
-Apply the incremental LOS migrations through revision `0024_application_legacy_case_link` before starting the API. Lead conversion creates and links the canonical `application_details`, `loan_requirement`, and `los_summary` records; section and document saves are mirrored to the existing LOS tables, and Sales Submission updates canonical `los_summary` and `stage_history`. Existing converted Application-stage records are linked lazily when conversion is retried or the case is submitted. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
+#### Application field-to-screen map (Personal / Employee Loan)
+
+Sales Submission checks required product fields, configured required sections, and open application queries. The canonical case page exposes the corresponding data in the following screens; the Financial screen writes employment/income to `employment_income` and mirrors product-configured fields into `loan_requirement.product_fields` so the Application Entry and product-policy checks read the same values.
+
+| Rule / field | UI screen | Saved field / record |
+|---|---|---|
+| Borrower identity and contact | Application → Borrower | `borrower` section; customer profile |
+| Requested amount, tenure, purpose and repayment frequency | Application → Financial → Loan details | `loan_details` section; `loan_requirement` |
+| Employer name and employer type | Application → Financial → Employment & Income | `employment_income.employer_name`, `employer_type`; product `employer_name` |
+| Designation, employed since and employee ID | Application → Financial → Employment & Income | `employment_income.designation`, `employment_since`, `employee_id`; product `employment_start_date`, `employee_id` |
+| Employment type, gross salary and net salary | Application → Financial → Employment & Income | `employment_income.employment_type`, `gross_salary`, `net_salary`; product `employment_type`, `gross_monthly_salary`, `net_monthly_salary` |
+| Other income, monthly obligations, salary bank and salary account confirmation | Application → Financial → Employment & Income | `employment_income.other_income`, `monthly_obligations`, `salary_bank_name`, `salary_account`; product salary bank field |
+| Required product documents | Application → Documents | Application document rows, checklist category and review status |
+| Open application queries | Application → Query | `application_queries`; resolve before Sales Submission |
+
+At Sales Submission, **Application readiness** lists required fields and sections with Done/Missing status. Each missing entry links to its screen and focuses the field when available. The Submit to Pre-Ops action remains disabled until the required product fields and sections are complete and no open query remains. Backend product-field validation reports the `Financial` tab and field label (for example, `Financial tab · Employer name is required`).
+
+Apply the incremental LOS migrations through head (currently `0032_backfill_employment_income_section`) before starting the API. Lead conversion creates and links the canonical `application_details`, `loan_requirement`, and `los_summary` records; section and document saves are mirrored to the existing LOS tables, and Sales Submission updates canonical `los_summary` and `stage_history`. Existing converted Application-stage records are linked lazily when conversion is retried or the case is submitted. Revision 0032 backfills the Financial section from previously saved product fields without marking incomplete records complete. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
 
 Relevant endpoints are rooted at `/api/los/application`:
 - `GET /options`, `GET /branches/{branch_id}/sourcing-employees`, `GET /pincodes/{pincode}`

@@ -14,6 +14,7 @@ import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
+import {buildSalesSubmissionReadiness} from './applicationReadiness';
 import './style.css';
 import './shell.css';
 
@@ -571,8 +572,14 @@ function App() {
   }
   async function submitCase() {
     setError('');
+    const missing=salesReadiness.filter(item=>!item.done);
+    if(missing.length){setError(`Application readiness · ${missing[0].tab} tab · ${missing[0].label} is required`);goToReadinessItem(missing[0]);return;}
     try {await request(base + '/cases/' + encodeURIComponent(number) + '/submit', {}); await load();}
     catch (failure) {setError(failure.message);}
+  }
+  function goToReadinessItem(item) {
+    setDetailTab(item.tab);
+    window.setTimeout(()=>{const target=item.field?document.getElementById(item.field):null;target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});},80);
   }
   async function saveSourcingChange(event) {
     event.preventDefault();setBusy(true);setError('');setSourcingNotice('');
@@ -721,6 +728,7 @@ function App() {
     (session?.role_codes||[]).some(role=>['ADMIN','SUPER_ADMIN'].includes(role));
   const showSalesSubmissionAction = String(effectiveCaseStage||'').trim().toLowerCase()==='application' &&
     String(activeSubstage||'').trim().toLowerCase()==='sales submission' && canSubmitApplication;
+  const salesReadiness = buildSalesSubmissionReadiness({configuration:detail?.configuration||{},productFields:detail?.product_fields||{},sections,queries,documents});
   const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
     (!subProductFilter || row.sub_product_code === subProductFilter));
   const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
@@ -873,9 +881,10 @@ function App() {
   async function saveSection(event, code) {
     event.preventDefault(); setBusy(true); setError('');
     const payload = Object.fromEntries(new FormData(event.currentTarget));
+    const completion_status=event.nativeEvent.submitter?.value||'COMPLETE';
     try {
       await request(base + '/cases/' + encodeURIComponent(number) + '/sections/' + code,
-        {payload, completion_status: 'COMPLETE'}, 'PUT');
+        {payload, completion_status}, 'PUT');
       await load(); setSectionDraft({});
     } catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -914,6 +923,13 @@ function App() {
     Borrower: ['borrower', [
       ['full_name','Borrower full name','text'],['mobile','Mobile number','tel'],['email','Email address','email'],['customer_type','Customer type','select',['INDIVIDUAL','BUSINESS']],
       ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
+    Financial: ['employment_income', [
+      ['employer_name','Employer name','text'],['employer_type','Employer type','text'],['designation','Designation','text'],
+      ['employment_since','Employed since','date'],['employee_id','Employee ID','text'],
+      ['employment_type','Employment type','select',detail?.configuration?.fields?.find(field=>field.key==='employment_type')?.options||['Salaried']],
+      ['gross_salary','Gross monthly salary (₹)','number'],['net_salary','Net salary (₹)','number'],['other_income','Other monthly income (₹)','number'],
+      ['monthly_obligations','Existing monthly obligations (₹)','number'],['salary_bank_name','Salary bank account bank name','text'],
+      ['salary_account','Salary bank account available','select',['Yes','No']]]],
     'Loan details': ['loan_details', [['purpose','Loan purpose','text'],['requested_amount','Requested amount (₹)','number'],['tenure_months','Tenure (months)','number'],['repayment_frequency','Repayment frequency','select',['Monthly','Quarterly','Bullet']],['existing_obligations','Existing monthly obligations (₹)','number']]],
     Guarantor: ['guarantor', [['full_name','Guarantor full name','text'],['mobile','Mobile number','tel'],['relationship','Relationship to borrower','text'],['pan_number','PAN','text'],['address','Address','textarea']]],
     'PSR Business': ['psr_business', [['business_name','Name of the business','text'],['business_type','Type of business','text'],['business_address','Address of business','text'],['address_proof_type','Proof submitted for business address','text'],['additional_proof_details','Other proof submitted','text'],['business_start_date','Business start date','date'],['current_premises','Current premises','text'],['premises_since','Current premises since','date'],['business_category','Business category','text'],['products_sold','Type of products sold','text'],['shop_area_sqft','Size of shop (sq ft)','number'],['employees','No. of employees','number'],['has_nameboard','Does the shop have a nameboard?','select',['Yes','No']],['stock_value','Value of stock seen (₹)','number'],['daily_sales','Daily sales amount (₹)','number'],['profit_margin','Profit margin (%)','number'],['approach_road','Details of approach road','text'],['distance_from_branch','Distance from branch (km)','number']]],
@@ -929,7 +945,7 @@ function App() {
   sectionDefinitions['Product details'] = ['product_details', (detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
   const psrFormTab = ({business:'PSR Business',residence:'PSR Residence',address:'PSR Address'})[psrSubTab];
   const detailTabSection = detailTab === 'PSR' && psrFormTab ? psrFormTab :
-    ({'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC','Financial':'Loan details'}[detailTab]
+    ({'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC'}[detailTab]
       || (viewedStage === 'Application' && !selectedDetailMenu ? 'Borrower' : null));
   const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
   const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Application');
@@ -1032,7 +1048,15 @@ function App() {
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
-          {showSalesSubmissionAction && <button className="accent" onClick={submitCase}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>}
+          {showSalesSubmissionAction && <>
+            <section className="sales-readiness" aria-labelledby="sales-readiness-title">
+              <div className="section-title"><div><span className="eyebrow">BEFORE SUBMISSION</span><h3 id="sales-readiness-title">Application readiness</h3></div><span className="status-pill">{salesReadiness.filter(item=>item.done).length} / {salesReadiness.length} complete</span></div>
+              <ul>{salesReadiness.map(item=><li key={item.id} className={item.done?'readiness-done':'readiness-missing'}>
+                <span>{item.done?'Done':'Missing'} · {item.tab} · {item.label}</span>{!item.done&&<button type="button" className="text-button" onClick={()=>goToReadinessItem(item)}>Go to</button>}
+              </li>)}</ul>
+            </section>
+            <button className="accent" onClick={submitCase} disabled={busy||salesReadiness.some(item=>!item.done)}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>
+          </>}
         </section>
         {isCurrentSubstage && detail.stage === 'Pre-Ops' && session?.preops_branches?.includes(branch) && <form className="panel entry" onSubmit={async event => {
           event.preventDefault();
@@ -1111,10 +1135,9 @@ function App() {
               {fields.map(([key,label,type,choices])=>{
                 const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
                 const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
-                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} /> : type==='select' ? <select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input name={key} type={type} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>;
+                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>;
               })}
-              {detailTabSection==='Borrower'&&(()=>{const employmentFields=(detail.configuration?.fields||[]).filter(field=>Boolean(field.required)||/(employer|employment|salary|occupation)/i.test(String(field.key||'')+' '+String(field.label||'')));if(!employmentFields.length)return null;return <><h3 className="field-wide employment-fields-title">Employment / required product details</h3>{employmentFields.map(field=>{const value=sectionDraft[field.key]??detail.product_fields?.[field.key]??'';const type=['number','date','email','tel'].includes(field.type)?field.type:'text';return <label key={field.key}>{field.label||field.key}{field.type==='select'?<select name={field.key} required={Boolean(field.required)} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}><option value="">Choose</option>{(field.options||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:field.type==='textarea'?<textarea name={field.key} required={Boolean(field.required)} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>:<input name={field.key} type={type} required={Boolean(field.required)} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>}</label>;})}</>;})()}
-              <button className="accent" disabled={busy}>Save {detailTabSection}</button>
+              <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete {detailTabSection}</button></div>
             </form>
           </section>;
         })()}
@@ -1125,16 +1148,32 @@ function App() {
           return <section className="panel entry"><div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage} · CUSTOM WORKFLOW</span><h2>{selectedDetailMenu.label} / {activeCustomSubmenu.label}</h2></div><span className="status-pill">{sections[code]?.completion_status||'Not entered'}</span></div>{viewedStage!==detail.stage&&<p className="integration-note">Read-only view: custom workflow data can be entered in the application’s current stage.</p>}{!fields.length&&<p className="muted-copy">No fields configured. Super Admin can add fields in Workflow master.</p>}<form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>{fields.map(field=>{const value=sectionDraft[field.key]??saved[field.key]??'';return <label className={field.type==='textarea'?'field-wide':''} key={field.key}>{field.label}{field.type==='textarea'?<textarea name={field.key} required={field.required} disabled={viewedStage!==detail.stage} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>:<input name={field.key} type={field.type||'text'} required={field.required} disabled={viewedStage!==detail.stage} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>}</label>})}{fields.length>0&&<button className="accent" disabled={busy||viewedStage!==detail.stage}>Save {activeCustomSubmenu.label}</button>}</form></section>;
         })()}
         {detailTab === 'Financial' && (() => {
-          const [code, fields] = sectionDefinitions['Product details'];
-          const saved = sections[code]?.payload || {};
-          return <section className="panel entry">
-            <div className="section-title"><div><span className="eyebrow">{detail.product_code} · {detail.sub_product_code}</span><h2>Product details</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
-            {!fields.length && <p className="muted-copy">No additional fields are configured for this product.</p>}
-            <form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>
-              {fields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??saved[key]??detail.product_fields?.[key]??'';return <label key={key}>{label}{type==='select'?<select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type==='number'?'number':'text'} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>})}
-              <button className="accent" disabled={busy}>Save product details</button>
-            </form>
-          </section>;
+          const employmentCode='employment_income';const employmentFields=sectionDefinitions.Financial[1];
+          const employmentSaved=sections[employmentCode]?.payload||{};const product=detail.product_fields||{};
+          const productAlias={employment_since:'employment_start_date',gross_salary:'gross_monthly_salary',net_salary:'net_monthly_salary',salary_bank_name:'salary_account_bank'};
+          const loanFields=sectionDefinitions['Loan details'][1];const loanSaved=sections.loan_details?.payload||{};
+          return <>
+            <section className="panel entry">
+              <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS · FINANCIAL</span><h2>Employment &amp; Income</h2></div><span className="status-pill">{sections[employmentCode]?.completion_status||'Not entered'}</span></div>
+              <p className="muted-copy">Enter the borrower’s employer and income details here. “Employer name” is employment information; it is separate from the sourcing SM / BM shown in the case header.</p>
+              <form className="form-grid section-fields" noValidate onSubmit={event=>saveSection(event,employmentCode)}>
+                {employmentFields.map(([key,label,type,choices])=>{
+                  const initial=employmentSaved[key]??product[productAlias[key]||key]??(key==='employment_type'&&product.employment_type?'Salaried':'');
+                  const value=sectionDraft[key]??initial??'';const fieldId='field-'+key;
+                  const mandatory=['employer_name','employer_type','designation','employment_since','employee_id','employment_type','gross_salary','net_salary','salary_bank_name','salary_account'].includes(key);
+                  return <label key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>;
+                })}
+                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Employment &amp; Income</button></div>
+              </form>
+            </section>
+            <section className="panel entry">
+              <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS · FINANCIAL</span><h2>Loan details</h2></div><span className="status-pill">{sections.loan_details?.completion_status||'Not entered'}</span></div>
+              <form className="form-grid section-fields" onSubmit={event=>saveSection(event,'loan_details')}>
+                {loanFields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??loanSaved[key]??(key==='requested_amount'?detail.requested_amount:key==='tenure_months'?detail.tenure_months:'');return <label key={key}>{label}{type==='select'?<select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>})}
+                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Loan details</button></div>
+              </form>
+            </section>
+          </>;
         })()}
         {detailTab === 'Query' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">APPLICATION CLARIFICATIONS</span><h2>Internal queries</h2></div></div>
           <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=event.currentTarget;const payload=Object.fromEntries(new FormData(form));setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);form.reset();await load();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
@@ -1150,7 +1189,7 @@ function App() {
               <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
               <label>Sub-stage<select name="sub_stage" value={documentSubstage || (activeDocumentStage===detail.stage?detail.sub_stage:documentSubstages[0])} onChange={event=>setDocumentSubstage(event.target.value)}>{documentSubstages.map(value=><option key={value}>{value}</option>)}</select></label>
             </>}
-            <label>Document category<select name="category" defaultValue={detailTab==='PSR'&&psrSubTab==='business'?'business_front_photo':detailTab==='PSR'&&psrSubTab==='residence'?'residence_front_photo':detailTab==='PSR'&&psrSubTab==='address'?'address_photo':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document'].map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
+            <label>Document category<select id="document-category" name="category" defaultValue={detailTab==='PSR'&&psrSubTab==='business'?'business_front_photo':detailTab==='PSR'&&psrSubTab==='residence'?'residence_front_photo':detailTab==='PSR'&&psrSubTab==='address'?'address_photo':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{Array.from(new Set(['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document',...(detail.configuration?.required_documents||[])])).map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
           </form>
           {detailTab==='Documents'&&<section className="pack-management"><div className="section-title"><div><span className="eyebrow">SANCTION · POST-OPS</span><h3>Document pack, e-stamp & e-sign</h3></div><button type="button" className="accent" disabled={busy} onClick={generateDocumentPack}>Generate pre-disbursal pack</button></div>

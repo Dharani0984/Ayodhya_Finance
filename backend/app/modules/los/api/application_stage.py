@@ -867,6 +867,24 @@ def create_application_stage_router(actor_dependency):
         required_sections = app_rules.get("mandatory_sections")
         if not required_sections:
             raise HTTPException(409, "Product Application tab requirements are not configured in the approved product master")
+        employment = (saved_sections.get("employment_income") or {}).get("payload") or {}
+        employment_aliases = {
+            "employment_type": "employment_type", "employer_name": "employer_name",
+            "employee_id": "employee_id", "employment_start_date": "employment_since",
+            "gross_monthly_salary": "gross_salary", "net_monthly_salary": "net_salary",
+            "salary_account_bank": "salary_bank_name",
+        }
+        missing_product_employment = []
+        for field in (product_config.get("configuration") or {}).get("fields", []):
+            key = field.get("key") if isinstance(field, dict) else None
+            if not key or not field.get("required"):
+                continue
+            source_key = employment_aliases.get(key, key)
+            if employment.get(source_key) is None or not str(employment.get(source_key)).strip():
+                missing_product_employment.append(field.get("label") or key)
+        if missing_product_employment:
+            raise HTTPException(409, {"message": "Financial tab is incomplete",
+                "missing_fields": [f"Financial · {label}" for label in missing_product_employment]})
         missing_sections = [code for code in required_sections
                             if code not in saved_sections or saved_sections[code]["completion_status"] != "COMPLETE"]
         application_stage, pre_ops_stage, _ = application_workflow(row["product_code"])
