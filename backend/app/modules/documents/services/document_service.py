@@ -1,0 +1,231 @@
+"""Pack validation, HTML rendering, PDF merging and immutable hashes."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+from html import escape
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+
+PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z0-9_.-]+)\s*}}")
+
+
+def _decimal(value):
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _path(source, path):
+    if isinstance(source, dict) and path in source:
+        return source[path]
+    current = source
+    for part in str(path).split("."):
+        if not isinstance(current, dict) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
+    """Return every blocking validation issue; never silently fills a blank legal field."""
+    failures = []
+
+    def fail(code, message, field=None):
+        failures.append({"code": code, "message": message, **({"field": field} if field else {})})
+
+    application = context.get("application") or {}
+    approved = context.get("approved_credit") or {}
+    fees = context.get("locked_fee_breakup") or {}
+    schedule = context.get("schedule") or {}
+    kyc = context.get("kyc") or {}
+    product = context.get("product") or {}
+
+    if not templates:
+        fail("TEMPLATES_MISSING", "No approved templates are available for this product and language.")
+    for template in templates:
+        if template.get("approval_status") != "APPROVED":
+            fail("TEMPLATE_NOT_APPROVED", f"Template {template.get('doc_code')} is not approved.", template.get("doc_code"))
+        body = template.get("html_body") or ""
+        missing = sorted(set(PLACEHOLDER.findall(body)) - set(context.get("template_values") or {}))
+        if missing:
+            fail("PLACEHOLDER_UNRESOLVED", f"Template {template.get('doc_code')} contains unresolved fields: {', '.join(missing)}.", template.get("doc_code"))
+        required_fields = template.get("required_fields") or []
+        for key in required_fields:
+            value = _path(context.get("template_values") or {}, key)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                fail("MANDATORY_FIELD_BLANK", f"Required field {key} is blank for {template.get('doc_code')}.", key)
+        available_signers = {signer.get("role") for signer in context.get("signers", [])}
+        for signer_role in template.get("signers") or []:
+            if signer_role not in available_signers:
+                fail("SIGNER_DETAILS_MISSING", f"Signer details for {signer_role} are missing for {template.get('doc_code')}.", signer_role)
+
+    if not application.get("application_number"):
+        fail("APPLICATION_NUMBER_MISSING", "Application number is missing.", "application.application_number")
+    if not approved:
+        fail("CREDIT_DECISION_MISSING", "An approved credit decision is required.", "approved_credit")
+    nominal = _decimal(approved.get("annual_interest_rate"))
+    calculator_apr = _decimal(schedule.get("apr_pct"))
+    if calculator_apr is None:
+        fail("APR_NOT_CALCULATED", "APR must be returned by the approved schedule calculator.", "schedule.apr_pct")
+    elif nominal is not None and calculator_apr + Decimal("0.000001") < nominal:
+        fail("APR_BELOW_NOMINAL", "Calculated APR cannot be below the nominal annual interest rate.", "schedule.apr_pct")
+
+    lower, upper = _decimal(product.get("rate_min_pa")), _decimal(product.get("rate_max_pa"))
+    if lower is None or upper is None:
+        fail("RATE_CORRIDOR_MISSING", "Approved product rate corridor is not configured.", "product.rate_min_pa/rate_max_pa")
+    elif nominal is not None and (nominal < lower or nominal > upper) and not context.get("approved_deviation"):
+        fail("RATE_OUTSIDE_CORRIDOR", "Approved interest rate is outside the product corridor and has no approved deviation.", "approved_credit.annual_interest_rate")
+
+    rows = schedule.get("schedule") or []
+    scheduled_total = sum((_decimal(row.get("payment")) or Decimal("0") for row in rows), Decimal("0"))
+    declared_total = _decimal(schedule.get("total_repayment"))
+    if not rows or declared_total is None or scheduled_total.quantize(Decimal("0.01")) != declared_total.quantize(Decimal("0.01")):
+        fail("SCHEDULE_TOTAL_MISMATCH", "Total repayment must equal the sum of all scheduled payments.", "schedule.total_repayment")
+
+    for source_key, approved_key, field in (("amount", "amount", "amount"),
+        ("tenure_months", "tenure_months", "tenure_months"), ("emi", "emi", "emi")):
+        expected = approved.get(approved_key)
+        actual = schedule.get(source_key) if source_key == "emi" else (fees.get("gross_sanctioned_amount") if source_key == "amount" else schedule.get(source_key))
+        if expected is None or actual is None:
+            fail("APPROVED_TERM_MISSING", f"Approved {field} or generated value is missing.", field)
+        elif field in {"amount", "emi"}:
+            left, right = _decimal(expected), _decimal(actual)
+            if left is None or right is None or left.quantize(Decimal("0.01")) != right.quantize(Decimal("0.01")):
+                fail("APPROVED_TERM_MISMATCH", f"Generated {field} does not match the approved credit decision.", field)
+        elif int(expected) != int(actual):
+            fail("APPROVED_TERM_MISMATCH", "Generated tenure does not match the approved credit decision.", field)
+
+    if not context.get("fee_breakup_locked"):
+        fail("FEE_BREAKUP_NOT_LOCKED", "A locked fee breakup is required before pack generation.", "locked_fee_breakup")
+    fee_expected = context.get("approved_fee_breakup") or {}
+    for key in ("total_fees", "net_disbursal", "gross_sanctioned_amount"):
+        left, right = _decimal(fees.get(key)), _decimal(fee_expected.get(key))
+        if left is None or right is None or left.quantize(Decimal("0.01")) != right.quantize(Decimal("0.01")):
+            fail("FEE_BREAKUP_MISMATCH", f"Locked {key.replace('_', ' ')} does not match the approved credit fee snapshot.", f"locked_fee_breakup.{key}")
+
+    for key in ("full_name", "pan", "current_address"):
+        application_value, kyc_value = application.get(key), kyc.get(key)
+        if not application_value or not kyc_value:
+            fail("KYC_FIELD_MISSING", f"Borrower {key.replace('_', ' ')} is required from KYC.", f"kyc.{key}")
+        elif str(application_value).strip().casefold() != str(kyc_value).strip().casefold():
+            fail("KYC_FIELD_MISMATCH", f"Borrower {key.replace('_', ' ')} does not match the verified KYC record.", f"kyc.{key}")
+
+    if context.get("guarantor_required") and not context.get("guarantor"):
+        fail("GUARANTOR_REQUIRED", "The approved product requires a guarantor, but no guarantor is present.", "guarantor")
+    return failures
+
+
+def merge_html_templates(templates: list[dict], template_values: dict, *, font_path: str | None = None,
+                         letterhead_html: str = "", pdf_renderer=None) -> dict:
+    """Render each HTML template, merge pages and add document bookmarks and a pack footer."""
+    if not templates:
+        raise ValueError("At least one approved template is required")
+    font_path = font_path or os.getenv("DOCUMENT_TELUGU_FONT_PATH")
+    if pdf_renderer is None:
+        from weasyprint import HTML
+
+        def pdf_renderer(html):
+            return HTML(string=html, base_url=None, url_fetcher=lambda url: (_ for _ in ()).throw(ValueError("Remote assets are disabled"))).write_pdf()
+
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    rendered = []
+    for template in templates:
+        body = template.get("html_body") or ""
+        def replace(match):
+            value = _path(template_values, match.group(1))
+            if value is None or (isinstance(value, str) and not value.strip()):
+                raise ValueError(f"Unresolved or blank template field: {match.group(1)}")
+            return escape(str(value))
+        html_body = PLACEHOLDER.sub(replace, body)
+        rendered.append((template, pdf_renderer(f"<!doctype html><html><head><meta charset='utf-8'><style>{_font_css(font_path)}</style></head><body>{letterhead_html}{html_body}</body></html>")))
+
+    writer = PdfWriter()
+    sections = []
+    for template, payload in rendered:
+        reader = PdfReader(BytesIO(payload))
+        first = len(writer.pages)
+        for page in reader.pages:
+            writer.add_page(page)
+        writer.add_outline_item(str(template.get("title") or template.get("doc_code")), first)
+        sections.append({"doc_code": template.get("doc_code"), "title": template.get("title"),
+                         "first_page": first + 1, "page_count": len(reader.pages), "template_version_id": template.get("id")})
+
+    total = len(writer.pages)
+    if total == 0:
+        raise ValueError("Generated pack has no pages")
+    font_name = "Helvetica"
+    if font_path and Path(font_path).is_file():
+        try:
+            pdfmetrics.registerFont(TTFont("DocumentFooter", font_path)); font_name = "DocumentFooter"
+        except Exception:
+            font_name = "Helvetica"
+    section_by_page = {}
+    for section in sections:
+        for page_number in range(section["first_page"], section["first_page"] + section["page_count"]):
+            section_by_page[page_number] = section["doc_code"]
+    for page_number, page in enumerate(writer.pages, 1):
+        media = page.mediabox
+        width, height = float(media.width), float(media.height)
+        overlay_bytes = BytesIO()
+        pdf = canvas.Canvas(overlay_bytes, pagesize=(width, height))
+        pdf.setFont(font_name, 7)
+        pdf.drawString(32, 18, str(section_by_page.get(page_number, "")))
+        pdf.drawRightString(width - 32, 18, f"Page {page_number} of {total}")
+        pdf.save(); overlay_bytes.seek(0)
+        page.merge_page(PdfReader(overlay_bytes).pages[0])
+    output = BytesIO(); writer.write(output)
+    content = output.getvalue()
+    return {"pdf": content, "sha256": sha256(content).hexdigest(), "page_count": total, "sections": sections,
+            "generated_at": datetime.now(timezone.utc).isoformat()}
+
+
+def _font_css(font_path):
+    if not font_path:
+        return "@page{size:A4;margin:22mm 16mm 18mm}"
+    safe = Path(font_path).resolve().as_uri()
+    return "@font-face{font-family:DocumentTelugu;src:url('" + safe + "')} body{font-family:DocumentTelugu,sans-serif} @page{size:A4;margin:22mm 16mm 18mm}"
+
+
+def calculate_schedule_total(schedule: dict) -> Decimal:
+    return sum((_decimal(row.get("payment")) or Decimal("0") for row in schedule.get("schedule", [])), Decimal("0")).quantize(Decimal("0.01"))
+
+
+def sha256_json(value):
+    return sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
+
+
+
+
+def add_mock_signature_stamps(pdf_bytes: bytes, signers: list[dict], signed_at: str) -> dict:
+    """Create a valid, visibly MOCK-stamped PDF for deterministic development outcomes."""
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+    reader = PdfReader(BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    labels = [f"MOCK SIGNED · {item.get('name', '')} · {signed_at} · {item.get('method', '')}" for item in signers]
+    for page in reader.pages:
+        media = page.mediabox
+        overlay_buffer = BytesIO()
+        pdf = canvas.Canvas(overlay_buffer, pagesize=(float(media.width), float(media.height)))
+        pdf.setFont("Helvetica", 6)
+        for index, label in enumerate(labels):
+            pdf.drawString(32, 28 + index * 8, label[:180])
+        pdf.save(); overlay_buffer.seek(0)
+        page.merge_page(PdfReader(overlay_buffer).pages[0])
+        writer.add_page(page)
+    out = BytesIO(); writer.write(out); content = out.getvalue()
+    return {"pdf": content, "sha256": sha256(content).hexdigest(), "page_count": len(writer.pages)}
+
+
+__all__ = ["add_mock_signature_stamps", "calculate_schedule_total", "merge_html_templates", "sha256_json", "validate_document_pack"]

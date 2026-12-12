@@ -17,6 +17,13 @@ import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavi
 import './style.css';
 import './shell.css';
 
+function PackStatus({packId}) {
+  const [status,setStatus]=useState(null);
+  useEffect(()=>{let active=true;request('/documents/packs/'+packId).then(value=>{if(active)setStatus(value);}).catch(()=>{});return()=>{active=false;};},[packId]);
+  if(!status)return <small>Loading pack status…</small>;
+  return <><small>{status.stamps?.length?`Stamp: ${status.stamps[0].status}`:'Stamp: pending'}</small>{status.signers?.length>0&&status.signers.map(signer=><small key={signer.id}>{displayName(signer.signer_role)} · {signer.status}</small>)}</>;
+}
+
 const retiredLoginFeeNames = new Set(['login fee', 'login_fee', 'login_fee_received']);
 function isRetiredLoginFeeStep(step) {
   const values = typeof step === 'string' ? [step] : [step?.label, step?.code, step?.name];
@@ -50,7 +57,7 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
   if (!response.ok || data === null) {
     const detailMessage=Array.isArray(data?.detail)
       ? data.detail.map(item=>item?.msg||item?.loc?.join('.')||'Invalid request').join('; ')
-      : data?.detail;
+      : typeof data?.detail==='string' ? data.detail : data?.detail ? JSON.stringify(data.detail) : null;
     const message = detailMessage || (response.status >= 500
       ? `The API returned HTTP ${response.status}. Check the FastAPI terminal for the request traceback.`
       : data === null
@@ -398,6 +405,8 @@ function App() {
   const [history, setHistory] = useState([]);
   const [sections, setSections] = useState({});
   const [documents, setDocuments] = useState([]);
+  const [documentPacks,setDocumentPacks]=useState([]);
+  const [insuranceStatus,setInsuranceStatus]=useState([]);
   const [queries, setQueries] = useState([]);
   const [sectionDraft, setSectionDraft] = useState({});
   const [selectedProduct, setSelectedProduct] = useState('');
@@ -494,6 +503,24 @@ function App() {
     load();
   }, [session, branch, page]);
   useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
+  useEffect(()=>{
+    if(!session||!detail?.id)return;
+    let active=true;
+    Promise.all([
+      request('/documents/applications/'+detail.id+'/packs').catch(()=>({items:[]})),
+      request('/insurance/applications/'+detail.id+'/status').catch(()=>({items:[]})),
+    ]).then(([packs,insurance])=>{if(active){setDocumentPacks(packs.items||[]);setInsuranceStatus(insurance.items||[]);}});
+    return()=>{active=false;};
+  },[session,detail?.id]);
+  async function generateDocumentPack(){
+    if(!detail?.id)return;
+    setBusy(true);setError('');
+    try{
+      await request('/documents/applications/'+detail.id+'/packs/generate',{language:'EN',stage:'PRE_DISBURSAL'});
+      const packs=await request('/documents/applications/'+detail.id+'/packs');setDocumentPacks(packs.items||[]);
+    }catch(failure){setError(typeof failure.message==='string'?failure.message:JSON.stringify(failure.message));}
+    finally{setBusy(false);}
+  }
   useEffect(() => {
     if(!session)return;
     let active=true;
@@ -1125,6 +1152,10 @@ function App() {
             <label>Document category<select name="category" defaultValue={detailTab==='PSR'&&psrSubTab==='business'?'business_front_photo':detailTab==='PSR'&&psrSubTab==='residence'?'residence_front_photo':detailTab==='PSR'&&psrSubTab==='address'?'address_photo':detailTab==='Bank summary'?'bank_statement':'supporting_document'}>{['business_front_photo','business_inside_photo','business_stock_photo','residence_front_photo','residence_inside_photo','address_photo','borrower_pan','borrower_identity','guarantor_identity','property_document','bank_statement','bureau_report','agreement','kfs','consent','disbursement_proof','supporting_document'].map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
           </form>
+          {detailTab==='Documents'&&<section className="pack-management"><div className="section-title"><div><span className="eyebrow">SANCTION · POST-OPS</span><h3>Document pack, e-stamp & e-sign</h3></div><button type="button" className="accent" disabled={busy} onClick={generateDocumentPack}>Generate pre-disbursal pack</button></div>
+            {documentPacks.length===0?<p className="empty">No generated pack yet. Pack creation uses saved application data and approved templates.</p>:<div className="pack-list">{documentPacks.map(pack=><article className="pack-row" key={pack.id}><div><strong>Pack v{pack.version}</strong><small>{pack.stage?.replaceAll('_',' ')} · {pack.language} · {pack.page_count||0} pages · SHA-256 {pack.sha256?.slice(0,12)||'—'}</small></div><span className="status-pill">{pack.status}</span>{pack.storage_key&&<a href={'/api/documents/packs/'+pack.id+'/download'} target="_blank" rel="noopener">Download</a>}</article>)}</div>}
+            <div className="pack-status-grid"><div><strong>E-stamp</strong>{documentPacks.length?documentPacks.slice(0,1).map(pack=><PackStatus key={pack.id} packId={pack.id}/>):<small>Waiting for pack</small>}</div><div><strong>Insurance</strong>{insuranceStatus.length?insuranceStatus.map((item,index)=><small key={index}>{item.election?.election==='OPT_OUT'?'Declined':item.election?.status||'Elected'}{item.submission?.status?' · '+item.submission.status:''}</small>):<small>No election recorded</small>}</div></div>
+          </section>}
           {detailTab==='Documents'&&<div className="document-workspace" style={{'--document-list-width':`${documentChecklistWidth}px`}}>
             <div className="document-checklist"><div className="document-checklist-head"><strong>Document checklist</strong><span>{visibleEvidence.length} files</span></div>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <button type="button" key={file.id} className={`document-checklist-row ${String(previewDocument?.id)===String(file.id)?'selected':''}`} onClick={()=>setSelectedDocumentId(file.id)} title={file.file_name}><span className="document-checkmark">{file.review_status==='VERIFIED'?'✓':'•'}</span><span className="document-checklist-name">{file.file_name}<small>{file.stage} · {file.sub_stage} · {file.category?.replaceAll('_',' ')}</small></span><span className="document-review-state">{displayName(file.review_status||'PENDING')}</span><a href={url} target="_blank" rel="noopener" onClick={event=>event.stopPropagation()} aria-label={`Open ${file.file_name} in new tab`}>Open</a></button>})}{!visibleEvidence.length&&<p className="empty">No documents are available for this application.</p>}</div>
             <button type="button" className="document-splitter" aria-label="Resize document checklist" title="Drag to resize" onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.buttons!==1)return;const bounds=event.currentTarget.parentElement.getBoundingClientRect();const width=Math.max(260,Math.min(520,event.clientX-bounds.left));setDocumentChecklistWidth(width);try{localStorage.setItem(`ayodhya-document-list-width:${session?.employee_code||'guest'}`,String(width));}catch{}}}/>

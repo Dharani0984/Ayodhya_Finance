@@ -32,8 +32,10 @@ from app.modules.identity_org.public import (
     register_approval_handlers, require_access_admin, require_master_role, require_super_admin,
 )
 from app.modules.los.public import (create_application_stage_router, create_credit_workflow_router,
-    create_post_sanction_router, handle_branch_changed_v1)
+    create_post_sanction_router, handle_branch_changed_v1, load_document_context)
 from app.modules.masters.public import create_router as create_masters_router, get_reason_code
+from app.modules.documents.public import create_router as create_documents_router
+from app.modules.insurance.public import create_router as create_insurance_router
 from app.modules.notification.public import create_router as create_notification_router
 from app.modules.notification.public import consume_notification_requested
 from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer
@@ -1847,3 +1849,5 @@ app.include_router(create_policy_engine_router(actor))
 app.include_router(create_application_stage_router(actor))
 app.include_router(create_credit_workflow_router(actor))
 app.include_router(create_post_sanction_router(actor))
+app.include_router(create_documents_router(actor, identify, load_document_context))
+app.include_router(create_insurance_router(actor, identify, load_document_context))

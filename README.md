@@ -3,8 +3,7 @@
 ## Modular monolith boundaries
 
 The runtime is being moved one module at a time while preserving the existing
-React routes and API payloads. The completed boundaries are `identity_org`,
-`masters`, `notification`, `audit`, and the policy-engine decision services.
+React routes and API payloads. The completed boundaries include `identity_org`, `masters`, `notification`, `audit`, `product_policy`, `documents`, and `insurance`.
 Legacy
 Identity, Customer and LOS database URLs remain supported during this
 backward-compatible transition; the identity migration now uses `identity_`
@@ -15,6 +14,8 @@ table names. Do not treat the not-yet-migrated modules as completed boundaries.
 | `identity_org` | `identity_users`, `identity_roles`, `identity_user_branch_roles`, `identity_branches`, `identity_role_permission`, `identity_org_bulk_imports` | `Actor`, `branch_access`, `create_router`, `current_actor`, `has_role`, `identify`, `require_access_admin`, `require_master_role`, `require_super_admin`, `role_codes` | Publishes `identity.branch.changed` v1; consumes none |
 | `product_policy` | `product_policy_products`, `product_policy_charges`, `product_policy_charge_mappings`, `product_policy_policies`, `product_policy_decisions` | `calculate_application_fees`, `calculate_schedule`, `calculate_stage_tat`, `check_eligibility`, `get_product`, `publish_snapshot`, `record_decision` | Consumes `product_policy.snapshot.updated` v1; publishes `product_policy.decision.recorded` v1 |
 | `los` | Existing case, customer snapshot, application, document, query, stage history, workflow, sanction and project-checklist tables remain in the legacy LOS schema; module migration is pending | `handle_branch_changed_v1` (event handler) | Consumes `identity.branch.changed` v1 to update its local branch snapshot; publishes none |
+| `documents` | `documents_template_versions`, `documents_pack_versions`, `documents_pack_items`, `documents_stamp_duty_rules`, `documents_stamp_certificates`, `documents_signing_sessions`, `documents_signers`, `documents_fallback_reviews` | `create_router`, `is_application_pack_signed` | Emits pack, template, e-stamp and signing audit records; provider work uses `integration_adapter.public` MOCK calls |
+| `insurance` | `insurance_insurers`, `insurance_plans`, `insurance_premium_rates`, `insurance_form_mappings`, `insurance_elections`, `insurance_submissions`, `insurance_certificates`, `insurance_remittances` | `create_router` | Emits plan, election, mapping and insurer submission audit records; insurer submission uses `integration_adapter.public` MOCK calls |
 | `audit` | `audit_events`, `audit_pending_changes`; legacy identity access-audit rows are count-verified before removal | `create_pending_change`, `decide_pending_change`, `get_pending_change`, `list_events`, `make_event`, `publish_event`, `subscribe_audit_consumer` | Consumes `audit.event.recorded` v1 |
 | `notification` | `notification_templates`, `notification_audit_events`, `notification_deliveries` | `create_router`, `consume_notification_requested` | Consumes `notification.requested` v1; publishes `notification.audit.recorded` v1 |
 | `masters` | `masters_vendors`, `masters_vendor_branches`, `masters_vendor_cities`, `masters_banks`, `masters_lenders`, `masters_states`, `masters_cities`, `masters_pincodes`, `masters_branch_serviceability`, `masters_reason_codes`, `masters_holidays`, `masters_weekly_offs`, `masters_working_hours`, `masters_audit_events`, `masters_bulk_imports` | `add_working_hours`, `create_router`, `get_bank_by_ifsc`, `get_city_by_pincode`, `get_lender`, `get_reason_code`, `get_vendor`, `is_working_day` | Publishes `masters.audit.recorded` v1 |
@@ -87,6 +88,31 @@ Identity and Customer have independent Alembic configurations under
 backend/services/identity and backend/services/customer. Use IDENTITY_DATABASE_URL and
 CUSTOMER_DATABASE_URL respectively. All three use the same migration dependencies.
 
+
+### Document packs and credit-life
+
+Documents and credit-life data are stored in their own `ayodhya_documents` and
+`ayodhya_insurance` schemas. The initial migration seeds only versioned DRAFT
+metadata for the PERSONAL / EMPLOYEE pack codes (LD-01 through LD-14, with
+LD-07 marked internal) and a DRAFT Kotak Complete Cover Group Plan. It does not
+seed legal wording, premium rates, stamp-duty values, master-policy numbers or
+customer data. Admins must upload approved English/Telugu wording, form mappings,
+policy details and effective-dated rates through the APIs before generation can
+pass validation. This is required because the available membership PDF is a
+filled flattened sample and the requested Loan_Agreement.pdf was not available in
+the workspace.
+
+Ops routes include `GET /api/documents/templates`, `POST /api/documents/templates`,
+`POST /api/documents/templates/{id}/approve`,
+`POST /api/documents/applications/{id}/packs/generate`, pack list/detail/download,
+`POST /api/documents/applications/{id}/packs/{pack_id}/stamp`, and a signing-session
+route that rejects e-sign until successful e-stamp. Insurance routes maintain
+plans, rate tables, mapping versions and elections, expose per-application status,
+and submit signed forms through the MOCK adapter. Opt-out records a declined
+LD-10 election and blocks insurer submission. Health declarations remain pending
+until a customer e-sign integration supplies customer-confirmed data; staff APIs
+do not accept a health declaration. Provider calls are MOCK only.
+
 ## Project layout
 
 - `backend/` contains FastAPI services and their MySQL migrations.
@@ -113,6 +139,8 @@ python -m alembic -c backend/app/modules/audit/alembic.ini upgrade head
 python -m alembic -c backend/app/modules/product_policy/alembic.ini upgrade head
 python -m alembic -c backend/app/modules/masters/alembic.ini upgrade head
 python -m alembic -c backend/app/modules/notification/alembic.ini upgrade head
+python -m alembic -c backend/app/modules/documents/alembic.ini upgrade head
+python -m alembic -c backend/app/modules/insurance/alembic.ini upgrade head
 PYTHONPATH=backend python -m app.modules.masters.seed
 cd backend
 python -m ayodhya.seed
@@ -547,3 +575,23 @@ starting the application. Focused adapter and architecture tests:
 ```powershell
 python -m pytest backend\app\modules\integration_adapter\tests\test_post_sanction_mocks.py tests\test_architecture_boundaries.py
 ```
+
+### Document and insurance APIs
+
+The new `documents` and `insurance` modules own their schemas and migration
+histories. Apply both migrations after configuring their DB URLs. Template and
+stamp-rule writes, insurer plans/rates and form mappings use Admin maker-checker
+approval. The Documents tab can request pre-disbursal pack generation and show
+pack, stamp, signer and election status. Download is available per generated
+pack. E-stamp uses only an approved state/document rule; e-sign rejects unless a
+successful stamp certificate exists. Pack versions cannot be regenerated after
+an e-sign session starts. Mock integration outcomes are configurable through
+`integration_mock` on the product setup.
+
+`Loan_Agreement.pdf` and an unfilled Kotak form were not available in this
+workspace. The available insurance file is a filled, flattened sample, so its
+personal values were not reused. The migrations seed DRAFT labels and field-name
+mapping only. A checker-approved legal template and blank field-addressable
+membership form are prerequisites for production-quality merged PDFs and insurer
+form flattening; the APIs intentionally do not invent wording, stamp charges,
+premium rates, or policy numbers.

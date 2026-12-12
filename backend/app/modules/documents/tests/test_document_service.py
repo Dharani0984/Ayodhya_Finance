@@ -1,0 +1,69 @@
+from io import BytesIO
+from reportlab.pdfgen import canvas
+
+from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack
+
+
+def _context():
+    return {
+        "application": {"application_number": "APP-1", "full_name": "Borrower", "pan": "ABCDE1234F", "current_address": "Nellore"},
+        "approved_credit": {"amount": "100000", "tenure_months": 12, "emi": "8791.59", "annual_interest_rate": "10"},
+        "locked_fee_breakup": {"total_fees": "0", "net_disbursal": "100000", "gross_sanctioned_amount": "100000"},
+        "approved_fee_breakup": {"total_fees": "0", "net_disbursal": "100000", "gross_sanctioned_amount": "100000"},
+        "fee_breakup_locked": True,
+        "schedule": {"apr_pct": "10.5", "emi": "8791.59", "tenure_months": 12, "total_repayment": "105499.08",
+                     "schedule": [{"payment": "105499.08"}]},
+        "kyc": {"full_name": "Borrower", "pan": "ABCDE1234F", "current_address": "Nellore"},
+        "product": {"rate_min_pa": "8", "rate_max_pa": "24"},
+        "template_values": {"borrower.full_name": "Borrower"},
+    }
+
+
+def test_pack_validator_accepts_approved_source_snapshots():
+    templates = [{"doc_code": "LD-01", "approval_status": "APPROVED", "html_body": "Hello {{borrower.full_name}}",
+                  "required_fields": ["borrower.full_name"]}]
+    assert validate_document_pack(_context(), templates) == []
+
+
+def test_pack_validator_lists_all_relevant_failures():
+    context = _context()
+    context["approved_credit"]["annual_interest_rate"] = "30"
+    context["approved_credit"]["amount"] = "90000"
+    context["fee_breakup_locked"] = False
+    context["approved_fee_breakup"]["total_fees"] = "100"
+    context["schedule"]["apr_pct"] = "9"
+    context["schedule"]["total_repayment"] = "1"
+    context["kyc"]["pan"] = ""
+    context["guarantor_required"] = True
+    failures = validate_document_pack(context, [{"doc_code": "LD-01", "approval_status": "DRAFT",
+        "html_body": "{{missing.field}}", "required_fields": ["blank.required"]}])
+    codes = {item["code"] for item in failures}
+    assert {"TEMPLATE_NOT_APPROVED", "PLACEHOLDER_UNRESOLVED", "MANDATORY_FIELD_BLANK", "APR_BELOW_NOMINAL",
+            "RATE_OUTSIDE_CORRIDOR", "SCHEDULE_TOTAL_MISMATCH", "APPROVED_TERM_MISMATCH",
+            "FEE_BREAKUP_NOT_LOCKED", "FEE_BREAKUP_MISMATCH", "KYC_FIELD_MISSING", "GUARANTOR_REQUIRED"}.issubset(codes)
+
+
+def test_pack_pdf_has_bookmark_footer_and_sha():
+    def renderer(html):
+        output = BytesIO(); pdf = canvas.Canvas(output); pdf.drawString(30, 750, "rendered"); pdf.save(); return output.getvalue()
+    result = merge_html_templates([{"id": 1, "doc_code": "LD-01", "title": "Sanction", "html_body": "{{borrower.full_name}}"}],
+        {"borrower": {"full_name": "Borrower"}}, pdf_renderer=renderer)
+    from pypdf import PdfReader
+    reader = PdfReader(BytesIO(result["pdf"]))
+    assert result["page_count"] == len(reader.pages) == 1
+    assert len(result["sha256"]) == 64
+    assert result["sections"][0]["doc_code"] == "LD-01"
+    assert reader.outline
+
+
+def test_mock_signature_stamps_preserve_valid_pdf_and_hash():
+    source = merge_html_templates([{"id": 1, "doc_code": "LD-01", "title": "Sanction", "html_body": "Text"}],
+        {}, pdf_renderer=lambda _: _one_page_pdf())
+    result = add_mock_signature_stamps(source["pdf"], [{"name": "Borrower", "method": "AADHAAR_OTP"}], "2026-12-12T00:00:00Z")
+    from pypdf import PdfReader
+    assert len(PdfReader(BytesIO(result["pdf"])).pages) == 1
+    assert len(result["sha256"]) == 64
+
+
+def _one_page_pdf():
+    output = BytesIO(); pdf = canvas.Canvas(output); pdf.drawString(30, 750, "source"); pdf.save(); return output.getvalue()

@@ -26,6 +26,10 @@ MODULE_TABLES = {
     ),
     "notification": ("templates", "audit_events", "deliveries"),
     "product_policy": ("products", "charges", "charge_mappings", "policies", "decisions"),
+    "documents": ("template_versions", "pack_versions", "pack_items", "stamp_duty_rules",
+        "stamp_certificates", "signing_sessions", "signers", "fallback_reviews"),
+    "insurance": ("insurers", "plans", "premium_rates", "form_mappings", "elections",
+        "submissions", "certificates", "remittances"),
 }
 PREFIXED_TABLES = {
     (module, name): f"{module}_{name}"

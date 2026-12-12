@@ -80,6 +80,64 @@ def create_esign_request(payload, mode="MOCK", outcome="success"):
             "signed_document": (b"MOCK-SIGNED:" + str(payload.get("document_sha256", "")).encode()) if result == "success" else None}
 
 
+def request_estamp(payload, mode="MOCK", outcome="success"):
+    """Provider-agnostic e-stamp operation; external gateways are intentionally disabled."""
+    if mode != "MOCK":
+        raise ValueError("Only MOCK e-stamp is configured")
+    result = str(outcome).lower()
+    if result not in {"success", "deficient", "failure", "retry"}:
+        raise ValueError("Unsupported e-stamp MOCK outcome")
+    reference = "STAMP-" + sha256(str(payload.get("idempotency_key", "")).encode()).hexdigest()[:16].upper()
+    certificate = None
+    if result == "success":
+        certificate = {"certificate_number": "MOCK-" + reference, "amount": str(payload.get("amount", "")),
+            "issued_at": payload.get("issued_at"), "purchaser": payload.get("purchaser"),
+            "state_code": payload.get("state_code"), "document_type": payload.get("document_type")}
+    status = {"success": "SUCCESS", "deficient": "DEFICIENT", "failure": "FAILED", "retry": "RETRY"}[result]
+    return {"mode": mode, "status": status, "reference": reference, "certificate": certificate}
+
+
+def create_pack_signing_session(payload, mode="MOCK", outcome="pending"):
+    """Create a sequential, provider-agnostic pack session in MOCK mode."""
+    if mode != "MOCK":
+        raise ValueError("Only MOCK eSign is configured")
+    result = str(outcome).lower()
+    if result not in {"pending", "success", "declined", "expired", "retry"}:
+        raise ValueError("Unsupported eSign MOCK outcome")
+    reference = "PACK-ESIGN-" + sha256(str(payload.get("idempotency_key", "")).encode()).hexdigest()[:16].upper()
+    status = {"pending": "SENT", "success": "SUCCESS", "declined": "DECLINED", "expired": "EXPIRED", "retry": "RETRY"}[result]
+    return {"mode": mode, "status": status, "reference": reference,
+        "signers": [{"provider_signer_id": f"{reference}-{index+1}",
+            "status": ("Sent" if index == 0 else "Locked") if result in {"pending", "retry"}
+            else ("Signed" if result == "success" else status.title())}
+                    for index, _ in enumerate(payload.get("signers", []))],
+        "document_sha256": payload.get("document_sha256"), "expires_at": payload.get("expires_at"),
+        "signed_document": (b"MOCK-PACK-SIGNED:" + str(payload.get("document_sha256", "")).encode()) if result == "success" else None,
+        "audit_certificate": {"provider_reference": reference, "mock": True, "outcome": result} if result == "success" else None}
+
+
+def send_sign_link(payload, mode="MOCK"):
+    if mode != "MOCK":
+        raise ValueError("Only MOCK sign-link delivery is configured")
+    channel = str(payload.get("channel", "")).upper()
+    if channel not in {"SMS", "WHATSAPP", "EMAIL"}:
+        raise ValueError("Unsupported sign-link delivery channel")
+    delivery_id = "MOCK-DELIVERY-" + sha256(str(payload.get("idempotency_key", "")).encode()).hexdigest()[:12].upper()
+    return {"mode": mode, "status": "QUEUED", "channel": channel, "delivery_id": delivery_id}
+
+
+def submit_credit_life(payload, mode="MOCK", outcome="submitted"):
+    if mode != "MOCK":
+        raise ValueError("Only MOCK insurer submission is configured")
+    result = str(outcome).lower()
+    if result not in {"submitted", "accepted", "rejected", "certificate_issued", "retry"}:
+        raise ValueError("Unsupported insurer submission MOCK outcome")
+    reference = "INS-" + sha256(str(payload.get("idempotency_key", "")).encode()).hexdigest()[:16].upper()
+    certificate = {"certificate_number": "MOCK-CERT-" + reference, "issued_at": payload.get("issued_at")} if result == "certificate_issued" else None
+    return {"mode": mode, "status": result.upper(), "reference": reference, "certificate": certificate,
+        "remittance": payload.get("premium_total") if result in {"accepted", "certificate_issued"} else None}
+
+
 def register_enach_mandate(payload, mode="MOCK", outcome="success"):
     if mode != "MOCK":
         raise ValueError("Only MOCK eNACH is configured")
@@ -124,4 +182,5 @@ def submit_payout(payload, idempotency_key, mode="MOCK", outcome="success"):
 
 
 __all__ = ["analyze_bank_statement", "analyze_bureau", "create_esign_request",
-           "register_enach_mandate", "submit_payout", "verify_bank_account"]
+           "create_pack_signing_session", "register_enach_mandate", "request_estamp", "send_sign_link",
+           "submit_credit_life", "submit_payout", "verify_bank_account"]

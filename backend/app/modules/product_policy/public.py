@@ -198,6 +198,7 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
         "sub_product_code": product["sub_product_code"], "version": product["version"],
         "legacy_product_version_id": legacy[0] if legacy else None,
         "product_name": product.get("product_name"), "category": product.get("category"),
+        "rate_min_pa": product.get("rate_min_pa"), "rate_max_pa": product.get("rate_max_pa"),
         "amount_min": product.get("amount_min"), "amount_max": product.get("amount_max"),
         "tenure_min": product.get("tenure_min"), "tenure_max": product.get("tenure_max"),
         "configuration": configuration,

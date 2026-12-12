@@ -17,6 +17,8 @@ migrate:
 	python -m alembic -c backend/app/modules/product_policy/alembic.ini upgrade head
 	python -m alembic -c backend/app/modules/masters/alembic.ini upgrade head
 	python -m alembic -c backend/app/modules/notification/alembic.ini upgrade head
+	python -m alembic -c backend/app/modules/documents/alembic.ini upgrade head
+	python -m alembic -c backend/app/modules/insurance/alembic.ini upgrade head
 	PYTHONPATH=backend python -m app.modules.masters.seed
 
 lint:

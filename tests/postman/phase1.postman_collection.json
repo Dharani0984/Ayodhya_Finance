@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "Ayodhya Finance - LOS, Audit and Policy Engine",
+    "name": "Ayodhya Finance - LOS, Documents, Insurance and Policy Engine",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Staff LOS APIs including audit/approval inbox and the product-policy engine. Set baseUrl, authenticate, and use a distinct checker employee for approval requests."
+    "description": "Staff LOS APIs including audit/approval inbox and the product-policy engine. Set baseUrl, authenticate, and use a distinct checker employee for approval requests. Document packs and insurer integrations run in MOCK mode until approved templates, masters and providers are configured."
   },
   "variable": [
     {
@@ -76,6 +76,10 @@
     {
       "key": "paymentModeFromPolicy",
       "value": "NEFT"
+    },
+    {
+      "key": "packId",
+      "value": "1"
     }
   ],
   "item": [
@@ -1220,7 +1224,7 @@
       ]
     },
     {
-      "name": "Credit and Pre-Sanction · Personal / Employee",
+      "name": "Credit and Pre-Sanction \u00b7 Personal / Employee",
       "description": "Credit allocation, appraisal, deviation review, recommendation, conditions review and final approval. Requires approved product policy keys and workflow configuration.",
       "item": [
         {
@@ -1360,7 +1364,7 @@
       ]
     },
     {
-      "name": "Sanction, Post-Ops, QC and Disbursal · Personal / Employee",
+      "name": "Sanction, Post-Ops, QC and Disbursal \u00b7 Personal / Employee",
       "item": [
         {
           "name": "Read post-sanction case",
@@ -1701,6 +1705,285 @@
                   "language": "json"
                 }
               }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Documents, e-stamp, e-sign and credit-life (MOCK)",
+      "item": [
+        {
+          "name": "List document templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/documents/templates?product_code=PERSONAL",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "templates?product_code=PERSONAL"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create English document template draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/documents/templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "templates"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"doc_code\": \"ABFPL/PL/LD-01\",\n  \"title\": \"Sanction Letter\",\n  \"product_code\": \"PERSONAL\",\n  \"stage\": \"PRE_DISBURSAL\",\n  \"language\": \"EN\",\n  \"signers\": [\n    \"borrower\"\n  ],\n  \"required\": true,\n  \"customer_facing\": true,\n  \"include_in_pack\": true,\n  \"condition_json\": {},\n  \"sort_order\": 10,\n  \"required_fields\": [\n    \"borrower.full_name\"\n  ],\n  \"html_body\": \"<h1>Approved wording</h1><p>{{borrower.full_name}}</p>\",\n  \"change_reason\": \"Approved legal content version\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve template (different Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/documents/templates/{{templateId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "templates",
+                "{{templateId}}",
+                "approve"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Generate pre-disbursal pack",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/documents/applications/{{applicationId}}/packs/generate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "applications",
+                "{{applicationId}}",
+                "packs",
+                "generate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"EN\",\n  \"stage\": \"PRE_DISBURSAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List packs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/documents/applications/{{applicationId}}/packs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "applications",
+                "{{applicationId}}",
+                "packs"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Request e-stamp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/documents/applications/{{applicationId}}/packs/{{packId}}/stamp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "applications",
+                "{{applicationId}}",
+                "packs",
+                "{{packId}}",
+                "stamp"
+              ]
+            },
+            "description": "Replace state and configured duty details with approved case state and stamp master values. MOCK only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"document_type\": \"LOAN_AGREEMENT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Start sequential signing",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/documents/applications/{{applicationId}}/packs/{{packId}}/signing-sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "applications",
+                "{{applicationId}}",
+                "packs",
+                "{{packId}}",
+                "signing-sessions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expires_in_days\": 7,\n  \"channel\": \"SMS\",\n  \"outcome\": \"pending\",\n  \"signers\": [\n    {\n      \"role\": \"borrower\",\n      \"name\": \"Borrower\",\n      \"mobile\": \"\",\n      \"email\": \"\",\n      \"method\": \"AADHAAR_OTP\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Credit-life plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/insurance/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "insurance",
+                "plans"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Record insurance opt-out",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insurance/applications/{{applicationId}}/election",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "insurance",
+                "applications",
+                "{{applicationId}}",
+                "election"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plan_id\": 1,\n  \"election\": \"OPT_OUT\",\n  \"consent_mode\": \"CUSTOMER_ESIGN\",\n  \"nominee\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Credit-life status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/insurance/applications/{{applicationId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "insurance",
+                "applications",
+                "{{applicationId}}",
+                "status"
+              ]
             }
           }
         }

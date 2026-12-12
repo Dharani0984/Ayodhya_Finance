@@ -1,0 +1,489 @@
+"""Versioned loan document packs, stamp duty and signing APIs."""
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+from pathlib import Path
+import json
+import os
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.shared.db import database, table
+from app.modules.audit.public import make_event, publish_event
+from app.modules.insurance.public import record_customer_esign_consent
+from app.modules.integration_adapter.public import (
+    create_pack_signing_session, request_estamp, send_sign_link,
+)
+from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack
+
+
+def create_router(actor_dependency, identify, context_loader):
+    router = APIRouter(prefix="/api/documents", tags=["Document packs, e-stamp and e-sign"])
+    storage = Path(os.getenv("DOCUMENT_STORAGE_PATH", "backend/storage")).resolve() / "document-packs"
+    storage.mkdir(parents=True, exist_ok=True)
+
+    def audit(user, app_id, action, request, detail=None):
+        event = make_event(event_id=f"documents-{secrets.token_hex(12)}", actor_id=user,
+            actor_name=f"Employee {user}", actor_role="DOCUMENTS", occurred_at=datetime.now(timezone.utc).isoformat(),
+            module="documents", entity="application", entity_id=str(app_id), action=action,
+            new_value=detail or {}, ip_address=request.client.host if request.client else None,
+            request_id=request.headers.get("x-request-id"))
+        publish_event(event)
+
+    def roles(user):
+        return {str(row.get("code", "")).upper() for row in identify(user)}
+
+    def require_ops(user):
+        if not roles(user).intersection({"OPS", "POSTOPS", "POST_OPS", "ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Operations access required")
+
+    def require_admin(user):
+        if not roles(user).intersection({"ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Admin access required")
+
+    class TemplateInput(BaseModel):
+        doc_code: str = Field(min_length=5, max_length=48)
+        title: str = Field(min_length=2, max_length=180)
+        product_code: str = Field(default="PERSONAL_EMPLOYEE", max_length=64)
+        stage: str = Field(pattern="^(PRE_DISBURSAL|POST_DISBURSAL)$")
+        language: str = Field(pattern="^(EN|TE)$")
+        signers: list[str] = Field(default_factory=list)
+        required: bool = True
+        customer_facing: bool = True
+        include_in_pack: bool = True
+        condition_json: dict = Field(default_factory=dict)
+        sort_order: int = Field(ge=1)
+        required_fields: list[str] = Field(default_factory=list)
+        html_body: str = ""
+        change_reason: str = Field(min_length=5, max_length=500)
+
+    class GenerateInput(BaseModel):
+        language: str = Field(default="EN", pattern="^(EN|TE)$")
+        stage: str = Field(default="PRE_DISBURSAL", pattern="^(PRE_DISBURSAL|POST_DISBURSAL)$")
+
+    class StampRuleInput(BaseModel):
+        state_code: str = Field(min_length=2, max_length=24)
+        document_type: str = Field(min_length=2, max_length=64)
+        rule_json: dict
+        cap_amount: float | None = Field(default=None, gt=0)
+        effective_from: date
+        effective_to: date | None = None
+
+    class StampInput(BaseModel):
+        document_type: str = Field(min_length=2, max_length=64)
+
+    class SessionInput(BaseModel):
+        expires_in_days: int = Field(default=7, ge=1, le=30)
+        channel: str = Field(default="SMS", pattern="^(SMS|WHATSAPP|EMAIL)$")
+        outcome: str = Field(default="pending", pattern="^(pending|success|declined|expired|retry)$")
+
+    @router.post("/stamp-duty-rules", status_code=201)
+    def create_stamp_rule(data: StampRuleInput, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        kind = data.rule_json.get("calculation")
+        if kind not in {"FLAT", "PERCENT_OF_SANCTION"}:
+            raise HTTPException(422, "Stamp-duty calculation must be configured as FLAT or PERCENT_OF_SANCTION")
+        required = "amount" if kind == "FLAT" else "rate_pct"
+        if data.rule_json.get(required) is None or float(data.rule_json[required]) < 0:
+            raise HTTPException(422, f"Stamp-duty rule requires a non-negative {required}")
+        target = table("documents", "stamp_duty_rules")
+        with database("documents").connect() as conn:
+            version = (conn.execute(select(target.c.version).where(target.c.state_code == data.state_code,
+                target.c.document_type == data.document_type).order_by(target.c.version.desc()).limit(1)).scalar_one_or_none() or 0) + 1
+        with database("documents").begin() as conn:
+            result = conn.execute(target.insert().values(**data.model_dump(), approval_status="DRAFT", version=version,
+                maker_id=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+            rule_id = result.inserted_primary_key[0]
+        audit(user, 0, "STAMP_DUTY_RULE_DRAFTED", request, {"rule_id": rule_id, "version": version})
+        return {"id": rule_id, "version": version, "approval_status": "DRAFT"}
+
+    @router.post("/stamp-duty-rules/{rule_id}/approve")
+    def approve_stamp_rule(rule_id: int, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "stamp_duty_rules")
+        with database("documents").begin() as conn:
+            row = conn.execute(select(target).where(target.c.id == rule_id).with_for_update()).mappings().one_or_none()
+            if not row: raise HTTPException(404, "Stamp-duty rule not found")
+            if row["maker_id"] == user: raise HTTPException(409, "A different Admin must approve this rule")
+            conn.execute(target.update().where(target.c.id == rule_id).values(approval_status="APPROVED", checker_id=user))
+        audit(user, 0, "STAMP_DUTY_RULE_APPROVED", request, {"rule_id": rule_id})
+        return {"id": rule_id, "approval_status": "APPROVED"}
+
+    @router.get("/templates")
+    def list_templates(user: int = Depends(actor_dependency), product_code: str | None = None):
+        target = table("documents", "template_versions")
+        stmt = select(target).order_by(target.c.doc_code, target.c.language, target.c.version.desc())
+        if product_code:
+            stmt = stmt.where(target.c.product_code.in_([product_code, "*"]))
+        with database("documents").connect() as conn:
+            rows = conn.execute(stmt).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
+    @router.post("/templates", status_code=201)
+    def create_template(data: TemplateInput, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "template_versions")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with database("documents").begin() as conn:
+            version = (conn.execute(select(target.c.version).where(target.c.doc_code == data.doc_code,
+                target.c.product_code == data.product_code, target.c.language == data.language)
+                .order_by(target.c.version.desc()).limit(1)).scalar_one_or_none() or 0) + 1
+            values = data.model_dump()
+            values.update(version=version, approval_status="DRAFT", maker_id=user, created_at=now)
+            values.pop("change_reason", None)
+            result = conn.execute(target.insert().values(**values, change_reason=data.change_reason))
+            template_id = result.inserted_primary_key[0]
+        audit(user, 0, "TEMPLATE_DRAFT_CREATED", request, {"template_id": template_id, "doc_code": data.doc_code, "version": version})
+        return {"id": template_id, "version": version, "approval_status": "DRAFT"}
+
+    @router.post("/templates/{template_id}/approve")
+    def approve_template(template_id: int, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "template_versions")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with database("documents").begin() as conn:
+            row = conn.execute(select(target).where(target.c.id == template_id).with_for_update()).mappings().one_or_none()
+            if not row:
+                raise HTTPException(404, "Template not found")
+            if row["maker_id"] == user:
+                raise HTTPException(409, "A different Admin must approve this template")
+            if not row["html_body"].strip():
+                raise HTTPException(422, "Approved document template needs the approved legal wording")
+            conn.execute(target.update().where(target.c.id == template_id).values(approval_status="APPROVED", checker_id=user, approved_at=now))
+        audit(user, 0, "TEMPLATE_APPROVED", request, {"template_id": template_id})
+        return {"id": template_id, "approval_status": "APPROVED"}
+
+    @router.post("/applications/{application_id}/packs/generate", status_code=201)
+    def generate_pack(application_id: int, data: GenerateInput, request: Request, user: int = Depends(actor_dependency)):
+        require_ops(user)
+        try:
+            context = context_loader(application_id, user)
+        except (LookupError, PermissionError) as exc:
+            raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
+        pack_table = table("documents", "pack_versions")
+        with database("documents").connect() as conn:
+            started = conn.execute(select(pack_table.c.id).where(pack_table.c.application_id == application_id,
+                pack_table.c.signing_started_at.is_not(None)).limit(1)).first()
+        if started:
+            raise HTTPException(409, "Pack regeneration is closed after any e-sign session starts")
+        template_table = table("documents", "template_versions")
+        with database("documents").connect() as conn:
+            templates = conn.execute(select(template_table).where(
+                template_table.c.stage == data.stage, template_table.c.language == data.language,
+                template_table.c.product_code.in_([context.get("product_code", ""), "*"]),
+                template_table.c.approval_status == "APPROVED", template_table.c.include_in_pack.is_(True),
+            ).order_by(template_table.c.sort_order)).mappings().all()
+        templates = [dict(row) for row in templates]
+        templates = [row for row in templates if _condition_matches(row.get("condition_json") or {}, context)]
+        for template in templates:
+            configured = list(template.get("signers") or [])
+            if not context.get("co_borrower") and not context.get("co_borrower_required"):
+                configured = [role for role in configured if role != "co_borrower"]
+            if not context.get("guarantor") and not context.get("guarantor_required"):
+                configured = [role for role in configured if role != "guarantor"]
+            template["signers"] = configured
+        failures = validate_document_pack(context, templates)
+        if failures:
+            with database("documents").begin() as conn:
+                conn.execute(table("documents", "pack_versions").insert().values(
+                    application_id=application_id, version=_next_pack_version(application_id), stage=data.stage,
+                    language=data.language, status="BLOCKED", validation_report=failures, source_hashes={},
+                    created_by=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+            audit(user, application_id, "PACK_GENERATION_BLOCKED", request, {"failures": failures})
+            raise HTTPException(422, {"message": "Document pack validation failed", "failures": failures})
+        product = context.get("product") or {}
+        rendered = merge_html_templates(templates, context.get("template_values") or {},
+            font_path=product.get("telugu_font_path"), letterhead_html=product.get("letterhead_html", ""))
+        version = _next_pack_version(application_id)
+        key = f"application-{application_id}-pack-v{version}-{rendered['sha256'][:12]}.pdf"
+        (storage / key).write_bytes(rendered["pdf"])
+        target = table("documents", "pack_versions")
+        with database("documents").begin() as conn:
+            result = conn.execute(target.insert().values(application_id=application_id, version=version,
+                stage=data.stage, language=data.language, status="GENERATED", storage_key=key,
+                sha256=rendered["sha256"], page_count=rendered["page_count"], validation_report=[],
+                source_hashes=context.get("source_hashes") or {}, created_by=user,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+            pack_id = result.inserted_primary_key[0]
+            item_table = table("documents", "pack_items")
+            conn.execute(item_table.insert(), [{"pack_id": pack_id, "doc_code": section["doc_code"],
+                "template_version_id": section["template_version_id"], "first_page": section["first_page"],
+                "page_count": section["page_count"], "condition_snapshot": {}}
+                for section in rendered["sections"]])
+        audit(user, application_id, "PACK_GENERATED", request, {"pack_id": pack_id, "version": version, "sha256": rendered["sha256"]})
+        return {"id": pack_id, "version": version, "status": "GENERATED", "sha256": rendered["sha256"],
+                "page_count": rendered["page_count"], "sections": rendered["sections"]}
+
+    @router.get("/applications/{application_id}/packs")
+    def list_packs(application_id: int, user: int = Depends(actor_dependency)):
+        context_loader(application_id, user)
+        target = table("documents", "pack_versions")
+        with database("documents").connect() as conn:
+            rows = conn.execute(select(target).where(target.c.application_id == application_id).order_by(target.c.version.desc())).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
+    @router.get("/packs/{pack_id}")
+    def pack_details(pack_id: int, user: int = Depends(actor_dependency)):
+        packs, certs, sessions, signers = (table("documents", name) for name in
+            ("pack_versions", "stamp_certificates", "signing_sessions", "signers"))
+        with database("documents").connect() as conn:
+            pack = conn.execute(select(packs).where(packs.c.id == pack_id)).mappings().one_or_none()
+            if not pack: raise HTTPException(404, "Pack not found")
+            context_loader(pack["application_id"], user)
+            stamps = conn.execute(select(certs).where(certs.c.pack_id == pack_id).order_by(certs.c.id.desc())).mappings().all()
+            session_rows = conn.execute(select(sessions).where(sessions.c.pack_id == pack_id).order_by(sessions.c.id.desc())).mappings().all()
+            signer_rows = []
+            for session in session_rows:
+                signer_rows.extend(conn.execute(select(signers).where(signers.c.session_id == session["id"]).order_by(signers.c.signer_order)).mappings().all())
+        return {"pack": dict(pack), "stamps": [dict(row) for row in stamps],
+            "sessions": [dict(row) for row in session_rows], "signers": [dict(row) for row in signer_rows]}
+
+    @router.get("/packs/{pack_id}/download")
+    def download_pack(pack_id: int, user: int = Depends(actor_dependency)):
+        target = table("documents", "pack_versions")
+        with database("documents").connect() as conn:
+            row = conn.execute(select(target).where(target.c.id == pack_id)).mappings().one_or_none()
+        if not row:
+            raise HTTPException(404, "Pack not found")
+        context_loader(row["application_id"], user)
+        if not row["storage_key"]:
+            raise HTTPException(409, "This pack version is blocked and has no PDF")
+        file = storage / Path(row["storage_key"]).name
+        if not file.is_file():
+            raise HTTPException(404, "Pack file is unavailable")
+        return FileResponse(file, media_type="application/pdf", filename=file.name)
+
+    @router.post("/applications/{application_id}/packs/{pack_id}/stamp")
+    def request_stamp(application_id: int, pack_id: int, data: StampInput, request: Request, user: int = Depends(actor_dependency)):
+        require_ops(user); context_loader(application_id, user)
+        packs, certificates = table("documents", "pack_versions"), table("documents", "stamp_certificates")
+        with database("documents").connect() as conn:
+            pack = conn.execute(select(packs).where(packs.c.id == pack_id, packs.c.application_id == application_id)).mappings().one_or_none()
+        if not pack or pack["status"] not in {"GENERATED", "STAMPED"}:
+            raise HTTPException(409, "A generated pack is required before e-stamp")
+        context = context_loader(application_id, user)
+        state_code = context.get("execution_state")
+        if not state_code: raise HTTPException(422, "Execution state is required from verified application/KYC data")
+        rules = table("documents", "stamp_duty_rules")
+        today = datetime.now(timezone.utc).date()
+        with database("documents").connect() as conn:
+            rule = conn.execute(select(rules).where(rules.c.state_code == state_code,
+                rules.c.document_type == data.document_type, rules.c.approval_status == "APPROVED",
+                rules.c.effective_from <= today).order_by(rules.c.version.desc()).limit(1)).mappings().one_or_none()
+        if not rule or (rule["effective_to"] and rule["effective_to"] < today):
+            raise HTTPException(409, "No currently effective approved stamp-duty rule matches the application execution state")
+        formula = rule["rule_json"]
+        base = Decimal(str(context.get("approved_credit", {}).get("amount") or 0))
+        amount = Decimal(str(formula["amount"])) if formula.get("calculation") == "FLAT" else base * Decimal(str(formula["rate_pct"])) / Decimal("100")
+        if rule["cap_amount"] is not None: amount = min(amount, Decimal(str(rule["cap_amount"])))
+        amount = amount.quantize(Decimal("0.01"))
+        purchaser = (context.get("template_values") or {}).get("borrower.full_name") or ""
+        if not purchaser: raise HTTPException(422, "Purchaser name is missing from borrower data")
+        outcome = (context.get("integration_mock") or {}).get("estamp", "success")
+        result = request_estamp({"idempotency_key": f"{application_id}:{pack_id}:{data.document_type}:{rule['id']}",
+            "amount": str(amount), "purchaser": purchaser, "state_code": state_code,
+            "document_type": data.document_type, "issued_at": datetime.now(timezone.utc).isoformat()}, outcome=outcome)
+        cert = result.get("certificate") or {}
+        with database("documents").begin() as conn:
+            conn.execute(certificates.insert().values(application_id=application_id, pack_id=pack_id,
+                document_type=data.document_type, state_code=state_code, status=result["status"],
+                certificate_number=cert.get("certificate_number"), amount=amount, purchaser=purchaser,
+                issued_at=datetime.now(timezone.utc).replace(tzinfo=None) if cert else None,
+                provider_reference=result["reference"], attempt_count=1, response_json={"mode": "MOCK", "status": result["status"]},
+                created_by=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        audit(user, application_id, "ESTAMP_" + result["status"], request, {"pack_id": pack_id, "reference": result["reference"], "amount": str(amount)})
+        return result
+
+    @router.post("/applications/{application_id}/packs/{pack_id}/signing-sessions", status_code=201)
+    def start_signing(application_id: int, pack_id: int, data: SessionInput, request: Request, user: int = Depends(actor_dependency)):
+        require_ops(user); context = context_loader(application_id, user)
+        packs, certs = table("documents", "pack_versions"), table("documents", "stamp_certificates")
+        with database("documents").connect() as conn:
+            pack = conn.execute(select(packs).where(packs.c.id == pack_id, packs.c.application_id == application_id)).mappings().one_or_none()
+            stamped = conn.execute(select(certs.c.id).where(certs.c.pack_id == pack_id, certs.c.status == "SUCCESS")).first()
+        if not pack or pack["status"] not in {"GENERATED", "STAMPED"}:
+            raise HTTPException(409, "Generated pack required")
+        if not stamped:
+            raise HTTPException(409, "Successful e-stamp must complete before e-sign")
+        if pack["signing_started_at"]:
+            raise HTTPException(409, "Signing already started; the pack is immutable")
+        signer_values = list(context.get("signers") or [])
+        if not signer_values or not any(item.get("role") == "borrower" for item in signer_values):
+            raise HTTPException(422, "Borrower signer details must be complete in the saved application")
+        item_table, template_table = table("documents", "pack_items"), table("documents", "template_versions")
+        with database("documents").connect() as conn:
+            signer_templates = conn.execute(select(template_table.c.signers).select_from(
+                item_table.join(template_table, template_table.c.id == item_table.c.template_version_id)
+                ).where(item_table.c.pack_id == pack_id)).scalars().all()
+        required_roles = {role for configured in signer_templates for role in (configured or [])}
+        configured_roles = {signer.get("role") for signer in signer_values}
+        if required_roles - configured_roles:
+            raise HTTPException(422, {"message": "Signer details are missing from saved application or company config", "missing_roles": sorted(required_roles - configured_roles)})
+        for signer in signer_values:
+            if signer["role"] not in {"borrower", "co_borrower", "guarantor", "company"} or not signer["name"]:
+                raise HTTPException(422, "Each signer needs a supported role and name")
+            if not (signer["mobile"] or signer["email"]):
+                raise HTTPException(422, "Each signer needs their own mobile number or email")
+            if signer["role"] == "company" and not signer["method"]:
+                raise HTTPException(422, "Company signing method must be configured")
+        expires = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=data.expires_in_days)
+        payload = {"idempotency_key": f"{application_id}:{pack_id}:{pack['sha256']}", "document_sha256": pack["sha256"],
+            "expires_at": expires.isoformat(), "signers": signer_values}
+        mock = create_pack_signing_session(payload, outcome=data.outcome)
+        target = table("documents", "signing_sessions")
+        signer_table = table("documents", "signers")
+        with database("documents").begin() as conn:
+            inserted = conn.execute(target.insert().values(pack_id=pack_id, provider="MOCK",
+                provider_reference=mock["reference"], callback_token_hash=sha256(secrets.token_bytes(32)).hexdigest(),
+                status=mock["status"], expires_at=expires, reminder_interval_hours=24, created_by=user,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None), completed_at=datetime.now(timezone.utc).replace(tzinfo=None) if mock["status"] == "SUCCESS" else None,
+                signed_sha256=None,
+                audit_certificate_json=mock.get("audit_certificate"), consent_json={"captured": True, "mode": "MOCK"}))
+            sid = inserted.inserted_primary_key[0]
+            conn.execute(signer_table.insert(), [{"session_id": sid, "signer_order": i + 1, "signer_role": signer["role"],
+                "full_name": signer["name"], "mobile": signer["mobile"], "email": signer["email"],
+                "method": signer["method"], "status": mock["signers"][i]["status"],
+                "provider_signer_id": mock["signers"][i]["provider_signer_id"], "sent_at": datetime.now(timezone.utc).replace(tzinfo=None),
+                "resend_count": 0, "signature_anchor_json": {}}
+                for i, signer in enumerate(signer_values)])
+            signed_at = datetime.now(timezone.utc).replace(tzinfo=None) if mock.get("signed_document") else None
+            signed_sha = sha256(mock["signed_document"]).hexdigest() if mock.get("signed_document") else None
+            signed_key = None
+            if mock.get("signed_document"):
+                original = (storage / Path(pack["storage_key"]).name).read_bytes()
+                signed_pdf = add_mock_signature_stamps(original, signer_values, signed_at.isoformat())
+                signed_sha = signed_pdf["sha256"]
+                signed_key = f"application-{application_id}-pack-v{pack['version']}-signed-{signed_sha[:12]}.pdf"
+                (storage / signed_key).write_bytes(signed_pdf["pdf"])
+            if signed_sha:
+                conn.execute(target.update().where(target.c.id == sid).values(signed_sha256=signed_sha))
+            failed_terminal = mock["status"] in {"DECLINED", "EXPIRED"}
+            conn.execute(packs.update().where(packs.c.id == pack_id).values(
+                status="SIGNED" if signed_at else "REWORK" if failed_terminal else "SIGNING",
+                signing_started_at=datetime.now(timezone.utc).replace(tzinfo=None), signed_at=signed_at,
+                signed_sha256=signed_sha, storage_key=signed_key or pack["storage_key"],
+                audit_certificate_json=mock.get("audit_certificate")))
+        for index, signer in enumerate(signer_values):
+            if index == 0:
+                send_sign_link({"channel": data.channel, "idempotency_key": f"{mock['reference']}:{index}"})
+        if mock["status"] == "SUCCESS":
+            borrower = next((item for item in signer_values if item["role"] == "borrower"), None)
+            if borrower:
+                record_customer_esign_consent(application_id, borrower["name"], mock["reference"])
+        audit(user, application_id, "ESIGN_SESSION_STARTED", request, {"pack_id": pack_id, "status": mock["status"], "signer_count": len(signer_values)})
+        return {"id": sid, "status": mock["status"], "reference": mock["reference"], "signers": mock["signers"], "expires_at": expires}
+
+    class SignerStatusInput(BaseModel):
+        status: str = Field(pattern="^(Viewed|Signed|Declined|Expired)$")
+        decline_reason: str | None = Field(default=None, max_length=500)
+        ip_address: str | None = Field(default=None, max_length=64)
+        device: dict = Field(default_factory=dict)
+
+    @router.post("/sessions/{session_id}/signers/{signer_id}/status")
+    def update_signer_status(session_id: int, signer_id: int, data: SignerStatusInput, request: Request, user: int = Depends(actor_dependency)):
+        require_ops(user)
+        signer_table, session_table, packs = table("documents", "signers"), table("documents", "signing_sessions"), table("documents", "pack_versions")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        borrower_signed_name = None
+        signed_reference = None
+        with database("documents").begin() as conn:
+            row = conn.execute(select(signer_table, session_table.c.status.label("session_status"), session_table.c.pack_id,
+                packs.c.application_id).select_from(signer_table.join(session_table, session_table.c.id == signer_table.c.session_id)
+                .join(packs, packs.c.id == session_table.c.pack_id)).where(signer_table.c.id == signer_id,
+                session_table.c.id == session_id).with_for_update()).mappings().one_or_none()
+            if not row: raise HTTPException(404, "Signer not found")
+            context_loader(row["application_id"], user)
+            if row["session_status"] not in {"SENT", "RETRY"}: raise HTTPException(409, "Signing session is not active")
+            if data.status == "Declined" and not data.decline_reason: raise HTTPException(422, "Decline reason is required")
+            values = {"status": data.status, "ip_address": data.ip_address, "device_json": data.device}
+            if data.status == "Viewed": values["viewed_at"] = now
+            if data.status == "Signed": values["signed_at"] = now
+            if data.status == "Declined": values["decline_reason"] = data.decline_reason
+            conn.execute(signer_table.update().where(signer_table.c.id == signer_id).values(**values))
+            signer_statuses = conn.execute(select(signer_table.c.status).where(signer_table.c.session_id == session_id)).scalars().all()
+            terminal = "SUCCESS" if signer_statuses and all(state in {"Signed", "SIGNED"} for state in signer_statuses) else "DECLINED" if "Declined" in signer_statuses else "EXPIRED" if "Expired" in signer_statuses else None
+            next_signer = None
+            if data.status == "Signed" and not terminal:
+                next_signer = conn.execute(select(signer_table).where(signer_table.c.session_id == session_id,
+                    signer_table.c.signer_order == row["signer_order"] + 1, signer_table.c.status == "Locked")).mappings().one_or_none()
+                if next_signer:
+                    conn.execute(signer_table.update().where(signer_table.c.id == next_signer["id"]).values(
+                        status="Sent", sent_at=now))
+            if terminal:
+                session_values = {"status": terminal, "completed_at": now if terminal == "SUCCESS" else None}
+                conn.execute(session_table.update().where(session_table.c.id == session_id).values(**session_values))
+                if terminal == "SUCCESS":
+                    pack = conn.execute(select(packs).where(packs.c.id == row["pack_id"])).mappings().one()
+                    signed_rows = conn.execute(select(signer_table).where(signer_table.c.session_id == session_id).order_by(signer_table.c.signer_order)).mappings().all()
+                    borrower = next((signer for signer in signed_rows if signer["signer_role"] == "borrower"), None)
+                    borrower_signed_name = borrower["full_name"] if borrower else None
+                    signed_reference = f"MOCK-CALLBACK-{session_id}"
+                    original = (storage / Path(pack["storage_key"]).name).read_bytes()
+                    signed_pdf = add_mock_signature_stamps(original, [{"name": signer["full_name"], "method": signer["method"]} for signer in signed_rows], now.isoformat())
+                    signed_key = f"application-{row['application_id']}-pack-v{pack['version']}-signed-{signed_pdf['sha256'][:12]}.pdf"
+                    (storage / signed_key).write_bytes(signed_pdf["pdf"])
+                    conn.execute(session_table.update().where(session_table.c.id == session_id).values(
+                        signed_sha256=signed_pdf["sha256"], audit_certificate_json={"provider_reference": signed_reference, "mock": True}))
+                    conn.execute(packs.update().where(packs.c.id == row["pack_id"]).values(status="SIGNED", signed_at=now,
+                        signed_sha256=signed_pdf["sha256"], storage_key=signed_key,
+                        audit_certificate_json={"provider_reference": signed_reference, "mock": True}))
+                else:
+                    conn.execute(packs.update().where(packs.c.id == row["pack_id"]).values(status="REWORK" if terminal in {"DECLINED", "EXPIRED"} else "SIGNING"))
+            else: terminal = row["session_status"]
+        if next_signer:
+            send_sign_link({"channel": "SMS", "idempotency_key": f"{session_id}:{next_signer['id']}:sequential"})
+        if terminal == "SUCCESS" and borrower_signed_name:
+            record_customer_esign_consent(row["application_id"], borrower_signed_name, signed_reference)
+        audit(user, row["application_id"], "ESIGN_SIGNER_" + data.status.upper(), request, {"signer_id": signer_id, "session_id": session_id, "session_status": terminal})
+        return {"signer_id": signer_id, "status": data.status, "session_status": terminal}
+
+    @router.post("/sessions/{session_id}/cancel")
+    def cancel_session(session_id: int, request: Request, user: int = Depends(actor_dependency)):
+        require_ops(user)
+        sessions, packs = table("documents", "signing_sessions"), table("documents", "pack_versions")
+        with database("documents").begin() as conn:
+            row = conn.execute(select(sessions, packs.c.application_id, packs.c.id.label("pack_id")).select_from(
+                sessions.join(packs, packs.c.id == sessions.c.pack_id)).where(sessions.c.id == session_id).with_for_update()).mappings().one_or_none()
+            if not row: raise HTTPException(404, "Signing session not found")
+            context_loader(row["application_id"], user)
+            if row["status"] not in {"SENT", "RETRY"}: raise HTTPException(409, "Only an active signing session can be cancelled")
+            conn.execute(sessions.update().where(sessions.c.id == session_id).values(status="CANCELLED"))
+            conn.execute(packs.update().where(packs.c.id == row["pack_id"]).values(status="GENERATED"))
+        audit(user, row["application_id"], "ESIGN_SESSION_CANCELLED", request, {"session_id": session_id})
+        return {"session_id": session_id, "status": "CANCELLED"}
+
+    @router.post("/signers/{signer_id}/resend")
+    def resend(signer_id: int, request: Request, channel: str = "SMS", user: int = Depends(actor_dependency)):
+        require_ops(user)
+        signer_table, session_table, pack_table = table("documents", "signers"), table("documents", "signing_sessions"), table("documents", "pack_versions")
+        with database("documents").connect() as conn:
+            row = conn.execute(select(signer_table, session_table.c.id.label("sid"), session_table.c.status.label("session_status"),
+                pack_table.c.application_id).select_from(signer_table.join(session_table, session_table.c.id == signer_table.c.session_id)
+                .join(pack_table, pack_table.c.id == session_table.c.pack_id)).where(signer_table.c.id == signer_id)).mappings().one_or_none()
+        if not row: raise HTTPException(404, "Signer not found")
+        context_loader(row["application_id"], user)
+        if row["session_status"] not in {"SENT", "RETRY"}: raise HTTPException(409, "Only an active signing session can be resent")
+        send_sign_link({"channel": channel, "idempotency_key": f"{row['sid']}:{signer_id}:{row['resend_count']+1}"})
+        with database("documents").begin() as conn:
+            conn.execute(signer_table.update().where(signer_table.c.id == signer_id).values(resend_count=row["resend_count"] + 1, sent_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        audit(user, row["application_id"], "ESIGN_LINK_RESENT", request, {"signer_id": signer_id})
+        return {"signer_id": signer_id, "status": "QUEUED"}
+
+    return router
+
+
+def _next_pack_version(application_id):
+    target = table("documents", "pack_versions")
+    with database("documents").connect() as conn:
+        return (conn.execute(select(target.c.version).where(target.c.application_id == application_id).order_by(target.c.version.desc()).limit(1)).scalar_one_or_none() or 0) + 1
+
+
+def _condition_matches(condition, context):
+    if condition.get("internal_only"): return False
+    if condition.get("guarantor_exists") and not context.get("guarantor"): return False
+    if condition.get("insurance_offered") and not context.get("insurance_offered"): return False
+    if condition.get("insurance_opted_out") and context.get("insurance_election") != "OPT_OUT": return False
+    return True
