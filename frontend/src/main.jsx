@@ -21,11 +21,15 @@ function isRetiredLoginFeeStep(step) {
   const values = typeof step === 'string' ? [step] : [step?.label, step?.code, step?.name];
   return values.some(value => retiredLoginFeeNames.has(String(value || '').trim().toLowerCase()));
 }
+function hasWorkflowStepLabel(step) {
+  const label = typeof step === 'string' ? step : step?.label;
+  return typeof label === 'string' && label.trim().length > 0;
+}
 function withoutRetiredLoginFee(stage) {
   return {
     ...stage,
-    sub_stages: Array.isArray(stage.sub_stages) ? stage.sub_stages.filter(step => !isRetiredLoginFeeStep(step)) : stage.sub_stages,
-    steps: Array.isArray(stage.steps) ? stage.steps.filter(step => !isRetiredLoginFeeStep(step)) : stage.steps,
+    sub_stages: Array.isArray(stage.sub_stages) ? stage.sub_stages.filter(step => hasWorkflowStepLabel(step) && !isRetiredLoginFeeStep(step)) : stage.sub_stages,
+    steps: Array.isArray(stage.steps) ? stage.steps.filter(step => hasWorkflowStepLabel(step) && !isRetiredLoginFeeStep(step)) : stage.steps,
   };
 }
 
@@ -546,7 +550,9 @@ function App() {
   }
   const rawProductWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
   const productWorkflow={...rawProductWorkflow,stages:(rawProductWorkflow.stages||[]).map(withoutRetiredLoginFee)};
-  const currentCaseSubstage=isRetiredLoginFeeStep(detail?.sub_stage)?'Sales Submission':detail?.sub_stage;
+  const rawCurrentSubstage=String(detail?.sub_stage||'').trim();
+  const currentCaseSubstage=isRetiredLoginFeeStep(detail?.sub_stage)||(!rawCurrentSubstage&&(detail?.stage||detail?.current_stage||detail?.stage_code||'Application')==='Application')
+    ?'Sales Submission':rawCurrentSubstage;
   const caseWorkflowStages=(productWorkflow.stages?.length?productWorkflow.stages:stageDefinitions)
     .filter(item=>item.active!==false).slice().sort((a,b)=>a.sort_order-b.sort_order);
   const rawCaseStage=detail?.stage||detail?.current_stage||detail?.stage_code;
